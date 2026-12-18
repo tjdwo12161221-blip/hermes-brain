@@ -248,3 +248,28 @@ def test_long_text_top_rows_full():
     got = [r["text"] for r in b.state()["sessions"]]
     assert got[0] == long and got[FULL_ROWS - 1] == long
     assert got[FULL_ROWS] == long[:ROW_TEXT_N] + " …"
+
+
+def test_app_ask_locked_pc(caplog):
+    """PC 가 잠겨 있으면: 눌러 보고, 못 누르면 이유 = 잠김 (PC 에서 답하면 됨). 잠긴 채 넣은 결과는 기록에 남김."""
+    from hermes import appask
+    from hermes.config import Config
+    from hermes.sessions import Brain
+    from tests.test_sessions import Fake
+    pend = {"tid": "toolu_3", "questions": QS["questions"][:1]}
+    a = Fake("claude", rows=[{"id": "s1", "title": "t", "state": "done", "text": "", "ask": "", "age": 0, "pend": pend}])
+    a.app_ask = lambda sid: pend
+    outs, clock = ["ERR noq", "OK"], [0.0]
+    apps = appask.AppAsk(run=lambda job: outs.pop(0), find=lambda cid: None, on=True, alive=lambda: True,
+                         clock=lambda: clock[0], idle=lambda: 999, locked=lambda: True)
+    b = Brain([a], Config({}), spawn=lambda f: f(), apps=apps)
+    rid = b.state()["sessions"][0]["req"]["id"]
+    caplog.set_level("INFO", logger="hermes.appask")
+    assert b.answer({"id": rid, "answers": {"어느 안?": "1안"}})[0] == 200
+    wait_until(lambda: not apps._busy)
+    assert b.state()["sessions"][0]["note"] == appask.LOCKED
+    clock[0] = appask.FAIL_S + 1
+    assert b.answer({"id": rid, "answers": {"어느 안?": "1안"}})[0] == 200
+    wait_until(lambda: not apps._busy)
+    assert b.state()["sessions"][0]["state"] == "working"                     # 잠긴 채로도 눌렀으면 그대로 넣음
+    assert sum("잠긴" in r.getMessage() for r in caplog.records) == 2

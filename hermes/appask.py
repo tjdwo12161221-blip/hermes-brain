@@ -37,6 +37,7 @@ ONE_Q = "질문이 여럿이라 보기로"
 APP_S = 10                    # 앱 켜짐 확인 묵히는 시간
 IDLE_S = 60                   # 이만큼 PC 입력이 없어야 앱 화면을 넘김 (쓰는 중이면 안 넘김)
 IN_USE = "PC 사용 중 · PC에서 답해 주세요"
+LOCKED = "PC 잠겨서 앱에 못 넣음"   # 잠긴 채로도 먼저 눌러 봄, 못 누르면 이 이유
 
 
 def tag(tid):
@@ -138,6 +139,27 @@ def idle_s():
         return None
 
 
+def locked():
+    """PC 가 잠겨 있나 (윈도우: 입력 화면이 Default 가 아님 = 잠금 · 로그인 화면). 모르면 None."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        u.OpenInputDesktop.restype = wintypes.HANDLE
+        h = u.OpenInputDesktop(0, False, 0x0001)          # DESKTOP_READOBJECTS
+        if not h:
+            return True                                  # 잠금 화면 (Winlogon) 은 못 엶
+        try:
+            buf, n = ctypes.create_unicode_buffer(64), wintypes.DWORD()
+            if not u.GetUserObjectInformationW(wintypes.HANDLE(h), 2, buf, ctypes.sizeof(buf), ctypes.byref(n)):  # UOI_NAME
+                return None
+            return buf.value.lower() != "default"
+        finally:
+            u.CloseDesktop(wintypes.HANDLE(h))
+    except (ImportError, AttributeError, OSError):
+        return None
+
+
 def session_roots():
     """데스크톱 앱이 세션 정보를 두는 곳 (설치 방식마다 다름)."""
     out = []
@@ -187,8 +209,9 @@ class AppAsk:
     """기기 답을 PC 앱 질문 창에 넣기. 한 번에 하나씩 (앱 화면을 그 세션으로 넘기므로)."""
 
     def __init__(self, run=run_script, find=local_id, clock=time.monotonic, on=sys.platform == "win32", alive=app_windows,
-                 idle=idle_s):
+                 idle=idle_s, locked=locked):
         self.run, self.find, self.clock, self.on, self.alive, self.idle = run, find, clock, on, alive, idle
+        self.locked = locked
         self._seen = (-1e9, True)                    # (시각, 앱 창 있었나)
         self._lk = threading.Lock()
         self._busy = False
@@ -248,12 +271,15 @@ class AppAsk:
     def _go(self, sid, cli_sid, tid, steps):
         why = None
         try:
+            shut = self.locked() is True
             lid = self.find(cli_sid)
             url = "claude://claude.ai/epitaxy/%s" % lid if lid else ""
             out = self.run({"url": url, "wait": WAIT_S, "next": NEXT, "send": SEND, "own": OWN, "qs": steps})
+            if shut:                                       # 잠긴 채로 되는지는 실물로 아직 모름 → 결과를 남김
+                log.info("PC 잠긴 상태에서 앱 질문 답 넣기 %s → %s", sid, out)
             if out != "OK":
                 code = out[4:].split(" ")[0] if out.startswith("ERR ") else ""
-                why = ERRS.get(code.rstrip("0123456789"), OTHER)
+                why = LOCKED if shut else ERRS.get(code.rstrip("0123456789"), OTHER)
                 log.warning("PC 앱 질문 답 넣기 실패 %s: %s", sid, out)
         except Exception:
             log.exception("PC 앱 질문 답 넣기 실패 %s", sid)
