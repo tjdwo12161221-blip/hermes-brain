@@ -344,7 +344,7 @@ const MUSE = (() => {
         if (last) b.id = "muLast";
         if (long) b.onclick = () => { M.akey = k; M.fsel = -1; M.open[k] = !M.open[k]; M.ain = 0; M.aend = false; tick(); draw() };   // 폰 화면에선 눌러도 펼침
         fd.appendChild(b);
-        if (sel) { selEl = b; fd.appendChild(el("div", "hvmore", open ? "가운데 = 접기" : "가운데 = 펼쳐 보기")) }
+        if (sel) { selEl = b; fd.appendChild(el("div", "hvmore", open ? "가운데 = 접기" + (O ? " · 끝까지 내리면 선택지" : "") : "가운데 = 펼쳐 보기")) }
       }
       else if (t.mid) fd.appendChild(el("div", "md", t.mid));
     });
@@ -355,7 +355,7 @@ const MUSE = (() => {
     if (working) { const b = el("div", "md hvtyping"), ph = -(Date.now() % 1200); for (let k = 0; k < 3; k++) { const d = el("i"); d.style.animationDelay = (ph + k * 160) + "ms"; b.appendChild(d) } fd.appendChild(b) }
     if (s && s.state === "stalled") fd.appendChild(el("div", "md err", s.note || "멈춤"));
     const max = Math.max(0, fd.scrollHeight - fd.clientHeight); M.off = Math.min(M.off, max); fd.scrollTop = max - M.off;
-    if (O) {
+    if (O && !(selEl && M.open[M.akey])) {                       // 펼친 답을 읽는 동안엔 선택지 · 허락 칸 숨김 (화면 작음)
       const r = s.req;
       if (r.kind === "perm") { const c = el("div", "hvcard"); c.appendChild(el("div", "ct", (r.tool || "도구") + " 허락 요청")); c.appendChild(el("div", "cx", r.desc || r.tool || "")); if (r.why) c.appendChild(el("div", "ca", r.why)); b2.appendChild(c) }
       M.osel = Math.max(0, Math.min(O.list.length - 1, M.osel));
