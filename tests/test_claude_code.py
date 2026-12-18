@@ -1,0 +1,487 @@
+import json
+import os
+import shutil
+
+import pytest
+
+from hermes.agents import claude_code as cc
+from hermes.agents.runner import Cancelled
+from tests.helpers import wait_until
+
+EXE = r"C:\tools\claude.exe"
+
+
+def ok_json(text, sid):
+    return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text, "session_id": sid})
+
+
+class FakeRun:
+    def __init__(self, outs):
+        self.outs, self.calls = list(outs), []
+
+    def __call__(self, args, cwd, env, timeout, cancel):
+        self.calls.append({"args": args, "cwd": cwd, "env": env, "timeout": timeout})
+        out = self.outs.pop(0)
+        if isinstance(out, BaseException):
+            raise out
+        return out
+
+
+def make(tmp_path, run, which=lambda n: EXE):
+    return cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", timeout=99, which=which, run=run,
+                              claude_dir=tmp_path / "claude-home")
+
+
+def test_status(tmp_path):
+    assert make(tmp_path, FakeRun([]), which=lambda n: None).status()[0] == "missing"
+    assert make(tmp_path, FakeRun([]), which=lambda n: r"C:\x\claude.cmd").status()[0] == "missing"   # 배치 파일은 안 씀
+    assert make(tmp_path, FakeRun([]), which=lambda n: r"C:\x\CLAUDE.EXE").status() == ("ready", "")
+
+
+def test_first_then_resume(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("KEEP_ME", "1")
+    run = FakeRun([(0, ok_json("첫 답", "SID-PLACE"), "")])
+    a = make(tmp_path, run)
+    sid, err = a.tell(None, "안녕")
+    assert err is None
+    wait_until(lambda: a.sessions()[0]["state"] == "done")
+    first = run.calls[0]
+    assert first["args"][:3] == [EXE, "-p", "안녕"]
+    assert first["args"][3:5] == ["--output-format", "json"]
+    assert first["args"][5:] == ["--session-id", sid]
+    assert first["cwd"] == str(tmp_path / "work")
+    assert first["timeout"] == 99
+    assert "ANTHROPIC_API_KEY" not in first["env"] and first["env"]["KEEP_ME"] == "1"
+    assert first["env"]["HERMES_IN_BRAIN"] == "1"                  # 이 세션 안에서 hermes update 막기
+    assert "--bare" not in first["args"]
+    run.outs.append((0, ok_json("둘째 답", sid), ""))
+    a.tell(sid, "-rf 같은 말")
+    wait_until(lambda: len(run.calls) == 2 and a.sessions()[0]["state"] == "done")
+    second = run.calls[1]["args"]
+    assert second[2] == " -rf 같은 말"
+    assert second[5:] == ["--resume", "SID-PLACE"]               # 첫 답이 준 session_id 로 이어 감
+    assert a.sessions()[0]["text"] == "둘째 답"
+
+
+def test_files_in_prompt(tmp_path):
+    run = FakeRun([(0, ok_json("봤어요", "x"), "")])
+    a = make(tmp_path, run)
+    a.tell(None, "이거 봐", files=[r"C:\data\a.jpg"])
+    wait_until(lambda: run.calls and a.sessions()[0]["state"] == "done")
+    assert run.calls[0]["args"][2] == "이거 봐\n\n[첨부 파일] C:\\data\\a.jpg"
+
+
+def test_error_result_is_stalled(tmp_path):
+    bad = json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                      "result": "Claude AI usage limit reached", "session_id": "x"})
+    run = FakeRun([(1, bad, "")])
+    a = make(tmp_path, run)
+    a.tell(None, "x")
+    wait_until(lambda: a.sessions()[0]["state"] == "stalled")
+    assert "usage limit" in a.sessions()[0]["note"]
+
+
+def test_garbage_output_is_stalled(tmp_path):
+    run = FakeRun([(1, "not json", "boom")])
+    a = make(tmp_path, run)
+    a.tell(None, "x")
+    wait_until(lambda: a.sessions()[0]["state"] == "stalled")
+    assert a.sessions()[0]["note"] == "boom"
+
+
+def test_missing_exe_turn_fails(tmp_path):
+    a = make(tmp_path, FakeRun([]), which=lambda n: None)
+    a.tell(None, "x")
+    wait_until(lambda: a.sessions()[0]["state"] == "stalled")
+    assert "claude" in a.sessions()[0]["note"]
+
+
+def test_parse_result_last_line():
+    out = "경고 한 줄\n" + ok_json("답", "S")
+    assert cc.parse_result(0, out, "", "fallback") == ("답", "S", None)
+
+
+def test_hello(tmp_path):
+    run = FakeRun([(0, ok_json("안녕", "x"), "")])
+    a = make(tmp_path, run)
+    assert a.hello() == (True, "안녕")
+    args = run.calls[0]["args"]
+    assert "--no-session-persistence" in args and "--bare" not in args
+
+
+@pytest.mark.skipif(os.name != "nt", reason="윈도우 전용 (.exe)")
+def test_exe_found_behind_npm_cmd_shim(tmp_path):
+    # PATH 에 claude.cmd (npm) 가 claude.exe 보다 앞에 있어도 .exe 를 찾음
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "claude.cmd").write_text("@echo off\n")
+    (b / "claude.exe").write_bytes(b"MZ")
+    path = os.pathsep.join([str(a), str(b)])
+    assert cc.find_exe("claude", lambda n: shutil.which(n, path=path)) == str(b / "claude.exe")
+    assert cc.find_exe("claude", lambda n: shutil.which(n, path=str(a))) is None
+
+
+def test_failed_first_turn_resumes_existing_transcript(tmp_path):
+    # 첫 차례가 멈춤 · 실패로 끝나도 claude 가 세션 파일을 만들었으면 --session-id 를 또 쓰면 거절됨 → --resume
+    run = FakeRun([(1, "not json", "끊김")])
+    a = make(tmp_path, run)
+    sid, _ = a.tell(None, "첫 말")
+    wait_until(lambda: a.sessions()[0]["state"] == "stalled")
+    assert run.calls[0]["args"][5:] == ["--session-id", sid]
+    f = tmp_path / "claude-home" / "projects" / "C--work" / (sid + ".jsonl")
+    f.parent.mkdir(parents=True)
+    f.write_text("{}\n", encoding="utf-8")
+    run.outs.append((0, ok_json("이어 감", sid), ""))
+    a.tell(sid, "또")
+    wait_until(lambda: len(run.calls) == 2 and a.sessions()[0]["state"] == "done")
+    assert run.calls[1]["args"][5:] == ["--resume", sid]
+
+
+def test_failed_first_turn_without_transcript_reuses_session_id(tmp_path):
+    run = FakeRun([(1, "not json", "끊김"), (0, ok_json("됨", "x"), "")])
+    a = make(tmp_path, run)
+    sid, _ = a.tell(None, "첫 말")
+    wait_until(lambda: a.sessions()[0]["state"] == "stalled")
+    a.tell(sid, "또")
+    wait_until(lambda: len(run.calls) == 2 and a.sessions()[0]["state"] == "done")
+    assert run.calls[1]["args"][5:] == ["--session-id", sid]
+
+
+def test_claude_dir_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    a = cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", which=lambda n: EXE, run=FakeRun([]))
+    assert a.claude_dir() == tmp_path / "cfg"
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    assert a.claude_dir() == cc.Path.home() / ".claude"
+
+
+def make_p(tmp_path, run, **kw):
+    return cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", timeout=99, which=lambda n: EXE, run=run,
+                              claude_dir=tmp_path / "claude-home", **kw)
+
+
+def test_permit_adds_mcp_args_and_timeout_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("MCP_TOOL_TIMEOUT", raising=False)
+    asked = []
+
+    def permit(sid):
+        asked.append(sid)
+        return tmp_path / "permit" / (sid + ".json")
+
+    run = FakeRun([(0, ok_json("됨", "x"), "")])
+    a = make_p(tmp_path, run, permit=permit)
+    sid, _ = a.tell(None, "파일 만들어")
+    wait_until(lambda: run.calls and a.sessions()[0]["state"] == "done")
+    args, env = run.calls[0]["args"], run.calls[0]["env"]
+    assert asked == [sid]                                          # 어댑터 안 id (뇌 전체 id 는 "claude:" + sid)
+    assert args[5:7] == ["--session-id", sid]
+    i = args.index("--mcp-config")
+    assert args[i + 1] == str(tmp_path / "permit" / (sid + ".json"))
+    assert args[i + 2:i + 4] == ["--permission-prompt-tool", "mcp__hermes__permit"]   # 여러 값 옵션 뒤엔 바로 옵션
+    assert env["MCP_TOOL_TIMEOUT"] == "330000"
+    assert "--strict-mcp-config" not in args and "--permission-mode" not in args
+
+
+def test_no_permit_no_mcp_args(tmp_path, monkeypatch):
+    monkeypatch.delenv("MCP_TOOL_TIMEOUT", raising=False)
+    run = FakeRun([(0, ok_json("됨", "x"), "")])
+    a = make_p(tmp_path, run)
+    a.tell(None, "x")
+    wait_until(lambda: run.calls and a.sessions()[0]["state"] == "done")
+    args, env = run.calls[0]["args"], run.calls[0]["env"]
+    assert "--mcp-config" not in args and "--permission-prompt-tool" not in args
+    assert "--permission-mode" not in args
+    assert "MCP_TOOL_TIMEOUT" not in env
+
+
+def test_mode_passed(tmp_path):
+    run = FakeRun([(0, ok_json("됨", "x"), ""), (0, ok_json("또", "x"), "")])
+    a = make_p(tmp_path, run, mode="default", permit=lambda sid: "p.json")
+    sid, _ = a.tell(None, "x")
+    wait_until(lambda: run.calls and a.sessions()[0]["state"] == "done")
+    args = run.calls[0]["args"]
+    i = args.index("--permission-mode")
+    assert args[i + 1] == "default"
+    a.tell(sid, "또")                                               # 이어 가기에도 같은 인자
+    wait_until(lambda: len(run.calls) == 2 and a.sessions()[0]["state"] == "done")
+    args2 = run.calls[1]["args"]
+    assert args2[5:7] == ["--resume", "x"]
+    assert "--permission-mode" in args2 and "--mcp-config" in args2
+
+
+def test_hello_has_no_permit_args(tmp_path):
+    run = FakeRun([(0, ok_json("안녕", "x"), "")])
+    a = make_p(tmp_path, run, permit=lambda sid: "p.json", mode="default")
+    assert a.hello() == (True, "안녕")
+    assert "--mcp-config" not in run.calls[0]["args"]
+
+
+def test_permit_tool_disallowed_as_plain_tool(tmp_path):
+    # 덧막이: 모델이 허락 도구를 보통 도구로 불러 가짜 물음을 못 만들게
+    run = FakeRun([(0, ok_json("됨", "x"), ""), (0, ok_json("됨", "x"), "")])
+    a = make_p(tmp_path, run, permit=lambda sid: "p.json")
+    a.tell(None, "x")
+    wait_until(lambda: run.calls and a.sessions()[0]["state"] == "done")
+    args = run.calls[0]["args"]
+    i = args.index("--disallowedTools")
+    assert args[i + 1:i + 3] == ["mcp__hermes__permit", "--mcp-config"]    # 여러 값 옵션 뒤엔 바로 옵션
+    b = make_p(tmp_path / "b", run)
+    b.tell(None, "x")
+    wait_until(lambda: len(run.calls) == 2 and b.sessions()[0]["state"] == "done")
+    assert "--disallowedTools" not in run.calls[1]["args"]
+
+
+def test_on_turn_end_every_way(tmp_path):
+    # 정상 끝 · 오류 답 · 시간 초과 · 멈춤 · 실행 오류 모두 차례 끝을 알림 (남은 허락 물음을 닫게)
+    bad = json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                      "result": "x", "session_id": "S"})
+    run = FakeRun([(0, ok_json("됨", "S"), ""), (1, bad, ""), (-1, "", "시간 초과"), Cancelled(),
+                   RuntimeError("고장")])
+    ended = []
+    a = make_p(tmp_path, run, on_turn_end=ended.append)
+    sid, _ = a.tell(None, "하나")
+    for i in range(1, 6):
+        wait_until(lambda: len(ended) == i and not a.runner.busy(sid))
+        if i < 5:
+            a.tell(sid, "또")
+    assert ended == [sid] * 5
+
+
+def test_on_turn_end_error_keeps_turn(tmp_path):
+    def boom(sid):
+        raise RuntimeError("콜백 고장")
+
+    run = FakeRun([(0, ok_json("답", "x"), "")])
+    a = make_p(tmp_path, run, on_turn_end=boom)
+    a.tell(None, "x")
+    wait_until(lambda: a.sessions()[0]["state"] == "done")
+    assert a.sessions()[0]["text"] == "답"
+
+
+# ── 3 차: PC 에서 연 세션 골라 기기에 보이기 ──
+import threading  # noqa: E402
+import time  # noqa: E402
+
+from hermes.agents import claude_history as ch  # noqa: E402
+
+PC = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+def pc_log(tmp_path, recs, sid=PC, age=3600, key="C--pc-proj"):
+    p = tmp_path / "claude-home" / "projects" / key / (sid + ".jsonl")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    t = time.time() - age
+    os.utime(p, (t, t))
+    return p
+
+
+def talk(cwd, me="예시 질문", reply="예시 답", done=True):
+    recs = [{"type": "user", "message": {"role": "user", "content": me}, "cwd": str(cwd)}]
+    if done:
+        recs.append({"type": "assistant", "cwd": str(cwd), "message": {"role": "assistant", "stop_reason": "end_turn",
+                                                                       "content": [{"type": "text", "text": reply}]}})
+    return recs
+
+
+def proj(tmp_path, name="pc-proj"):
+    d = tmp_path / name
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def test_history_hides_brain_sessions_and_marks_picked(tmp_path):
+    run = FakeRun([(0, ok_json("됨", "x"), "")])
+    a = make(tmp_path, run)
+    mine, _ = a.tell(None, "뇌가 연 세션")
+    wait_until(lambda: not a.runner.busy(mine))
+    work = tmp_path / "work"
+    pc_log(tmp_path, talk(work), sid="bbbbbbbb-0000-0000-0000-000000000001", key="C--work", age=10)   # 뇌 작업 폴더
+    pc_log(tmp_path, talk(proj(tmp_path)), sid=mine, key="elsewhere", age=20)                       # 뇌 runner 가 앎
+    pc_log(tmp_path, talk(proj(tmp_path), "옛 질문"), sid="cccccccc-0000-0000-0000-000000000002", age=500)
+    pc_log(tmp_path, talk(proj(tmp_path), "새 질문"), age=30)
+    assert a.pick("cccccccc-0000-0000-0000-000000000002", True) is True
+    rows = a.history()
+    assert [(r["id"], r["title"], r["picked"]) for r in rows] == [(PC, "새 질문", False),
+                                                                ("cccccccc-0000-0000-0000-000000000002", "옛 질문", True)]
+    assert set(rows[0]) == {"id", "title", "cwd", "mtime", "state", "picked"}
+    assert rows[0]["cwd"] == str(tmp_path / "pc-proj")
+    one = a.history(limit=1)                                       # 목록 밖으로 밀린 고른 세션은 끝에 붙음
+    assert [(r["id"], r["picked"]) for r in one] == [(PC, False), ("cccccccc-0000-0000-0000-000000000002", True)]
+
+
+def test_pick_saves_limits_and_checks(tmp_path):
+    a = make(tmp_path, FakeRun([]))
+    pc_log(tmp_path, talk(proj(tmp_path)))
+    assert a.pick(PC, True) is True and a.pick(PC, True) is True
+    assert json.loads((tmp_path / "picked.json").read_text(encoding="utf-8")) == [PC]
+    assert not (tmp_path / "picked.json.tmp").exists()
+    assert a.pick("dddddddd-0000-0000-0000-000000000000", True) is False        # 기록 없음
+    pc_log(tmp_path, talk(tmp_path / "work"), sid="eeeeeeee-0000-0000-0000-000000000000", key="C--work")
+    assert a.pick("eeeeeeee-0000-0000-0000-000000000000", True) is False        # 뇌 작업 폴더 세션
+    for bad in ("", "../x", "a b", "a*", "x" * 81, "가나"):
+        with pytest.raises(ValueError):
+            a.pick(bad, True)
+    assert a.pick(PC, False) is True and a.pick(PC, False) is True
+    assert json.loads((tmp_path / "picked.json").read_text(encoding="utf-8")) == []
+    ids = ["ffffffff-0000-0000-0000-%012d" % i for i in range(21)]
+    for i in ids:
+        pc_log(tmp_path, talk(proj(tmp_path)), sid=i)
+    assert [a.pick(i, True) for i in ids] == [True] * 20 + [False]  # 최대 20
+
+
+def test_picked_row_and_detail_from_transcript(tmp_path):
+    run = FakeRun([(0, ok_json("뇌 답", "x"), "")])
+    a = make(tmp_path, run)
+    brain, _ = a.tell(None, "뇌 말")
+    wait_until(lambda: a.runner.rows()[0]["state"] == "done")
+    recs = [{"type": "custom-title", "customTitle": "PC 에서 붙인 이름"}] + talk(proj(tmp_path), "첫 질문", "첫 답") \
+        + talk(proj(tmp_path), "둘째 질문", "둘째\n답")
+    p = pc_log(tmp_path, recs)
+    assert [r["id"] for r in a.sessions()] == [brain]              # 고르기 전엔 안 보임
+    a.pick(PC, True)
+    rows = {r["id"]: r for r in a.sessions()}
+    assert set(rows[PC]) == set(rows[brain])                       # 행 칸 = runner.rows() 와 같은 모양
+    r = rows[PC]
+    assert (r["title"], r["state"], r["note"], r["text"], r["ask"], r["since"]) == \
+        ("PC 에서 붙인 이름", "done", "둘째 답", "둘째\n답", "둘째 질문", None)
+    assert 3590 <= r["age"] <= 3700
+    assert a.detail(PC, 2) == ch.feed(p, 2)
+    assert [t["me"] for t in a.detail(PC, 2)["feed"]] == ["둘째 질문", "첫 질문"]
+    assert a.detail(brain)["feed"][0]["items"] == [{"t": "뇌 답", "final": True}]
+    p.unlink()                                                     # 기록이 없어지면 행에서 빠짐
+    assert [r["id"] for r in a.sessions()] == [brain]
+    assert a.detail(PC) is None
+
+
+def test_tell_picked_resumes_same_session_in_its_cwd(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    run = FakeRun([(0, ok_json("이어 받음", PC), ""), (0, ok_json("또", PC), "")])
+    ended, asked = [], []
+    a = make_p(tmp_path, run, mode="default", on_turn_end=ended.append,
+               permit=lambda sid: asked.append(sid) or tmp_path / "permit" / (sid + ".json"))
+    pc_log(tmp_path, talk(proj(tmp_path)))
+    a.pick(PC, True)
+    assert a.tell(PC, "이어서 해 줘") == (PC, None)
+    wait_until(lambda: run.calls and not a.pc.busy(PC))
+    c = run.calls[0]
+    assert c["args"][:3] == [EXE, "-p", "이어서 해 줘"]
+    assert c["args"][5:7] == ["--resume", PC]
+    assert c["cwd"] == str(tmp_path / "pc-proj") and c["timeout"] == 99
+    assert "ANTHROPIC_API_KEY" not in c["env"] and c["env"]["MCP_TOOL_TIMEOUT"] == "330000"
+    assert c["env"]["HERMES_IN_BRAIN"] == "1"
+    i = c["args"].index("--permission-mode")
+    assert c["args"][i + 1] == "default" and "--mcp-config" in c["args"] and "--permission-prompt-tool" in c["args"]
+    assert asked == [PC] and ended == [PC]
+    assert a.runner.rows() == []                                   # 뇌 세션 목록엔 안 섞임
+    a.tell(PC, "또")
+    wait_until(lambda: len(run.calls) == 2 and not a.pc.busy(PC))
+    assert run.calls[1]["args"][5:7] == ["--resume", PC] and run.calls[1]["cwd"] == str(tmp_path / "pc-proj")
+
+
+def test_tell_picked_forked_id_is_error_and_keeps_native(tmp_path):
+    # claude 판이 바뀌어 --resume 이 새 id 로 갈라지면 오류 · native 는 그대로 (다음에도 --resume PC)
+    other = "99999999-0000-0000-0000-000000000000"
+    run = FakeRun([(0, ok_json("갈라진 답", other), ""), (0, ok_json("됨", PC), "")])
+    a = make(tmp_path, run)
+    pc_log(tmp_path, talk(proj(tmp_path)))
+    a.pick(PC, True)
+    a.tell(PC, "x")
+    wait_until(lambda: run.calls and not a.pc.busy(PC))
+    r = next(x for x in a.sessions() if x["id"] == PC)
+    assert r["state"] == "stalled" and r["note"] == "세션이 갈라졌어요 (새 id 99999999…) · PC 에서 확인해 주세요"
+    assert a.pc.db[PC]["native"] == PC
+    a.tell(PC, "y")
+    wait_until(lambda: len(run.calls) == 2 and not a.pc.busy(PC))
+    assert run.calls[1]["args"][5:7] == ["--resume", PC]
+    assert next(x for x in a.sessions() if x["id"] == PC)["state"] == "done"
+
+
+class Block:
+    """멈출 때까지 도는 가짜 claude."""
+    def __init__(self):
+        self.calls, self.started = [], threading.Event()
+
+    def __call__(self, args, cwd, env, timeout, cancel):
+        self.calls.append({"args": args, "cwd": cwd})
+        self.started.set()
+        cancel.wait(5)
+        raise Cancelled()
+
+
+def test_picked_working_while_brain_writes_then_stop(tmp_path):
+    run = Block()
+    a = make(tmp_path, run)
+    pc_log(tmp_path, talk(proj(tmp_path)))
+    a.pick(PC, True)
+    a.tell(PC, "길게")
+    run.started.wait(2)
+    r = next(x for x in a.sessions() if x["id"] == PC)
+    assert r["state"] == "working" and r["note"] == "작업 중" and r["since"] is not None
+    assert a.tell(PC, "다음") == (PC, None)                        # 뇌가 쓰는 중 = 덧막이 없이 대기열
+    assert "대기 1" in next(x for x in a.sessions() if x["id"] == PC)["note"]
+    assert a.stop(PC) is None
+    wait_until(lambda: not a.pc.busy(PC))
+    r = next(x for x in a.sessions() if x["id"] == PC)
+    assert (r["state"], r["note"]) == ("stalled", "멈춤")
+    assert len(run.calls) == 1
+    assert a.stop(PC) == "일하는 중이 아니에요"
+
+
+def test_tell_picked_guard_when_pc_window_writes(tmp_path):
+    run = FakeRun([(0, ok_json("됨", PC), ""), (0, ok_json("됨", PC), "")])
+    a = make(tmp_path, run)
+    d = proj(tmp_path)
+    p = pc_log(tmp_path, talk(d), age=5)                           # 5 초 전에 바뀜 = PC 창에서 쓰는 중
+    a.pick(PC, True)
+    assert a.tell(PC, "x") == (PC, cc.PC_BUSY)
+    pc_log(tmp_path, talk(d, done=False), age=60)                  # 1 분 조용해도 PC 차례가 열려 있음
+    assert next(x for x in a.sessions() if x["id"] == PC)["note"] == "PC 에서 작업 중"
+    assert a.tell(PC, "x") == (PC, cc.PC_BUSY)
+    assert run.calls == []
+    pc_log(tmp_path, talk(d), age=60)
+    assert a.tell(PC, "x") == (PC, None)
+    wait_until(lambda: run.calls and not a.pc.busy(PC))
+    end = a._pc_end[PC]
+    os.utime(p, (end - 0.5, end - 0.5))                            # 방금 뇌 차례가 쓴 것 = 막지 않음
+    assert a.tell(PC, "y") == (PC, None)
+    wait_until(lambda: len(run.calls) == 2 and not a.pc.busy(PC))
+    now = time.time() + 1
+    os.utime(p, (now, now))                                        # 뇌 차례 뒤 PC 창이 씀
+    assert a.tell(PC, "z") == (PC, cc.PC_BUSY)
+    assert len(run.calls) == 2
+
+
+def test_tell_picked_needs_session_folder(tmp_path):
+    run = FakeRun([])
+    a = make(tmp_path, run)
+    gone = tmp_path / "gone"
+    pc_log(tmp_path, talk(gone))
+    a.pick(PC, True)
+    assert a.tell(PC, "x") == (PC, cc.NO_DIR)
+    assert a._turn(PC, PC, "x", [], threading.Event(), cwd=str(gone)) == (None, None, cc.NO_DIR)   # 돌기 직전에 없어짐
+    assert run.calls == [] and not gone.exists()                   # 폴더를 새로 만들지 않음
+
+
+def test_not_picked_goes_to_brain_runner(tmp_path):
+    run = FakeRun([(0, ok_json("됨", "x"), "")])
+    a = make(tmp_path, run)
+    pc_log(tmp_path, talk(proj(tmp_path)))
+    assert a.tell(PC, "x") == (PC, "없는 세션이에요")              # 안 고른 PC 세션엔 못 씀
+    assert a.detail(PC) is None
+    sid, _ = a.tell(None, "새 세션")
+    wait_until(lambda: run.calls and not a.runner.busy(sid))
+    assert run.calls[0]["cwd"] == str(tmp_path / "work") and run.calls[0]["args"][5:] == ["--session-id", sid]
+
+
+def test_picked_file_unreadable_keeps_last_list(tmp_path):
+    a = make(tmp_path, FakeRun([]))
+    pc_log(tmp_path, talk(proj(tmp_path)))
+    a.pick(PC, True)
+    assert [r["id"] for r in a.sessions()] == [PC]
+    (tmp_path / "picked.json").write_text("{깨짐", encoding="utf-8")   # 읽다 만 순간 같은 것
+    assert [r["id"] for r in a.sessions()] == [PC]
+    (tmp_path / "picked.json").unlink()
+    assert a.sessions() == []

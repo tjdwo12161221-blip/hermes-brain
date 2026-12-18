@@ -1,0 +1,437 @@
+import threading
+import time
+
+from hermes import permit
+from hermes.agents import claude_code as cc
+from hermes.agents.base import Agent
+from hermes.agents.echo import EchoAgent
+from hermes.config import Config
+from hermes.permit import Permits
+from hermes.sessions import Brain
+from tests.helpers import wait_until
+
+
+class Fake(Agent):
+    def __init__(self, key, st=("ready", ""), rows=()):
+        self.key, self.label, self._st, self._rows = key, key.upper(), st, list(rows)
+        self.told = []
+        self.status_calls = 0
+
+    def status(self):
+        self.status_calls += 1
+        return self._st
+
+    def sessions(self):
+        return [dict(r) for r in self._rows]
+
+    def detail(self, sid, n=1):
+        return {"id": sid, "feed": [{"me": "m", "me_imgs": [], "items": []}], "more": False} if sid == "1" else None
+
+    def tell(self, sid, text, files=()):
+        self.told.append((sid, text))
+        return (sid or "new1"), None
+
+    def stop(self, sid):
+        return None if sid == "1" else "일하는 중이 아니에요"
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def cfg(tmp_path, **agents):
+    c = Config(tmp_path / "config.json")
+    for k, on in agents.items():
+        c.set_agent(k, on=on)
+    return c
+
+
+def sync(f):
+    f()
+
+
+def brain(agents, c, **kw):
+    """상태 확인을 그 자리에서 (시험용 spawn)."""
+    return Brain(agents, c, spawn=sync, **kw)
+
+
+def row(i, state="done", age=0):
+    return {"id": i, "title": "t" + i, "state": state, "note": "", "text": "", "ask": "", "age": age, "since": None}
+
+
+def test_rows_prefixed_and_sorted(tmp_path):
+    a = Fake("aa", rows=[row("1", "done", 5), row("2", "working", 9)])
+    b = Fake("bb", rows=[row("3", "question", 50), row("4", "stalled", 1)])
+    br = brain([a, b], cfg(tmp_path, aa=True, bb=True))
+    st = br.state()
+    assert [r["id"] for r in st["sessions"]] == ["bb:3", "bb:4", "aa:2", "aa:1"]
+    assert st["sessions"][0]["agent"] == "bb"
+    assert isinstance(st["v"], str) and isinstance(st["now"], float)
+
+
+def test_off_agent_hidden(tmp_path):
+    a = Fake("aa", rows=[row("1")])
+    br = brain([a], cfg(tmp_path, aa=False))
+    assert br.state()["sessions"] == []
+    assert br.tell("aa:1", "x") == ("error", "없는 세션이에요")
+
+
+def test_status_rows(tmp_path):
+    miss = Fake("m1", st=("missing", "설치 안 됨"), rows=[row("1")])
+    off = Fake("m2", st=("off", "동의 필요"), rows=[row("1")])
+    out = Fake("m3", st=("logged_out", "PC 에서 다시 로그인"), rows=[row("1")])
+    lim = Fake("m4", st=("limit", "한도 · 오후 3시에 풀림"), rows=[row("1")])
+    br = brain([miss, off, out, lim], cfg(tmp_path, m1=True, m2=True, m3=True, m4=True))
+    rows = br.state()["sessions"]
+    # 동의 전 (off) 만 통째로 숨김. 로그인 풀림 · 한도 = 상태 줄 + 세션들, 설치 안 됨 = 세션들만
+    assert [r["id"] for r in rows] == ["m3:_", "m4:_", "m1:1", "m3:1", "m4:1"]
+    assert rows[0]["state"] == "stalled" and rows[0]["note"] == "PC 에서 다시 로그인"
+    assert rows[0]["title"] == "M3"
+    assert br.tell("m3:_", "x")[0] == "error"
+    assert br.session("m3:_", 1) is None
+
+
+def test_status_cached_60s(tmp_path):
+    clk = Clock()
+    a = Fake("aa", rows=[row("1")])
+    br = brain([a], cfg(tmp_path, aa=True), clock=clk)
+    br.state(); br.state()
+    assert a.status_calls == 1
+    clk.t += 61
+    br.state()
+    assert a.status_calls == 2
+
+
+def test_broken_agent_does_not_break_list(tmp_path):
+    class Broken(Fake):
+        def sessions(self):
+            raise RuntimeError("고장")
+
+    br = brain([Broken("x"), Fake("aa", rows=[row("1")])], cfg(tmp_path, x=True, aa=True))
+    assert [r["id"] for r in br.state()["sessions"]] == ["aa:1"]
+
+
+def test_bad_ids_dropped(tmp_path):
+    a = Fake("aa", rows=[row("ok"), row("나쁜 id"), row("x" * 200)])
+    br = brain([a], cfg(tmp_path, aa=True))
+    assert [r["id"] for r in br.state()["sessions"]] == ["aa:ok"]
+
+
+def test_session_detail_and_unknown(tmp_path):
+    br = brain([Fake("aa", rows=[row("1")])], cfg(tmp_path, aa=True))
+    d = br.session("aa:1", 2)
+    assert d["id"] == "aa:1" and d["feed"][0]["me"] == "m"
+    assert br.session("aa:9", 1) is None
+    assert br.session("zz:1", 1) is None
+    assert br.session("nocolon", 1) is None
+
+
+def test_tell_sent_or_queued(tmp_path):
+    a = Fake("aa", rows=[row("1", "done"), row("2", "working")])
+    br = brain([a], cfg(tmp_path, aa=True))
+    assert br.tell("aa:1", "하나") == ("sent", None)
+    assert br.tell("aa:2", "둘") == ("queued", None)
+    assert a.told == [("1", "하나"), ("2", "둘")]
+
+
+def test_new_uses_new_agent_then_fallback(tmp_path):
+    clk = Clock()
+    c = cfg(tmp_path, aa=True, bb=True)
+    c.set("new_agent", "aa")
+    a = Fake("aa", st=("logged_out", "x"))
+    b = Fake("bb")
+    br = brain([a, b], c, clock=clk)
+    assert br.new("일 시작") is None
+    assert b.told == [(None, "일 시작")] and a.told == []
+    assert br.new("또") == "새 세션은 10 초에 하나만 열어요"
+    clk.t += 11
+    assert br.new("  ") == "빈 말이에요"
+
+
+def test_new_nothing_ready(tmp_path):
+    br = brain([Fake("aa", st=("missing", ""))], cfg(tmp_path, aa=True))
+    assert "쓸 수 있는 AI 가 없어요" in br.new("x")
+
+
+def test_stop(tmp_path):
+    br = brain([Fake("aa", rows=[row("1")])], cfg(tmp_path, aa=True))
+    assert br.stop("aa:1") is None
+    assert br.stop("aa:2") == "일하는 중이 아니에요"
+    assert br.stop("zz:1") == "없는 세션이에요"
+
+
+def test_answer_always_409_in_stage1(tmp_path):
+    br = brain([], cfg(tmp_path))
+    assert br.answer({"id": "r1", "text": "a"}) == (409, {"ok": False, "error": "이미 끝난 물음이에요"})
+
+
+def test_settings_roundtrip_and_validation(tmp_path):
+    c = cfg(tmp_path)
+    br = brain([], c)
+    assert br.settings() == {}
+    assert br.set_settings({"pins": ["echo:1"], "hapWheel": True, "theme": "light", "rep": 130}) is None
+    assert br.settings() == {"pins": ["echo:1"], "hapWheel": True, "theme": "light", "rep": 130}
+    assert br.set_settings({"theme": "x" * 41}) is not None
+    assert br.set_settings({"obj": {"a": 1}}) is not None
+    assert br.set_settings([1]) is not None
+    assert Config(c.path).get("device")["theme"] == "light"
+
+
+def test_settings_limits(tmp_path):
+    # 기기가 아무 키나 계속 보내도 config.json 이 끝없이 커지지 않게
+    c = cfg(tmp_path)
+    br = brain([], c)
+    real = {"zoom": 1.15, "theme": "light", "repeatMs": 130, "alerts": "all", "sound": True, "haptic": 2,
+            "hapWheel": True, "hidePersonal": False, "dimMin": 10,
+            "pins": ["claude:" + "a" * 83] * 5}                   # 지금 기기 · 가짜 Hermes 가 쓰는 키 전부
+    assert br.set_settings(real) is None
+    assert br.set_settings({"k%d" % i: i for i in range(64 - len(real))}) is None
+    assert len(Config(c.path).get("device")) == 64
+    assert br.set_settings({"more": 1}) == "설정이 너무 많아요"   # 새 키 = 상한 넘음
+    assert br.set_settings({"zoom": 1, "k0": 5}) is None         # 있던 키 고치기는 됨
+    assert br.set_settings({"k%d" % i: 0 for i in range(65)}) is not None
+    assert br.set_settings({"x" * 41: 1}) is not None            # 키 길이
+    big = ["가" * 200] * 4                                        # 값 하나 2 KB 넘음 (UTF-8 바이트로)
+    assert br.set_settings({"k1": big}) == "설정 값이 너무 커요: k1"
+    d = Config(c.path).get("device")
+    assert len(d) == 64 and d["k0"] == 5 and d["k1"] == 1 and "more" not in d
+
+
+def test_with_real_echo(tmp_path):
+    br = Brain([EchoAgent(tmp_path / "e.json")], cfg(tmp_path, echo=True))
+    assert br.new("안녕") is None
+    wait_until(lambda: br.state()["sessions"] and br.state()["sessions"][0]["state"] == "done")
+    r = br.state()["sessions"][0]
+    assert r["id"].startswith("echo:") and r["text"] == "따라 말하기: 안녕"
+    assert br.tell(r["id"], "또") == ("sent", None)
+    wait_until(lambda: len(br.session(r["id"], 5)["feed"]) == 2)
+
+
+def test_failed_status_keeps_sessions(tmp_path):
+    # 상태 확인이 한 번 실패해도 (작업 중 포함) 세션이 사라지지 않음 → 기기가 캐시를 안 버림
+    class Bad(Fake):
+        def status(self):
+            raise RuntimeError("agy 가 안 답함")
+
+    br = brain([Bad("aa", rows=[row("1", "working"), row("2")])], cfg(tmp_path, aa=True))
+    assert [r["id"] for r in br.state()["sessions"]] == ["aa:1", "aa:2"]
+
+
+def test_status_never_blocks_state(tmp_path):
+    # agy login --status 가 20 초 걸려도 /api/state 는 바로 (기기는 6 초면 포기)
+    go = threading.Event()
+
+    class Slow(Fake):
+        def status(self):
+            self.status_calls += 1
+            go.wait(10)
+            return ("logged_out", "PC 터미널에서 agy login")
+
+    a = Slow("aa", rows=[row("1")])
+    br = Brain([a], cfg(tmp_path, aa=True))             # 기본 spawn = 뒤 스레드
+    try:
+        t0 = time.monotonic()
+        for _ in range(3):
+            assert [r["id"] for r in br.state()["sessions"]] == ["aa:1"]   # 첫 확인 전 = 준비됨으로 봄
+        assert br.tell("aa:1", "x") == ("sent", None)
+        assert time.monotonic() - t0 < 1
+        assert a.status_calls == 1                       # 확인은 AI 마다 하나씩만 돎
+    finally:
+        go.set()
+    wait_until(lambda: [r["id"] for r in br.state()["sessions"]] == ["aa:_", "aa:1"])
+    assert br.tell("aa:1", "y") == ("error", "PC 터미널에서 agy login")
+
+
+def test_status_spawn_failure_retries(tmp_path):
+    n = []
+
+    def bad_spawn(f):
+        n.append(1)
+        if len(n) == 1:
+            raise RuntimeError("스레드 못 띄움")
+        f()
+
+    a = Fake("aa", st=("logged_out", "x"), rows=[row("1")])
+    br = Brain([a], cfg(tmp_path, aa=True), spawn=bad_spawn)
+    assert [r["id"] for r in br.state()["sessions"]] == ["aa:1"]
+    assert [r["id"] for r in br.state()["sessions"]] == ["aa:_", "aa:1"]
+
+
+# ── 2 차 허락 문
+
+def ask_bg(p, sid, tool, inp):
+    got = {}
+    th = threading.Thread(target=lambda: got.__setitem__("r", p.ask(sid, tool, inp)), daemon=True)
+    th.start()
+    return th, got
+
+
+def test_question_row_and_req(tmp_path):
+    p = Permits()
+    a = Fake("aa", rows=[row("1", "working", 3), row("2", "done", 1)])
+    br = brain([a], cfg(tmp_path, aa=True), permits=p)
+    v0 = br.state()["v"]
+    th, _ = ask_bg(p, "aa:1", "Bash", {"command": "npm test", "description": "시험"})
+    wait_until(lambda: p.pending("aa:1"))
+    st = br.state()
+    r = st["sessions"][0]
+    assert r["id"] == "aa:1" and r["state"] == "question"            # question 이 맨 앞
+    assert r["req"] == {"id": p.pending("aa:1")["id"], "kind": "perm", "tool": "Bash", "desc": "npm test",
+                        "why": "시험", "always": ""}                  # Bash = 「항상」 단추 없음
+    assert "req" not in st["sessions"][1]
+    assert st["v"] != v0
+    p.answer("aa:1", "deny")
+    th.join(5)
+    assert br.state()["sessions"][0]["state"] == "working"
+
+
+def test_answer_allow_releases(tmp_path):
+    p = Permits()
+    br = brain([Fake("aa", rows=[row("1", "working")])], cfg(tmp_path, aa=True), permits=p)
+    th, got = ask_bg(p, "aa:1", "Write", {"file_path": "hello.txt", "content": "hi"})
+    wait_until(lambda: p.pending("aa:1"))
+    qid = br.state()["sessions"][0]["req"]["id"]
+    assert br.answer({"id": qid, "behavior": "allow", "always": True}) == (200, {"ok": True, "error": None})
+    th.join(5)
+    assert got["r"] == {"behavior": "allow", "updatedInput": {"file_path": "hello.txt", "content": "hi"}}
+    assert p.ask("aa:1", "Write", {"file_path": "b"})["behavior"] == "allow"       # 항상 허용 = 다시 안 물음
+
+
+def test_answer_no_question_409(tmp_path):
+    p = Permits()
+    br = brain([Fake("aa", rows=[row("1", "working")])], cfg(tmp_path, aa=True), permits=p)
+    gone = (409, {"ok": False, "error": "이미 끝난 물음이에요"})
+    assert br.answer({"id": "aa:1:1", "behavior": "allow"}) == gone
+    assert br.answer({"behavior": "allow"}) == gone
+    th, _ = ask_bg(p, "aa:1", "Bash", {"command": "ls"})
+    qid = wait_until(lambda: p.pending("aa:1"))["id"]
+    assert br.answer({"id": qid + "0", "behavior": "allow"}) == gone            # 그새 바뀐 물음 · 옛 물음 id
+    assert br.answer({"id": "aa:1", "behavior": "allow"}) == gone               # 세션 id 가 아니라 물음 id 로
+    assert p.pending("aa:1") is not None
+    p.answer("aa:1", "deny")
+    th.join(5)
+
+
+def test_answer_bad_behavior_400(tmp_path):
+    p = Permits()
+    br = brain([Fake("aa", rows=[row("1", "working")])], cfg(tmp_path, aa=True), permits=p)
+    th, _ = ask_bg(p, "aa:1", "Bash", {"command": "ls"})
+    qid = wait_until(lambda: p.pending("aa:1"))["id"]
+    assert br.answer({"id": qid, "behavior": "maybe"}) == (400, {"ok": False, "error": "behavior 는 allow · deny"})
+    assert br.answer({"id": qid, "text": "글 답"})[0] == 400
+    assert p.pending("aa:1") is not None
+    p.answer("aa:1", "deny")
+    th.join(5)
+
+
+def test_answer_pc_409(tmp_path):
+    p = Permits()
+    br = brain([Fake("aa", rows=[row("1", "working")])], cfg(tmp_path, aa=True), permits=p)
+    th, _ = ask_bg(p, "aa:1", "Bash", {"command": "ls"})
+    qid = wait_until(lambda: p.pending("aa:1"))["id"]
+    assert br.answer({"id": qid, "pc": True}) == (409, {"ok": False, "error": "PC 화면이 없어요"})
+    assert p.pending("aa:1") is not None
+    p.answer("aa:1", "deny")
+    th.join(5)
+
+
+def test_stop_closes_open_question(tmp_path):
+    # 멈춘 세션의 물음은 바로 거절 → 다음 차례 물음이 5 분 막히지 않음
+    p = Permits()
+    br = brain([Fake("aa", rows=[row("1", "working")])], cfg(tmp_path, aa=True), permits=p)
+    th, got = ask_bg(p, "aa:1", "Bash", {"command": "ls"})
+    wait_until(lambda: p.pending("aa:1"))
+    assert br.stop("aa:1") is None
+    th.join(5)
+    assert got["r"]["behavior"] == "deny" and p.pending("aa:1") is None
+
+
+def test_stop_closes_question_even_if_not_working(tmp_path):
+    # runner 가 「일하는 중 아님」 이어도 (클로드가 이미 꺼짐) 남은 물음은 닫음
+    p = Permits()
+    br = brain([Fake("aa", rows=[row("2", "done")])], cfg(tmp_path, aa=True), permits=p)
+    th, got = ask_bg(p, "aa:2", "Edit", {"file_path": "a"})
+    wait_until(lambda: p.pending("aa:2"))
+    assert br.stop("aa:2") == "일하는 중이 아니에요"
+    th.join(5)
+    assert got["r"]["behavior"] == "deny" and p.pending("aa:2") is None
+
+
+def test_brain_wires_turn_end(tmp_path):
+    # 뇌가 만들 때 on_turn_end 를 permits.cancel("<key>:<id>") 로 이어 줌 (이미 있으면 그대로)
+    class Turn(Fake):
+        def __init__(self, key, cb=None):
+            super().__init__(key, rows=[row("1", "working")])
+            self.on_turn_end = cb
+
+    p = Permits()
+    mine = lambda sid: None
+    a, b, c = Turn("aa"), Turn("bb", cb=mine), Fake("cc")
+    brain([a, b, c], cfg(tmp_path, aa=True, bb=True, cc=True), permits=p)
+    assert b.on_turn_end is mine and not hasattr(c, "on_turn_end")
+    th, got = ask_bg(p, "aa:1", "Edit", {"file_path": "a"})
+    wait_until(lambda: p.pending("aa:1"))
+    a.on_turn_end("1")
+    th.join(5)
+    assert got["r"] == {"behavior": "deny", "message": permit.ENDED}
+    d = Turn("dd")
+    brain([d], cfg(tmp_path, dd=True))                    # 허락 문 없음 = 안 이음
+    assert d.on_turn_end is None
+
+
+def test_claude_turn_end_closes_questions(tmp_path):
+    # 클로드가 비정상으로 끝나면 떠 있는 물음 · 줄 선 물음이 5 분 남지 않고 바로 거절
+    go = threading.Event()
+
+    def run(args, cwd, env, timeout, cancel):
+        go.wait(10)
+        return 1, "", "claude 죽음"
+
+    a = cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", which=lambda n: r"C:\x\claude.exe", run=run,
+                           claude_dir=tmp_path / "ch", permit=lambda sid: "p.json")
+    p = Permits()
+    br = brain([a], cfg(tmp_path, claude=True), permits=p)
+    sid, _ = a.tell(None, "일 해")
+    full = "claude:" + sid
+    th1, got1 = ask_bg(p, full, "Edit", {"file_path": "a"})
+    assert wait_until(lambda: br.state()["sessions"][0]["state"] == "question")
+    th2, got2 = ask_bg(p, full, "Write", {"file_path": "b"})
+    time.sleep(0.3)                                       # 둘째가 줄에 설 때까지
+    go.set()
+    th1.join(5)
+    th2.join(5)
+    ended = {"behavior": "deny", "message": permit.ENDED}
+    assert got1["r"] == ended and got2["r"] == ended
+    assert p.pending(full) is None
+
+
+def test_answer_from_before_restart_409(tmp_path):
+    # 뇌를 다시 켜면 물음 번호가 1 부터지만 앞글자가 달라 옛 답이 안 맞음
+    old = Permits()
+    th, _ = ask_bg(old, "aa:1", "Edit", {"file_path": "a"})
+    old_q = wait_until(lambda: old.pending("aa:1"))["id"]
+    old.answer("aa:1", "deny")
+    th.join(5)
+    p = Permits()
+    br = brain([Fake("aa", rows=[row("1", "working")])], cfg(tmp_path, aa=True), permits=p)
+    th, got = ask_bg(p, "aa:1", "Edit", {"file_path": "a"})
+    new_q = wait_until(lambda: p.pending("aa:1"))["id"]
+    assert new_q != old_q and new_q.endswith("-1") and old_q.endswith("-1")
+    assert br.answer({"id": old_q, "behavior": "allow"}) == (409, {"ok": False, "error": "이미 끝난 물음이에요"})
+    assert br.answer({"id": new_q, "behavior": "deny"})[0] == 200
+    th.join(5)
+    assert got["r"]["behavior"] == "deny"
+
+
+def test_state_shows_allow_all_and_changes_v(tmp_path):
+    from hermes.permit import Permits
+    box = {"on": False}
+    br = Brain([EchoAgent(tmp_path / "e.json")], cfg(tmp_path, echo=True), permits=Permits(auto=lambda: box["on"]))
+    a = br.state()
+    box["on"] = True
+    b = br.state()
+    assert a["allow_all"] is False and b["allow_all"] is True and a["v"] != b["v"]

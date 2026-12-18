@@ -1,0 +1,210 @@
+"""뇌: 어댑터들의 세션을 한 목록으로. 기기 문 (gate.py) 은 이 클래스만 부릅니다.
+
+기기에 보내는 세션 id = "<어댑터 key>:<어댑터 안 id>".
+AI 의 세션은 늘 보입니다 (동의 전 (off) 만 통째로 숨김). 기기는 목록에서 사라진 id 의 캐시를 버리기 때문.
+로그인 풀림 · 한도는 세션들 위에 상태 줄 하나 ("<key>:_", stalled, 고치는 한 줄) 를 더 붙이고,
+설치 안 됨은 상태 줄 없이 세션만 (doctor 가 알림).
+상태 확인 (agy login --status 등) 은 뒤 스레드에서 → /api/state 는 기다리지 않음.
+허락 문 (2 차, permits = permit.Permits): 기다리는 허락이 있는 줄은 state="question" + req.
+기기는 req.id (물음 id = "<세션 id>:<6 자>-<번호>") 로 /api/answer 를 보냄.
+on_turn_end 가 있는 어댑터 (클로드) 는 차례가 끝나면 그 세션의 남은 물음을 모두 거절 (permits.cancel).
+"""
+import hashlib
+import json
+import logging
+import re
+import threading
+import time
+
+log = logging.getLogger("hermes.sessions")
+ORDER = {"question": 0, "stalled": 1, "working": 2, "done": 3}
+ID_RE = re.compile(r"^[A-Za-z0-9_\-:.]{1,90}$")
+STATUS_TTL = 60
+SHOW_STATUS = ("logged_out", "limit")
+UNKNOWN = ("ready", "")                                # 첫 확인이 끝나기 전 = 준비됨으로 봄 (목록이 비지 않게)
+MAX_ROWS = 96
+GONE = "이미 끝난 물음이에요"
+SET_KEYS, SET_KEY_N, SET_VAL_B = 64, 40, 2048      # 기기 설정: 모두 합쳐 키 수 · 키 길이 · 값 하나 JSON 바이트
+
+
+def _thread(f):
+    threading.Thread(target=f, name="hermes-status", daemon=True).start()
+
+
+class Brain:
+    def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None):
+        self.agents = {a.key: a for a in agents}
+        self.cfg, self.clock, self.permits = cfg, clock, permits
+        self.spawn = spawn or _thread                  # 상태 확인을 띄우는 법 (시험은 그 자리에서 부름)
+        for a in agents:
+            if permits and hasattr(a, "on_turn_end") and a.on_turn_end is None:
+                a.on_turn_end = lambda local, k=a.key: permits.cancel("%s:%s" % (k, local))
+        self._st = {}                                  # key -> (시각, (상태, 한 줄))
+        self._checking = set()                         # 지금 확인 중인 key (AI 마다 하나만)
+        self._lk = threading.Lock()
+        self._new_t = -1e9
+
+    def _on(self, key):
+        return bool(self.cfg.agent(key).get("on"))
+
+    def status(self, key):
+        """캐시된 상태. 기다리지 않음 (agy login --status 는 20 초까지 걸리고 기기는 6 초면 포기).
+        60 초 지났거나 없으면 뒤에서 다시 확인."""
+        with self._lk:
+            c = self._st.get(key)
+            go = (not c or self.clock() - c[0] >= STATUS_TTL) and key not in self._checking
+            if go:
+                self._checking.add(key)
+        if go:
+            try:
+                self.spawn(lambda: self._check(key))
+            except Exception:
+                log.exception("상태 확인을 못 띄움 %s", key)
+                with self._lk:
+                    self._checking.discard(key)
+        with self._lk:
+            c = self._st.get(key)
+        return c[1] if c else UNKNOWN
+
+    def _check(self, key):
+        st = ("missing", "상태 확인 실패")
+        try:
+            st = tuple(self.agents[key].status())
+        except Exception as e:
+            log.exception("상태 확인 실패 %s", key)
+            st = ("missing", "상태 확인 실패: %s" % str(e)[:80])
+        finally:
+            with self._lk:
+                self._st[key] = (self.clock(), st)
+                self._checking.discard(key)
+
+    def _split(self, sid):
+        key, _, local = str(sid or "").partition(":")
+        a = self.agents.get(key)
+        if not a or not local or local == "_" or not self._on(key):
+            return None, None
+        return a, local
+
+    def state(self):
+        rows = []
+        for key, a in self.agents.items():
+            if not self._on(key):
+                continue
+            st, fix = self.status(key)
+            if st == "off":                            # 사용자가 아직 안 켬 (제미나이 동의 전)
+                continue
+            if st in SHOW_STATUS:
+                rows.append({"id": key + ":_", "agent": key, "title": a.label, "state": "stalled",
+                             "note": fix or st, "text": "", "ask": "", "age": 0, "since": None})
+            try:
+                got = a.sessions()
+            except Exception:
+                log.exception("세션 목록 실패 %s", key)
+                continue
+            for r in got:
+                r = dict(r)
+                r["id"] = "%s:%s" % (key, r.get("id"))
+                r["agent"] = key
+                if ID_RE.match(r["id"]):
+                    req = self.permits.pending(r["id"]) if self.permits else None
+                    if req:
+                        r["state"], r["req"] = "question", req
+                    rows.append(r)
+        rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
+        rows = rows[:MAX_ROWS]
+        # 물음 id 도 넣음: 같은 세션에 다음 물음이 바로 떠도 v 가 바뀌게
+        allow_all = bool(self.permits and self.permits.auto and self.permits.auto())   # 기기가 「다 허용 중」 표시
+        sig = json.dumps([allow_all] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"))
+                                        for r in rows], ensure_ascii=False)
+        return {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
+                "allow_all": allow_all, "sessions": rows}
+
+    def session(self, sid, n=1):
+        a, local = self._split(sid)
+        if not a:
+            return None
+        d = a.detail(local, n)
+        if d is None:
+            return None
+        d = dict(d)
+        d["id"] = sid
+        return d
+
+    def tell(self, sid, text, files=()):
+        a, local = self._split(sid)
+        if not a:
+            return "error", "없는 세션이에요"
+        st, fix = self.status(a.key)
+        if st != "ready":
+            return "error", fix or st
+        busy = any(r.get("id") == local and r.get("state") == "working" for r in a.sessions())
+        _, err = a.tell(local, text, files)
+        if err:
+            return "error", err
+        return ("queued" if busy else "sent"), None
+
+    def new(self, text, key=None):
+        text = str(text or "").strip()
+        if not text:
+            return "빈 말이에요"
+        now = self.clock()
+        with self._lk:
+            if now - self._new_t < 10:
+                return "새 세션은 10 초에 하나만 열어요"
+            self._new_t = now
+        first = key or self.cfg.get("new_agent") or "claude"
+        for k in [first] + [k for k in self.agents if k != first]:
+            if k in self.agents and self._on(k) and self.status(k)[0] == "ready":
+                _, err = self.agents[k].tell(None, text)
+                return err
+        return "쓸 수 있는 AI 가 없어요 (PC 에서 hermes doctor)"
+
+    def stop(self, sid):
+        a, local = self._split(sid)
+        if not a:
+            return "없는 세션이에요"
+        err = a.stop(local)
+        if self.permits:
+            self.permits.cancel(sid)                     # 일하는 중이 아니어도 남은 물음은 닫음 (5 분 안 막히게)
+        return err
+
+    def answer(self, body):
+        if body.get("pc"):
+            return 409, {"ok": False, "error": "PC 화면이 없어요"}
+        qid = str(body.get("id") or "")
+        sid = qid.rpartition(":")[0]                     # 물음 id = "<세션 id>:<6 자>-<번호>"
+        if not self.permits or not sid or not self.permits.pending(sid):
+            return 409, {"ok": False, "error": GONE}
+        err = self.permits.answer(sid, body.get("behavior"), bool(body.get("always")), qid=qid)
+        if err:
+            return (409 if err == GONE else 400), {"ok": False, "error": err}
+        return 200, {"ok": True, "error": None}
+
+    def settings(self):
+        return self.cfg.get("device") or {}
+
+    def set_settings(self, d):
+        """기기 설정 덮어쓰기. 키가 끝없이 쌓여 config.json 이 커지지 않게 상한 (넘으면 오류 글 → 400)."""
+        if not isinstance(d, dict) or len(d) > SET_KEYS:
+            return "설정 모양이 이상해요"
+        clean = {}
+        for k, v in d.items():
+            if not isinstance(k, str) or not 0 < len(k) <= SET_KEY_N:
+                return "설정 이름이 이상해요"
+            if len(json.dumps(v, ensure_ascii=False).encode("utf-8", "replace")) > SET_VAL_B:
+                return "설정 값이 너무 커요: " + k
+            if isinstance(v, (bool, int, float)):
+                clean[k] = v
+            elif isinstance(v, str) and len(v) <= 40:
+                clean[k] = v
+            elif isinstance(v, list) and len(v) <= 32 and all(isinstance(x, str) and len(x) <= 200 for x in v):
+                clean[k] = v
+            else:
+                return "설정 값이 이상해요: " + k
+        cur = self.cfg.get("device") or {}
+        new = [k for k in clean if k not in cur]
+        if new and len(cur) + len(new) > SET_KEYS:      # 있던 키 고치기는 늘 됨
+            return "설정이 너무 많아요"
+        cur.update(clean)
+        self.cfg.set("device", cur)
+        return None

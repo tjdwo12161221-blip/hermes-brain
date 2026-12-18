@@ -1,0 +1,288 @@
+"""클로드 코드 어댑터. 뇌가 연 세션 + (3 차) PC 웹앱에서 고른 PC 세션 (데스크톱 앱 · 터미널에서 연 대화).
+
+새 세션 = claude -p <말> --output-format json --session-id <uuid>
+이어 가기 = claude -p <말> --output-format json --resume <첫 답이 준 session_id>
+첫 차례가 멈춤 · 실패로 끝나 session_id 를 못 받았는데 claude 가 세션 파일 (<설정 폴더>/projects/*/<uuid>.jsonl)
+을 이미 만들었으면 --session-id 를 또 쓰면 거절됨 → --resume <uuid>.
+자료 폴더 work\\ 에서 실행. 입력 닫음.
+API 키 환경 변수는 지움 → 구독 로그인으로만 돎 (뇌는 토큰을 읽지도 옮기지도 않음). HERMES_IN_BRAIN=1 을 넣음 (update 막기).
+--bare 는 쓰지 않음 (구독 로그인을 안 읽는 모드).
+.exe 만 실행 (배치 파일은 cmd.exe 가 말 속 기호를 명령으로 읽을 수 있어서 안 씀).
+허락 문 (2 차): permit(sid) = mcp 설정 파일 경로 (sid = 어댑터 안 id, 뇌 전체 id 는 "claude:" + sid)
+  → --mcp-config <경로> --permission-prompt-tool mcp__hermes__permit + MCP_TOOL_TIMEOUT (기기 답 5 분 + 여유).
+  --strict-mcp-config 는 안 씀 (사용자 MCP 그대로). mode = --permission-mode 값 (None = PC 설정 따름).
+  --disallowedTools mcp__hermes__permit = 덧막이 (모델이 허락 도구를 보통 도구로 불러 가짜 물음을 못 만들게).
+on_turn_end(sid) = 차례가 끝날 때마다 (정상 · 오류 · 시간 초과 · 멈춤) 부름 → 뇌가 남은 허락 물음을 닫음.
+고른 PC 세션 (3 차): 고른 목록 = store 옆 picked.json (최대 20). 목록 · 세션 화면은 그 기록 파일을 그대로 읽음
+  (claude_history). 말 넣기 = 같은 세션에 이어서 claude -p <말> --resume <sid> 를 그 세션의 cwd 에서
+  (claude 는 cwd 의 프로젝트 폴더에서 세션을 찾음, 같은 id · 같은 jsonl 에 이어 씀 — 2.1.346 에서 확인).
+  답의 session_id 가 sid 와 다르면 (다른 판에서 갈라짐) 오류로 끝내고 native 는 안 바꿈.
+  허락 문 · 권한 모드 · 시간 제한 · 멈추기 · on_turn_end 는 뇌 세션과 같음. 차례 기록 · 대기열 = 따로 picked_runs.json.
+  덧막이: 뇌 차례가 아닌데 기록이 20 초 안에 바뀌었거나 PC 차례가 열려 있으면 (PC 창에서 쓰는 중) 안 보냄.
+"""
+import json
+import logging
+import os
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from . import claude_history
+from .base import Agent
+from .runner import ASK_N, NOTE_N, TEXT_N, TITLE_N, Runner, one_line, run_cmd, safe_arg
+from ..config import write_atomic
+from ..update import IN_BRAIN
+
+log = logging.getLogger("hermes.claude")
+DROP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
+HELLO = "안녕이라고 한 단어로만 답해"
+PERMIT_TOOL = "mcp__hermes__permit"
+MCP_TIMEOUT_MS = "330000"
+PICK_MAX = 20
+PC_BUSY_S = 20             # 뇌 차례가 아닌데 이 안에 기록이 바뀌었으면 = PC 에서 쓰는 중
+NO_DIR = "그 세션 폴더가 없어요"
+PC_BUSY = "PC 에서 쓰는 중이에요 · 잠시 뒤에"
+
+
+def find_exe(name, which=shutil.which):
+    if os.name == "nt":                                  # PATH 에서 npm 의 name.cmd 가 앞에 있어도 .exe 를 찾게
+        p = which(name + ".exe")
+        return str(p) if p and str(p).lower().endswith(".exe") else None
+    p = which(name)
+    return str(p) if p else None
+
+
+def parse_result(code, out, err, sid):
+    """claude --output-format json 출력 → (답, session_id, 오류)."""
+    d = None
+    s = (out or "").strip()
+    for cand in (s, s.splitlines()[-1] if s else ""):
+        try:
+            d = json.loads(cand)
+            break
+        except ValueError:
+            continue
+    if isinstance(d, dict) and d.get("type") == "result":
+        text = str(d.get("result") or "")
+        native = d.get("session_id") or sid
+        if d.get("is_error"):
+            return None, native, one_line(text or d.get("subtype") or "오류", 200)
+        return text, native, None
+    return None, None, one_line(err or out or ("claude 종료 코드 %s" % code), 200)
+
+
+class ClaudeCodeAgent(Agent):
+    key = "claude"
+    label = "클로드 코드"
+    caps = {"ask": True, "photo": True}      # ask = 2 차 허락 문
+
+    def __init__(self, store, work, timeout=1800, which=shutil.which, run=run_cmd, claude_dir=None,
+                 permit=None, mode=None, on_turn_end=None):
+        self.work, self.timeout, self.which, self.run = Path(work), timeout, which, run
+        self.permit, self.mode, self.on_turn_end = permit, mode, on_turn_end
+        self._cdir = Path(claude_dir) if claude_dir else None   # 시험용 (기본 = CLAUDE_CONFIG_DIR 또는 ~/.claude)
+        self.runner = Runner(self.key, store, self._run)
+        self.pc = Runner(self.key, Path(store).with_name("picked_runs.json"), self._run)   # 고른 PC 세션에 뇌가 넣은 차례
+        self.picked_file = Path(store).with_name("picked.json")
+        self._plk = threading.Lock()
+        self._last_picked = []
+        self._pc_end = {}                                        # sid -> 뇌 차례가 끝난 시각 (덧막이용)
+
+    def claude_dir(self):
+        return self._cdir or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+    def _has_transcript(self, sid):
+        try:
+            return any((self.claude_dir() / "projects").glob("*/%s.jsonl" % sid))
+        except OSError:
+            return False
+
+    def exe(self):
+        return find_exe("claude", self.which)
+
+    def env(self):
+        env = {k: v for k, v in os.environ.items() if k not in DROP_ENV}
+        env[IN_BRAIN] = "1"                              # 이 세션 안에서 hermes update 를 막는 표시 (update.run)
+        return env
+
+    def _run(self, sid, native, text, files, cancel, cwd=None):
+        try:
+            return self._turn(sid, native, text, files, cancel, cwd)
+        finally:
+            if cwd:
+                self._pc_end[sid] = time.time()
+            if self.on_turn_end:
+                try:
+                    self.on_turn_end(sid)
+                except Exception:
+                    log.exception("차례 끝 알림 실패 %s", sid)
+
+    def _turn(self, sid, native, text, files, cancel, cwd=None):
+        exe = self.exe()
+        if not exe:
+            return None, None, "claude 를 못 찾아요"
+        if cwd and not os.path.isdir(cwd):                   # run_cmd 가 폴더를 새로 만들지 않게
+            return None, None, NO_DIR
+        prompt = text + "".join("\n\n[첨부 파일] %s" % f for f in files)
+        args = [exe, "-p", safe_arg(prompt), "--output-format", "json"]
+        if native:
+            args += ["--resume", native]
+        else:
+            args += ["--resume", sid] if self._has_transcript(sid) else ["--session-id", sid]
+        env = self.env()
+        if self.mode:
+            args += ["--permission-mode", self.mode]
+        if self.permit:                                  # 여러 값 옵션 (--disallowedTools · --mcp-config) 바로 뒤엔 옵션을 둠
+            args += ["--disallowedTools", PERMIT_TOOL, "--mcp-config", str(self.permit(sid)),
+                     "--permission-prompt-tool", PERMIT_TOOL]
+            env["MCP_TOOL_TIMEOUT"] = MCP_TIMEOUT_MS
+        code, out, err = self.run(args, str(cwd or self.work), env, self.timeout, cancel)
+        text, native2, e = parse_result(code, out, err, sid)
+        if cwd and native2 and native2 != sid:               # 고른 세션이 다른 id 로 갈라짐 (claude 판 바뀜) → native 그대로
+            return None, None, "세션이 갈라졌어요 (새 id %s…) · PC 에서 확인해 주세요" % str(native2)[:8]
+        return text, native2, e
+
+    # ── 고른 PC 세션 (3 차) ──
+    def _picked(self):
+        try:
+            got = json.loads(self.picked_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError):                        # 못 읽음 → 직전 값 (기기는 목록에서 빠진 세션을 버려서)
+            return list(self._last_picked)
+        out = []
+        for s in got if isinstance(got, list) else ():
+            if isinstance(s, str) and claude_history.ID_RE.match(s) and s not in out:
+                out.append(s)
+        self._last_picked = out[:PICK_MAX]
+        return list(self._last_picked)
+
+    def _mine(self):
+        """뇌가 연 세션 id."""
+        with self.runner.lk:
+            return set(self.runner.db)
+
+    def _is_mine(self, d):
+        return d["id"] in self._mine() or (d["cwd"] and claude_history._norm(d["cwd"]) == claude_history._norm(self.work))
+
+    def history(self, limit=40):
+        """PC 웹앱용: PC 의 클로드 세션 (새것 먼저) + "picked". 뇌가 연 세션은 뺌. 목록 밖으로 밀린 고른 세션은 끝에 붙임."""
+        picked, mine = self._picked(), self._mine()
+        rows = [dict(r, picked=r["id"] in picked)
+                for r in claude_history.recent(self.claude_dir(), limit, skip_cwds=(self.work,), skip_ids=mine)]
+        seen = {r["id"] for r in rows}
+        for sid in picked:
+            p = None if sid in seen else claude_history.find(self.claude_dir(), sid)
+            if p is not None:
+                try:
+                    d = claude_history.info(p)
+                except OSError:
+                    continue
+                rows.append({"id": sid, "title": d["title"], "cwd": d["cwd"], "mtime": d["mtime"], "state": d["state"],
+                             "picked": True})
+        return rows
+
+    def pick(self, sid, on=True):
+        """PC 세션을 기기 목록에 넣기 · 빼기 → 바라는 대로 됐나. sid 글자가 틀리면 ValueError.
+        안 됨 = 기록 없음 · 뇌가 연 세션 · 이미 20 개."""
+        sid = str(sid or "")
+        if not claude_history.ID_RE.match(sid):
+            raise ValueError("세션 id 가 이상해요")
+        with self._plk:
+            cur = self._picked()
+            if not on:
+                if sid in cur:
+                    cur.remove(sid)
+                    write_atomic(self.picked_file, json.dumps(cur))
+                return True
+            if sid in cur:
+                return True
+            if len(cur) >= PICK_MAX:
+                return False
+            p = claude_history.find(self.claude_dir(), sid)
+            try:
+                if p is None or self._is_mine(claude_history.info(p)):
+                    return False
+            except OSError:
+                return False
+            cur.append(sid)
+            write_atomic(self.picked_file, json.dumps(cur))
+            return True
+
+    def _pc_row(self, sid, run, now):
+        p = claude_history.find(self.claude_dir(), sid)
+        if p is None:                                        # 기록 파일이 없어지면 목록에서 빠짐
+            return None
+        try:
+            d = claude_history.info(p, now)
+        except OSError:
+            return None
+        age = max(0, int(now - d["mtime"]))
+        row = {"id": sid, "title": one_line(d["title"], TITLE_N), "state": d["state"],
+               "note": "PC 에서 작업 중" if d["state"] == "working" else one_line(d["text"], NOTE_N),
+               "text": d["text"][:TEXT_N], "ask": d["ask"][:ASK_N], "age": age,
+               "since": max(0, int(now - d["start"])) if d["start"] else None}
+        if run and run["state"] == "working":                # 뇌가 쓰는 중
+            row.update(state="working", note=run["note"], since=run["since"])
+        elif run and run["state"] == "stalled" and run["age"] <= age:   # 뇌 차례가 오류로 끝났고 그 뒤 PC 가 안 씀
+            row.update(state="stalled", note=run["note"])
+        return row
+
+    def sessions(self):
+        rows, now = self.runner.rows(), time.time()
+        runs = {r["id"]: r for r in self.pc.rows()}
+        for sid in self._picked():
+            r = self._pc_row(sid, runs.get(sid), now)
+            if r:
+                rows.append(r)
+        return rows
+
+    def detail(self, sid, n=1):
+        if sid in self._picked():
+            p = claude_history.find(self.claude_dir(), sid)
+            return claude_history.feed(p, n) if p else None
+        return self.runner.detail(sid, n)
+
+    def _pc_writing(self, sid, d):
+        """뇌 차례가 아닌데 기록이 20 초 안에 바뀜 (또는 PC 차례가 아직 열림 — 긴 도구는 기록이 오래 조용함)
+        = PC 창에서 쓰는 중. 마지막으로 쓴 게 뇌 차례면 (멈춘 뒤 열린 채 남은 것 포함) 막지 않음."""
+        if d["mtime"] <= self._pc_end.get(sid, 0):
+            return False
+        return time.time() - d["mtime"] < PC_BUSY_S or d["state"] == "working"
+
+    def tell(self, sid, text, files=()):
+        if sid is None or sid not in self._picked():
+            return self.runner.tell(sid, text, files)
+        p = claude_history.find(self.claude_dir(), sid)
+        if p is None:
+            return sid, "없는 세션이에요"
+        try:
+            d = claude_history.info(p)
+        except OSError:
+            return sid, "없는 세션이에요"
+        if not d["cwd"] or not os.path.isdir(d["cwd"]):
+            return sid, NO_DIR
+        if not self.pc.busy(sid) and self._pc_writing(sid, d):
+            return sid, PC_BUSY
+        self.pc.add(sid, d["title"], native=sid, cwd=d["cwd"])   # 같은 세션에 이어서 (--resume sid)
+        return self.pc.tell(sid, text, files)
+
+    def stop(self, sid):
+        if self.pc.busy(sid):
+            return self.pc.stop(sid)
+        return self.runner.stop(sid)
+
+    def status(self):
+        if not self.exe():
+            return "missing", "클로드 코드 (claude.exe) 가 없어요"
+        return "ready", ""
+
+    def hello(self):
+        exe = self.exe()
+        if not exe:
+            return False, "claude.exe 없음"
+        args = [exe, "-p", HELLO, "--output-format", "json", "--no-session-persistence"]
+        code, out, err = self.run(args, str(self.work), self.env(), 120, threading.Event())
+        text, _, e = parse_result(code, out, err, None)
+        return (False, e) if e else (True, one_line(text, 60))

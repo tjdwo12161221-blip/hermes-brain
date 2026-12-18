@@ -1,0 +1,442 @@
+"""기기 문: 기기 ↔ 뇌. https (자체 인증서) + 기기 토큰 (머리말 X-Hermes-Token).
+지금 기기 펌웨어가 관제탑에 쓰는 주소 · JSON 모양 그대로 답합니다 (펌웨어 안 고침).
+
+1 차 주소: GET /api/settings · /api/state · /api/session
+           POST /api/answer · /api/tell · /api/new · /api/stop · /api/settings
+3 차 주소: GET /dev/fw/info · /dev/fw/bin (펌웨어 새 판) · POST /dev/crash (고장 기록) — 관제탑 기기 입구와 같은 계약 (devfw.py).
+그 밖 = 404 (사진 · 음성 · 녹음 등은 다음 차례).
+토큰은 기기마다 하나, gate.json 에 해시만 (pair.py). 원문은 QR 이나 device_nvs.csv (USB 굽기용) 에만.
+gate.json 이 바뀌면 다시 읽어서 짝 추가 · 끊기가 재시작 없이 듣습니다.
+QR 짝 (until 있음) 은 마감 전 첫 연결 때 pair.confirm 으로 확정, 마감 뒤엔 틀린 토큰과 같게 403.
+접속 기록 · 말 내용은 남기지 않습니다 (틀린 토큰 · 같은 PC 허락 답만 주소와 함께).
+사내망 주소에 묶여 있으면 같은 PC 에서 온 허락 답 (POST /api/answer) 은 403 (같은 PC 의 AI 가 스스로 허용 못 하게).
+"""
+import base64
+import datetime
+import hashlib
+import hmac
+import http.server
+import ipaddress
+import json
+import logging
+import math
+import re
+import socket
+import socketserver
+import ssl
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+from . import config, devfw, pair
+from .config import clean_text, write_atomic
+
+log = logging.getLogger("hermes.gate")
+ID_RE = re.compile(r"^[A-Za-z0-9_\-:.]{1,200}$")
+FAIL_MAX, FAIL_S = 10, 60          # 같은 주소가 1 분에 10 번 틀리면 1 분 막음
+BODY_MAX = 64 * 1024
+DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버리고 400 (보내는 쪽이 끊김 오류를 안 보게)
+BUSY_MAX = 16                      # 동시에 처리하는 요청 수
+CONN_MAX = 32                      # 동시에 잡고 있는 연결 수 (넘치면 그 연결만 바로 닫음)
+IP_CONN_MAX = 8                    # 주소 하나가 동시에 잡는 연결 수 (인증 전에 한 주소가 다 채우지 못하게)
+
+
+def ok_id(s):
+    return isinstance(s, str) and bool(ID_RE.match(s)) and ".." not in s
+
+
+def _no_const(name):
+    raise ValueError("NaN · Infinity 안 받음")          # 기기의 cJSON 이 못 읽음
+
+
+def _finite(s):
+    f = float(s)
+    if not math.isfinite(f):                         # 1e999 같은 넘침 = inf
+        raise ValueError("숫자 넘침")
+    return f
+
+
+def local_ips():
+    """이 PC 의 IPv4 주소 전부 (랜카드 · 와이파이 · VPN). 못 읽으면 빈 집합."""
+    try:
+        import ifaddr                                  # zeroconf 와 같이 깔림 · 랜카드마다 읽음
+        return {x.ip for a in ifaddr.get_adapters() for x in a.ips if isinstance(x.ip, str)}
+    except Exception:
+        try:
+            return {x[4][0] for x in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+        except OSError:
+            return set()
+
+
+def _loopback(ip):
+    try:
+        return ipaddress.ip_address(ip).is_loopback
+    except ValueError:
+        return False
+
+
+def lan_ip():
+    """이 PC 의 사내망 주소 (패킷은 안 보냄). 못 찾으면 127.0.0.1"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def ensure_keys(gdir):
+    """key.pem · cert.pem 이 없을 때만 새로 만듦 (토큰은 안 만듦)."""
+    gdir = Path(gdir)
+    if (gdir / "key.pem").exists() and (gdir / "cert.pem").exists():
+        return
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    gdir.mkdir(parents=True, exist_ok=True)
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "hermes-gate")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=3650))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(key, hashes.SHA256()))
+    write_atomic(gdir / "key.pem", key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                     serialization.NoEncryption()).decode())
+    write_atomic(gdir / "cert.pem", cert.public_bytes(serialization.Encoding.PEM).decode())
+
+
+def fingerprint(gdir) -> str:
+    """인증서 (DER) 의 SHA-256, base64url 패딩 없이 43 자 (QR 의 f=)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    cert = x509.load_pem_x509_certificate((Path(gdir) / "cert.pem").read_bytes())
+    der = cert.public_bytes(serialization.Encoding.DER)
+    return base64.urlsafe_b64encode(hashlib.sha256(der).digest()).rstrip(b"=").decode()
+
+
+def init(gdir, url_host, port):
+    """1 차 호환: 열쇠 (없을 때만) + 기기 「기기」 의 새 토큰 + device_nvs.csv → 토큰 원문 (화면에 찍지 말 것).
+    다시 부르면 「기기」 토큰만 새로 (옛 토큰은 끊김, 기기를 다시 구워야 함)."""
+    ensure_keys(gdir)
+    pair.remove(gdir, pair.OLD_NAME)
+    token = pair.add(gdir, pair.OLD_NAME)
+    pair.nvs_csv(gdir, token, url_host, port)
+    return token
+
+
+def bind_host(host):
+    """"lan" → 이 PC 의 사내망 주소. 못 찾으면 경고 남기고 127.0.0.1."""
+    if host != "lan":
+        return host
+    ip = lan_ip()
+    if ip == "127.0.0.1":
+        log.warning("사내망 주소를 못 찾아 기기 문을 127.0.0.1 로만 엽니다 (기기가 못 붙어요)")
+    return ip
+
+
+def _sig(p):
+    """파일이 바뀌었나 볼 표 (바꿔치기 = 새 파일 번호, 손 편집 = 시각 · 크기). 없으면 None."""
+    try:
+        st = p.stat()
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError:
+        return None
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def __init__(self, addr, brain, gdir, fw_dir=None, crash_dir=None):
+        super().__init__(addr, Handler)
+        gdir = Path(gdir)
+        self.brain = brain
+        self.gdir = gdir
+        self.dirs = {"fw": fw_dir, "crash": crash_dir}   # 안 넘기면 자료 폴더 아래 (쓸 때 정함)
+        self.seen = {}                               # 기기 이름 → 마지막으로 토큰이 맞은 시각 (메모리만)
+        self.clock = time.time                       # 시험은 바꿔 끼움 (짝 마감 · 틀린 토큰 · seen)
+        self.dev_lk = threading.Lock()
+        self.dev_sig, self.devs = (), []
+        self.devices()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(str(gdir / "cert.pem"), str(gdir / "key.pem"))
+        # 악수는 요청 스레드에서 (느린 상대가 받기 줄을 막지 않게) → Handler.setup
+        self.socket = ctx.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
+        self.fails = {}
+        self.lk = threading.Lock()
+        self.busy = threading.BoundedSemaphore(BUSY_MAX)
+        self.conns = threading.BoundedSemaphore(CONN_MAX)
+        self.ip_conns, self.held = {}, {}           # 주소별 연결 수 · 연결 → 주소
+
+    def server_bind(self):
+        # HTTPServer.server_bind 의 getfqdn 은 윈도우에서 몇 초씩 걸릴 수 있어 건너뜀
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    def handle_error(self, request, client_address):
+        pass                                         # 끊긴 연결 · 틀린 악수는 조용히
+
+    def process_request(self, request, client_address):
+        ip = client_address[0]
+        with self.lk:
+            n = self.ip_conns.get(ip, 0)
+            full = n >= IP_CONN_MAX or not self.conns.acquire(blocking=False)
+            if not full:
+                self.ip_conns[ip] = n + 1
+                self.held[request] = ip
+        if full:
+            self.close_request(request)              # 꽉 참 (전체 · 그 주소) → 이 연결만 바로 닫고 계속 받음
+            return
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        try:
+            super().shutdown_request(request)
+        finally:
+            with self.lk:                            # process_request 에서 잡은 자리
+                ip = self.held.pop(request, None)
+                if ip is not None:
+                    n = self.ip_conns.pop(ip, 1) - 1
+                    if n > 0:
+                        self.ip_conns[ip] = n
+            if ip is not None:
+                self.conns.release()
+
+    def devices(self):
+        """짝 맞춘 기기들 [(이름, 토큰 해시, 첫 연결 마감 또는 None)]. gate.json 이 바뀌었으면 다시 읽음.
+        없음 = 아무도 못 들어옴. 깨짐 = 아무도 못 들어옴 (경고). 잠깐 못 읽음 (바꿔치기 중) = 지금 것 그대로."""
+        p = self.gdir / "gate.json"
+        with self.dev_lk:
+            sig = _sig(p)
+            if sig != self.dev_sig:
+                try:
+                    self.devs = [(d["name"], d["sha256"], d.get("until")) for d in pair.load(self.gdir)]
+                except ValueError:
+                    log.warning("gate.json 이 깨져서 모든 기기를 막아요")
+                    self.devs = []
+                except OSError:
+                    return self.devs                 # 다음에 다시 읽음
+                self.dev_sig = sig
+            return self.devs
+
+    def seen_copy(self):
+        """기기 이름 → 마지막 연결 시각 (time.time()) 사본. 웹앱 「마지막 연결 N분 전」 용."""
+        with self.lk:
+            return dict(self.seen)
+
+    def data(self, name):
+        """펌웨어 (fw) · 고장 기록 (crash) 폴더."""
+        d = self.dirs[name]
+        return Path(d) if d else config.data_dir() / name
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "hermes"
+    sys_version = ""
+    timeout = 10
+
+    def setup(self):
+        self.request.settimeout(self.timeout)
+        self.request.do_handshake()                  # 평문 http · 틀린 악수 = 여기서 끊김 (handle_error 가 조용히)
+        super().setup()
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def out(self, code, obj, ct="application/json; charset=utf-8"):
+        """obj = JSON 으로 쓸 값, 또는 bytes (그대로)."""
+        if isinstance(obj, bytes):
+            body = obj
+        else:
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace")   # 못 쓰는 글자 하나로 매번 실패하지 않게
+        self.send_response(code)
+        self.send_header("Content-Type", ct)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if code >= 400:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(body)
+
+    def authed(self):
+        S, ip, now = self.server, self.client_address[0], self.server.clock()
+        with S.lk:
+            for k in [k for k, v in S.fails.items() if now - v[-1] > FAIL_S]:
+                del S.fails[k]
+            locked = len([t for t in S.fails.get(ip, ()) if now - t < FAIL_S]) >= FAIL_MAX
+        if locked:
+            self.out(429, {})
+            return False
+        tok = (self.headers.get("X-Hermes-Token") or "").encode("utf-8", "replace")
+        h = hashlib.sha256(tok).hexdigest()
+        name = until = None
+        for n, sha, u in S.devices():                # 하나라도 맞으면 통과 (중간에 멈추지 않음)
+            if hmac.compare_digest(h, sha):
+                name, until = n, u
+        if name is not None and not pair.expired(until, now):
+            if until is not None:                    # QR 짝의 첫 연결 = 확정 (확정 못 써도 이번은 받고 다음에 다시)
+                try:
+                    pair.confirm(S.gdir, name, h)
+                except OSError:
+                    log.warning("짝 확정을 못 썼어요 (다음 연결 때 다시) %s", ip)
+            self.dev = name
+            with S.lk:
+                S.seen[name] = now
+            return True
+        with S.lk:
+            S.fails.setdefault(ip, []).append(now)
+            del S.fails[ip][:-FAIL_MAX]
+        log.warning("짝 키 마감 지남 %s" if name is not None else "토큰 틀림 %s", ip)   # 답은 틀린 토큰과 같음
+        self.out(403, {})
+        return False
+
+    def from_self(self):
+        """사내망 주소에 묶여 있는데 보낸 쪽이 이 PC (서버 자신의 주소 · 127.x · 이 PC 의 다른 주소) 면 참.
+        루프백에 묶여 있으면 늘 거짓."""
+        host, ip = self.server.server_address[0], self.client_address[0]
+        return not _loopback(host) and (ip == host or _loopback(ip) or ip in local_ips())
+
+    def query(self):
+        u = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(u.query, keep_blank_values=True, max_num_fields=8)
+        return u.path, {k: v[0] for k, v in q.items() if len(v) == 1 and len(v[0]) <= 200}
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n < 0:
+            raise ValueError("본문 크기")
+        if n > BODY_MAX:
+            if n <= DRAIN_MAX:
+                self.rfile.read(n)
+            raise ValueError("본문 크기")
+        d = json.loads(self.rfile.read(n) or b"{}", parse_constant=_no_const, parse_float=_finite)
+        if not isinstance(d, dict):
+            raise ValueError("본문 모양")
+        d = clean_text(d)                            # 짝 없는 대리 문자 → U+FFFD (저장 · 응답이 안 깨지게)
+        for k in ("id", "sid"):
+            if k in d and not ok_id(d[k]):
+                raise ValueError("id 모양")
+        return d
+
+    def run(self, f):
+        S = self.server
+        if not S.busy.acquire(blocking=False):
+            return self.out(503, {})
+        try:
+            if self.authed():
+                f()
+        except ValueError:                           # json.JSONDecodeError 도 ValueError
+            self.out(400, {"ok": False, "error": "요청 모양이 이상해요"})
+        except Exception:
+            log.exception("기기 문 오류")
+            self.out(500, {"ok": False, "error": "뇌 오류"})
+        finally:
+            S.busy.release()
+
+    def do_GET(self):
+        self.run(self._get)
+
+    def do_POST(self):
+        self.run(self._post)
+
+    def _get(self):
+        path, q = self.query()
+        if path in devfw.FW:
+            return self.fw(path, devfw.query(urllib.parse.urlsplit(self.path).query, devfw.FW[path]))
+        B = self.server.brain
+        if path == "/api/settings":
+            return self.out(200, B.settings())
+        if path == "/api/state":
+            return self.out(200, B.state())
+        if path == "/api/session":
+            sid = q.get("id", "")
+            if not ok_id(sid):
+                raise ValueError("id 모양")
+            n = max(1, min(int(q.get("n") or 1), 30))
+            d = B.session(sid, n)
+            return self.out(200, d) if d else self.out(404, {})
+        self.out(404, {})
+
+    def _post(self):
+        path, _ = self.query()
+        if path == "/dev/crash":
+            return self.crash()
+        B = self.server.brain
+        if path not in ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings"):
+            return self.out(404, {})                 # 본문은 안 읽고 연결을 닫음
+        if path == "/api/answer" and self.from_self():
+            log.warning("같은 PC 에서 온 허락 답을 막았어요 %s", self.client_address[0])
+            return self.out(403, {"ok": False, "error": "허락은 기기에서만 할 수 있어요"})
+        d = self.body()
+        if path == "/api/tell":
+            how, err = B.tell(d.get("sid") or "", str(d.get("text") or ""))
+            return self.out(409 if err else 200, {"ok": not err, "how": how, "error": err})
+        if path == "/api/new":
+            err = B.new(str(d.get("text") or ""))
+            return self.out(409 if err else 200, {"ok": not err, "error": err})
+        if path == "/api/stop":
+            err = B.stop(d.get("id") or "")
+            return self.out(400 if err else 200, {"ok": not err, "error": err})
+        if path == "/api/answer":
+            code, obj = B.answer(d)
+            return self.out(code, obj)
+        err = B.set_settings(d)
+        return self.out(400 if err else 200, {"ok": not err, "error": err})
+
+    def fw(self, path, q):
+        """info = 지금 올려 둔 판 · bin = 그 판의 조각 (sha 가 지금 판이 아니면 409 → 기기가 처음부터).
+        답 코드 · 빈 몸통은 관제탑 기기 입구 그대로 (기기는 조각 크기보다 큰 오류 답이면 코드를 못 읽음)."""
+        if q.get("chip") not in devfw.CHIPS:
+            raise ValueError("chip")
+        c = devfw.fw_load(self.server.data("fw"), q["chip"])
+        if not c:
+            return self.out(404, b"")
+        _, data, info = c
+        if path == "/dev/fw/info":
+            log.info("펌웨어 판 알림 %s %s %s", self.dev, q["chip"], info["ver"])
+            return self.out(200, json.dumps(info).encode())
+        if set(q) != {"chip", "sha", "off", "n"}:
+            raise ValueError("쿼리")
+        off, n = int(q["off"]), int(q["n"])
+        if q["sha"] != info["sha256"]:
+            return self.out(409, b"")
+        if not (0 <= off < len(data) and 1 <= n <= devfw.FW_PIECE):
+            raise ValueError("범위")
+        self.out(200, data[off:off + n], "application/octet-stream")   # 조각은 로그 안 남김
+
+    def crash(self):
+        """고장 기록 한 칸: 몸통 = 날 바이트 (칸마다 상한, Transfer-Encoding 안 받음). 쿼리가 틀리면 몸통은 안 읽고 400."""
+        n = int(self.headers.get("Content-Length") or "0")
+        q = devfw.query(urllib.parse.urlsplit(self.path).query, devfw.CRASH_Q)
+        if (q.get("kind") not in devfw.CRASH or not devfw.CRASH_ID.fullmatch(q.get("id") or "")
+                or q.get("chip") not in devfw.CHIPS):
+            raise ValueError("쿼리")
+        if not 0 <= n <= devfw.CRASH[q["kind"]] or self.headers.get("Transfer-Encoding"):
+            return self.out(413, b"")
+        body = self.rfile.read(n) if n else b""
+        if len(body) != n:
+            raise ValueError("몸통이 덜 옴")
+        if devfw.crash_save(self.server.data("crash"), q["kind"], q["id"], q["chip"], body, self.dev) == "full":
+            return self.out(507, b"")
+        log.info("고장 기록 받음 %s %s %s %d", q["id"], q["chip"], q["kind"], len(body))
+        self.out(200, b'{"ok": true}')
+
+
+def serve(brain, gdir, host, port, fw_dir=None, crash_dir=None):
+    """기기 문을 뒤에서 켬 → Server (끌 때 shutdown() · server_close()). host "lan" = 사내망 주소.
+    fw_dir · crash_dir = 펌웨어 새 판 · 고장 기록 폴더 (안 넘기면 자료 폴더의 fw · crash)."""
+    s = Server((bind_host(host), port), brain, gdir, fw_dir, crash_dir)
+    threading.Thread(target=s.serve_forever, name="hermes-gate", daemon=True).start()
+    return s

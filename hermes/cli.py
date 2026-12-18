@@ -1,0 +1,288 @@
+"""hermes 명령.
+
+  hermes setup              처음 한 번: 열쇠 · 방화벽 (UAC 창 한 번) · 로그온 자동 시작 · 확인
+  hermes doctor [--hello]   확인 (--hello = 켜진 AI 에 안녕 한 번, 구독 조금 씀)
+  hermes pair 이름 [--usb]  기기 짝 맞추기 (QR · 10 분 안에 첫 연결 · --usb = 굽기 파일)
+  hermes unpair 이름        기기 끊기
+  hermes devices            짝 맞춘 기기
+  hermes run                뇌 켜기. 끄기 = Ctrl+C
+  hermes open               PC 웹앱 열기 (상태 · 기기 더하기 · 세션 고르기 · 허락)
+  hermes update             새 판으로 (태그 단위 · 기기 펌웨어도 같이)
+  hermes fw-fetch           기기 펌웨어 새 판만 받기
+  hermes gemini on|off      제미나이 「묻지 않고 실행」 동의
+  hermes echo on|off        시험용 따라 말하기 AI 켜고 끄기
+  hermes gate-init          (1 차 방식) 열쇠 · 기기 하나 새로 + 굽기 파일
+  hermes usb-done           굽기 끝: 토큰이 든 굽기 파일 지우기
+"""
+import getpass
+import json
+import logging
+import secrets
+import sys
+import threading
+import time
+import types
+import webbrowser
+from pathlib import Path
+
+from . import __version__, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update, webapp, winjob, winsetup
+from .agents.claude_code import ClaudeCodeAgent
+from .agents.echo import EchoAgent
+from .agents.gemini_agy import GeminiAgyAgent
+from .sessions import Brain
+
+REPO_PLUGINS = Path(__file__).resolve().parent.parent / "plugins"
+QR_S = 60
+LAN_WAIT_S = 60                         # 켤 때 사내망 주소가 아직 없으면 기다리는 시간
+UPDATE_EVERY_S = 6 * 3600               # 웹앱 「새 판 있음」 다시 보는 간격 (깃허브에 실제로 묻는 건 하루 한 번)
+log = logging.getLogger("hermes.cli")
+
+
+def build_agents(cfg, permit_cfg=None):
+    t = int(cfg.get("turn_timeout_s") or 1800)
+    work = config.work_dir()
+    return [
+        ClaudeCodeAgent(config.agent_store("claude"), work, timeout=t, permit=permit_cfg, mode=cfg.get("claude_mode")),
+        GeminiAgyAgent(config.agent_store("gemini"), work, consent=lambda: bool(cfg.agent("gemini").get("consent")), timeout=t),
+        EchoAgent(config.agent_store("echo")),
+    ]
+
+
+def quiet_python():
+    """허락 도구를 띄울 파이썬: 창이 안 뜨는 pythonw 가 있으면 그것."""
+    exe = Path(sys.executable)
+    w = exe.with_name("pythonw.exe")
+    return str(w if w.exists() else exe)
+
+
+def permit_writer(url, key):
+    """클로드 어댑터 안 id → 그 세션 전용 허락 도구 설정 파일 경로 (클로드 --mcp-config 에 넘김)."""
+    d = config.data_dir() / "permit"
+    d.mkdir(parents=True, exist_ok=True)
+    py = quiet_python()
+
+    def write(sid):
+        p = d / ("%s.json" % sid.replace(":", "_"))
+        config.write_atomic(p, json.dumps({"mcpServers": {"hermes": {
+            "command": py, "args": ["-I", "-m", "hermes.permit_mcp"],   # -I = 작업 폴더 · PYTHONPATH 무시
+            "env": {"HERMES_LOCAL_URL": url, "HERMES_LOCAL_KEY": key, "HERMES_SID": "claude:" + sid}}}}))
+        return p
+    return write
+
+
+def gate_host(cfg):
+    """설정의 gate_host → 실제로 열 주소 ("lan" = 이 PC 의 사내망 주소)."""
+    h = cfg.get("gate_host") or "lan"
+    return gate.lan_ip() if h in ("lan", "0.0.0.0") else h
+
+
+def update_watch(stop_ev, every=UPDATE_EVERY_S):
+    """웹앱 표시용 새 판 정보 → 뒤에서 가끔만 (5 초마다 읽는 화면이 깃허브를 기다리지 않게)."""
+    box = {"v": {"current": __version__, "latest": None, "newer": False}}
+
+    def loop():
+        while True:
+            try:
+                box["v"] = update.check()
+            except Exception:
+                log.exception("새 판 확인 실패")
+            if stop_ev.wait(every):
+                return
+    threading.Thread(target=loop, daemon=True).start()
+    return lambda: box["v"]
+
+
+def start(cfg, host=None, port=None):
+    """뇌 + PC 안 문 (허락 · 웹앱) + 기기 문 (+ mDNS) 을 켬 → (brain, server). 끌 때 stop(server)."""
+    mem = types.SimpleNamespace(allow_all=False)       # 웹앱 「다 허용」 = 뇌 메모리에만 (다시 켜면 꺼짐)
+    permits = permit.Permits(auto=lambda: mem.allow_all)
+    key = secrets.token_urlsafe(24)
+    loc = local.serve(permits, "127.0.0.1", int(cfg.get("web_port")), key)
+    url = "http://127.0.0.1:%d" % loc.server_address[1]
+    agents = build_agents(cfg, permit_writer(url, key))
+    brain = Brain(agents, cfg, permits=permits)
+    plugins.load([REPO_PLUGINS, config.data_dir() / "plugins"], brain)
+    gdir, data = config.gate_dir(), config.data_dir()
+    gate.ensure_keys(gdir)
+    if (host or cfg.get("gate_host") or "lan") == "lan":
+        for _ in range(LAN_WAIT_S // 2):
+            if gate.lan_ip() != "127.0.0.1":
+                break
+            time.sleep(2)
+    srv = gate.serve(brain, gdir, host or cfg.get("gate_host") or "lan",
+                     cfg.get("gate_port") if port is None else port, fw_dir=data / "fw", crash_dir=data / "crash")
+    srv.closers = [loc]
+    srv.stop_ev = threading.Event()
+    addr = srv.server_address
+    web_key = secrets.token_urlsafe(32)                # 웹앱 키: 켤 때마다 새로, 자료 폴더 (이 계정만 읽음) 에
+    loc.web = webapp.Web(brain, cfg, gdir, types.SimpleNamespace(
+        host=lambda: addr[0], port=lambda: addr[1], mdns=mdns.host_name, fingerprint=lambda: gate.fingerprint(gdir),
+        seen=srv.seen_copy, fw=lambda: devfw.fw_summary(data / "fw"), crash_count=lambda: devfw.crash_count(data / "crash"),
+        update=update_watch(srv.stop_ev),
+        doctor=lambda: setup.doctor(cfg, agents, gdir=gdir, data=data, ws=winsetup, lan=addr[:2])),
+        key=web_key, mem=mem)
+    config.write_atomic(data / "web.key", web_key)    # hermes open 이 읽음
+    ip = srv.server_address[0]
+    if not ip.startswith("127.") and ip != "0.0.0.0":
+        try:
+            srv.closers.append(mdns.advertise(mdns.host_name(), ip, srv.server_address[1], gate.fingerprint(gdir)))
+        except Exception:
+            log.exception("mDNS 알리기 실패 (IP 로는 계속 됨)")
+    return brain, srv
+
+
+def stop(srv):
+    if hasattr(srv, "stop_ev"):
+        srv.stop_ev.set()
+    srv.shutdown()
+    srv.server_close()
+    for c in getattr(srv, "closers", []):
+        try:
+            if hasattr(c, "shutdown"):
+                c.shutdown()
+                c.server_close()
+            else:
+                mdns.stop(c)
+        except Exception:
+            log.exception("끄기 실패")
+
+
+def show_qr(text, seconds=QR_S):
+    """QR 을 작은 창에 띄우고 seconds 뒤 닫음. 파일로 남기지 않음 (토큰 · 비밀번호가 들어 있음)."""
+    import segno
+    import tkinter as tk
+    data = segno.make(text, error="l", boost_error=False, encoding="utf-8").png_data_uri(scale=10, border=4).split(",", 1)[1]
+    root = tk.Tk()
+    root.title("Hermes 짝 맞추기")
+    root.attributes("-topmost", True)
+    img = tk.PhotoImage(data=data)
+    tk.Label(root, image=img).pack()
+    note = tk.Label(root, font=("Malgun Gothic", 13))
+    note.pack(pady=8)
+    end = time.time() + seconds
+
+    def tick():
+        left = int(end - time.time())
+        if left <= 0:
+            root.destroy()
+            return
+        note.config(text="기기 카메라로 찍으세요 · %d 초" % left)
+        root.after(500, tick)
+    tick()
+    root.mainloop()
+
+
+def cmd_pair(cfg, argv):
+    if len(argv) < 2:
+        print("hermes pair 이름 [--usb]")
+        return 2
+    name, gdir, port = argv[1], config.gate_dir(), int(cfg.get("gate_port"))
+    gate.ensure_keys(gdir)
+    ip = gate_host(cfg)
+    try:
+        token = pair.add(gdir, name, wait_s=None if "--usb" in argv else pair.QR_WAIT_S)
+    except ValueError as e:
+        print("%s (끊으려면 hermes unpair 이름)" % e)
+        return 1
+    if "--usb" in argv:
+        p = pair.nvs_csv(gdir, token, ip, port)
+        print("굽기 파일: %s (토큰이 들어 있어요. 남에게 보내지 마세요)" % p)
+        print("굽기: flash.ps1 -Nvs 를 HERMES_GATE_DIR=%s 로. 굽고 나면 hermes usb-done" % gdir)
+        return 0
+    ssid = pair.current_ssid() or input("와이파이 이름 (기기가 이미 알면 Enter): ").strip()
+    pw = getpass.getpass("와이파이 '%s' 비밀번호 (기기가 이미 알면 Enter): " % ssid) if ssid else ""
+    show_qr(pair.qr_text(mdns.host_name(), ip, port, token, gate.fingerprint(gdir), ssid, pw))
+    print("짝 키를 만들었어요: %s (10 분 안에 기기가 연결 안 되면 키가 저절로 무효가 돼요 · 그때는 다시 hermes pair)" % name)
+    return 0
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cmd = argv[0] if argv else "doctor"
+    cfg = config.Config()
+    if cmd != "run":
+        logging.basicConfig(level=logging.WARNING, format="  !!  %(message)s")   # 경고 (예: gate.json 옮김) 는 화면에
+    if cmd in ("doctor", "setup"):
+        agents = build_agents(cfg)
+        extra = []                                      # 펌웨어 받기 = 실패해도 setup 은 끝까지 (뒤 hermes update 가 다시 받음)
+        if cmd == "setup":
+            gate.ensure_keys(config.gate_dir())
+            lines = setup.setup(cfg, agents, config.gate_dir(), config.data_dir())
+            if update.REPO:
+                extra = update.fw_fetch()
+        else:
+            lines = setup.doctor(cfg, agents, hello="--hello" in argv, gdir=config.gate_dir(),
+                                 data=config.data_dir(), ws=winsetup,
+                                 lan=(gate_host(cfg), int(cfg.get("gate_port"))))
+        for ok, text in lines + extra:
+            print(("  OK  " if ok else "  !!  ") + text)
+        return 0 if all(ok for ok, _ in lines) else 1
+    if cmd in ("update", "fw-fetch"):
+        lines = update.run() if cmd == "update" else update.fw_fetch()
+        for ok, text in lines:
+            print(("  OK  " if ok else "  !!  ") + text)
+        return 0 if all(ok for ok, _ in lines) else 1
+    if cmd == "open":
+        port = int(cfg.get("web_port"))
+        if setup.port_free("127.0.0.1", port):
+            print("뇌가 꺼져 있어요 → hermes run (또는 로그온하면 자동으로 켜짐)")
+            return 1
+        try:
+            k = (config.data_dir() / "web.key").read_text(encoding="utf-8").strip()
+        except OSError:
+            print("웹 키가 없어요 → 뇌를 다시 켜세요 (hermes run)")
+            return 1
+        webbrowser.open("http://127.0.0.1:%d/open?k=%s" % (port, k))    # 키 든 주소는 화면 · 로그에 안 찍음
+        print("웹앱: http://127.0.0.1:%d/" % port)
+        return 0
+    if cmd == "pair":
+        return cmd_pair(cfg, argv)
+    if cmd == "unpair" and len(argv) > 1:
+        ok = pair.remove(config.gate_dir(), argv[1])
+        print(("끊었어요: %s" if ok else "그런 기기 없어요: %s") % argv[1])
+        return 0 if ok else 1
+    if cmd == "devices":
+        ds = pair.devices(config.gate_dir())
+        for d in ds:
+            print("  %s  (%s)" % (d["name"], time.strftime("%Y-%m-%d %H:%M", time.localtime(d.get("added") or 0))))
+        if not ds:
+            print("짝 맞춘 기기 없음 → hermes pair 이름")
+        return 0
+    if cmd == "gemini" and len(argv) > 1 and argv[1] in ("on", "off"):
+        if argv[1] == "off":
+            consent.gemini_off(cfg)
+            print("제미나이: 꺼짐")
+            return 0
+        return 0 if consent.gemini_on(cfg) else 1
+    if cmd == "gate-init":
+        port = int(cfg.get("gate_port"))
+        url_host = gate_host(cfg)
+        if url_host.startswith("127."):
+            url_host = gate.lan_ip()
+        gate.init(config.gate_dir(), url_host, port)
+        print("「기기」 토큰을 새로 만들었어요 (전에 구운 「기기」는 다시 구워야 함): %s" % config.gate_dir())
+        print("기기 굽기용 파일: %s (토큰이 들어 있어요. 남에게 보내지 마세요)" % (config.gate_dir() / "device_nvs.csv"))
+        print("굽고 나면 hermes usb-done")
+        return 0
+    if cmd == "usb-done":
+        print("굽기 파일을 지웠어요" if pair.nvs_cleanup(config.gate_dir()) else "지울 굽기 파일이 없어요")
+        return 0
+    if cmd == "run":
+        logging.basicConfig(filename=str(config.data_dir() / "brain.log"), level=logging.INFO,
+                            format="%(asctime)s %(name)s %(levelname)s %(message)s", encoding="utf-8")
+        winjob.kill_children_on_exit()                  # 뇌가 꺼지면 claude · agy 와 그 자식도 같이 꺼짐
+        brain, srv = start(cfg)
+        update.write_pid()                              # hermes update 가 이 뇌를 끌 때 (번호 + 만든 시각으로 확인)
+        print("뇌 켜짐: https://%s:%s (끄기 = Ctrl+C)" % srv.server_address[:2])
+        try:
+            while True:
+                time.sleep(0.5)                         # 윈도우: 시간 없는 wait 는 Ctrl+C 를 못 받음
+        except KeyboardInterrupt:
+            stop(srv)
+        return 0
+    if cmd == "echo" and len(argv) > 1 and argv[1] in ("on", "off"):
+        cfg.set_agent("echo", on=argv[1] == "on")
+        print("따라 말하기: %s" % argv[1])
+        return 0
+    print(__doc__)
+    return 2
