@@ -12,6 +12,7 @@ run_fn(sid, native, text, files, cancel) -> (reply, native, err)
 import json
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -22,6 +23,22 @@ from ..config import clean_text, write_atomic
 
 log = logging.getLogger("hermes.runner")
 TITLE_N, TEXT_N, ASK_N, NOTE_N = 40, 1600, 400, 70
+NEXT_RE = re.compile(r"^[\s*_>`-]*▸\s*다음\s*[:：]\s*(.+?)[\s*_`]*$")
+NEXT_K, NEXT_L = 4, 20                          # 다음 후보 최대 4 개 · 한 개 20 자
+
+
+def next_opts(text):
+    """답 맨 끝 줄 「▸ 다음: 가 | 나 | 다」 → ["가", "나", "다"] (없으면 [])."""
+    lines = [x for x in str(text or "").splitlines() if x.strip()]
+    m = NEXT_RE.match(lines[-1]) if lines else None
+    if not m:
+        return []
+    out = []
+    for x in m.group(1).split("|"):
+        x = one_line(x.strip(" *_`"), NEXT_L)
+        if x and x not in out:
+            out.append(x)
+    return out[:NEXT_K]
 
 
 class Cancelled(Exception):
@@ -203,6 +220,7 @@ class Runner:
                     "note": note,
                     "text": ((t.get("reply") or "") if t else "")[:TEXT_N],
                     "ask": ((t.get("me") or "") if t else "")[:ASK_N],
+                    "next": next_opts(t.get("reply")) if state == "done" and t else [],
                     "age": max(0, int(now - (last or now))),
                     "since": max(0, int(now - t["start"])) if working and t else None,
                 })

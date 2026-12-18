@@ -135,8 +135,12 @@ class Brain:
                 if ID_RE.match(r["id"]):
                     r["title"] = self._title(r["id"], r.get("title"))
                     req = self.permits.pending(r["id"]) if self.permits else None
+                    nxt = r.pop("next", None)
                     if req:
                         r["state"], r["req"] = "question", req
+                    elif nxt and r.get("state") == "done":   # 답 끝 「▸ 다음:」 후보 → 기기가 골라 /api/tell 로 보냄
+                        h = hashlib.sha1(json.dumps([r.get("ask"), r.get("text"), nxt], ensure_ascii=False).encode("utf-8"))
+                        r["req"] = {"id": "%s:n-%s" % (r["id"], h.hexdigest()[:6]), "kind": "next", "options": nxt}
                     rows.append(r)
         rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
         rows = rows[:MAX_ROWS]
@@ -203,7 +207,7 @@ class Brain:
         sid = qid.rpartition(":")[0]                     # 물음 id = "<세션 id>:<6 자>-<번호>"
         if not self.permits or not sid or not self.permits.pending(sid):
             return 409, {"ok": False, "error": GONE}
-        err = self.permits.answer(sid, body.get("behavior"), bool(body.get("always")), qid=qid)
+        err = self.permits.answer(sid, body.get("behavior"), bool(body.get("always")), qid=qid, answers=body.get("answers"))
         if err:
             return (409 if err == GONE else 400), {"ok": False, "error": err}
         return 200, {"ok": True, "error": None}

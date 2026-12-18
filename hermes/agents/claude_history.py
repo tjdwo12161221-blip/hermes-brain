@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import clean_text
-from .runner import one_line
+from .runner import next_opts, one_line
 
 ID_RE = re.compile(r"^[A-Za-z0-9-]{1,80}$")
 TITLE_N, TEXT_N, ASK_N = 60, 1600, 400
@@ -254,7 +254,8 @@ def _info(path):
     ask = (last["me"] if last else "") or sc["lp"] or ""
     title = ct or an or first or (sc["turns"][0]["me"] if sc["turns"] else "") or ""
     return clean_text({"title": one_line(title, TITLE_N), "cwd": cwd or "", "open": sc["open"],
-                       "start": sc["start"], "text": text[:TEXT_N], "ask": str(ask)[:ASK_N]})
+                       "start": sc["start"], "text": text[:TEXT_N], "ask": str(ask)[:ASK_N],
+                       "next": next_opts(text)})
 
 
 def info(path, now=None):
@@ -265,7 +266,7 @@ def info(path, now=None):
     d = _cached(("i", str(path)), st, lambda: _info(path))
     working = d["open"] and (now or time.time()) - st.st_mtime < WORKING_S
     return {"id": path.stem, "title": d["title"], "cwd": d["cwd"], "mtime": st.st_mtime,
-            "state": "working" if working else "done", "text": d["text"], "ask": d["ask"],
+            "state": "working" if working else "done", "text": d["text"], "ask": d["ask"], "next": d.get("next") or [],
             "start": d["start"] if working else None}
 
 

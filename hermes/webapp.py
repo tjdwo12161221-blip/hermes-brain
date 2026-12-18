@@ -611,6 +611,8 @@ class Web:
         try:
             if method == "GET":
                 code, obj = gate.api_get(self.brain, path, gate.parse_query(query))
+                if isinstance(obj, bytes):             # 보기 쪽 그림 (JPEG)
+                    return self.send(h, code, obj, "image/jpeg")
                 if path == "/api/state" and code == 200:   # 가상 기기만: 녹음 카드 (기기 문은 그대로)
                     obj = self.apps.with_recs(obj)
             else:
@@ -618,7 +620,7 @@ class Web:
                 code, obj = gate.api_post(self.brain, path, d)
                 if path == "/api/answer":              # 기기 문은 같은 PC 답을 막음 → 웹 키가 있는 여기만 받고 남김
                     b = d.get("behavior")
-                    log.info("%s에서 허락 답 %s → %d", VDEV, b if b in ("allow", "deny") else "?", code)
+                    log.info("%s에서 허락 답 %s → %d", VDEV, b if b in ("allow", "deny") else ("객관식" if d.get("answers") else "?"), code)
         except ValueError:                             # json.JSONDecodeError 도 ValueError
             code, obj = gate.BAD
         except OSError:

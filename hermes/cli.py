@@ -26,7 +26,7 @@ import types
 import webbrowser
 from pathlib import Path
 
-from . import (__version__, accounts, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update,
+from . import (__version__, accounts, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update, viewer,
                webapp, winjob, winsetup)
 from .agents.claude_code import ClaudeCodeAgent
 from .agents.echo import EchoAgent
@@ -116,6 +116,7 @@ def start(cfg, host=None, port=None):
     writer = permit_writer(url, key)
     agents = build_agents(cfg, writer)
     brain = Brain(agents, cfg, permits=permits, titles=Titles(config.data_dir() / "titles.json"))
+    brain.viewer = viewer.Viewer(brain, config.data_dir() / "view")    # 답 속 PDF · HTML · 그림 → 쪽 그림 (1.4)
     plugins.load([REPO_PLUGINS, config.data_dir() / "plugins"], brain)
     gdir, data = config.gate_dir(), config.data_dir()
     gate.ensure_keys(gdir)

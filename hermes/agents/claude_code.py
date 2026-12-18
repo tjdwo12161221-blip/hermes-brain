@@ -245,7 +245,7 @@ class ClaudeCodeAgent(Agent):
         age = max(0, int(now - d["mtime"]))
         row = {"id": sid, "title": one_line(d["title"], TITLE_N), "state": d["state"],
                "note": "PC 에서 작업 중" if d["state"] == "working" else one_line(d["text"], NOTE_N),
-               "text": d["text"][:TEXT_N], "ask": d["ask"][:ASK_N], "age": age,
+               "text": d["text"][:TEXT_N], "ask": d["ask"][:ASK_N], "next": d["next"], "age": age,
                "since": max(0, int(now - d["start"])) if d["start"] else None}
         if run and run["state"] == "working":                # 뇌가 쓰는 중
             row.update(state="working", note=run["note"], since=run["since"])

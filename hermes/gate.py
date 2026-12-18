@@ -3,6 +3,7 @@
 
 1 차 주소: GET /api/settings · /api/state · /api/session
            POST /api/answer · /api/tell · /api/new · /api/stop · /api/settings
+1.4 주소: GET /api/view · /api/view/page (답 속 PDF · HTML · 그림 → 쪽 JPEG, viewer.py).
 3 차 주소: GET /dev/fw/info · /dev/fw/bin (펌웨어 새 판) · POST /dev/crash (고장 기록) — 관제탑 기기 입구와 같은 계약 (devfw.py).
 그 밖 = 404 (사진 · 음성 · 녹음 등은 다음 차례).
 4 차: 1 차 주소 처리 (parse_query · load_body · api_get · api_post) 는 웹앱 가상 기기 (webapp.py) 도 같이 부름.
@@ -30,7 +31,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, devfw, pair
+from . import config, devfw, pair, viewer
 from .config import clean_text, write_atomic
 
 log = logging.getLogger("hermes.gate")
@@ -41,7 +42,7 @@ DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버�
 BUSY_MAX = 16                      # 동시에 처리하는 요청 수
 CONN_MAX = 32                      # 동시에 잡고 있는 연결 수 (넘치면 그 연결만 바로 닫음)
 IP_CONN_MAX = 8                    # 주소 하나가 동시에 잡는 연결 수 (인증 전에 한 주소가 다 채우지 못하게)
-API_GET = ("/api/settings", "/api/state", "/api/session")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
+API_GET = ("/api/settings", "/api/state", "/api/session", "/api/view", "/api/view/page")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
 API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings")
 BAD = 400, {"ok": False, "error": "요청 모양이 이상해요"}
 OOPS = 500, {"ok": False, "error": "뇌 오류"}
@@ -65,9 +66,9 @@ def _finite(s):
 # ── 기기 약속 (/api/*) 처리: 기기 문 (Handler) · 웹앱 가상 기기 (webapp.Web) 가 같이 부름 ──
 
 def parse_query(qs):
-    """쿼리 글 → {이름: 값} (값이 하나 · 200 자 이하만). 칸이 8 개 넘으면 ValueError."""
+    """쿼리 글 → {이름: 값} (값이 하나 · 200 자 이하만, path 는 1000 자). 칸이 8 개 넘으면 ValueError."""
     q = urllib.parse.parse_qs(qs, keep_blank_values=True, max_num_fields=8)
-    return {k: v[0] for k, v in q.items() if len(v) == 1 and len(v[0]) <= 200}
+    return {k: v[0] for k, v in q.items() if len(v) == 1 and len(v[0]) <= (1000 if k == "path" else 200)}
 
 
 def load_body(raw):
@@ -95,6 +96,14 @@ def api_get(brain, path, q):
         n = max(1, min(int(q.get("n") or 1), 30))
         d = brain.session(sid, n)
         return (200, d) if d else (404, {})
+    v = getattr(brain, "viewer", None)
+    if path == "/api/view" and v:
+        sid = q.get("sid", "")
+        if not ok_id(sid):
+            raise ValueError("sid 모양")
+        return v.open(sid, q.get("path", ""))
+    if path == "/api/view/page" and v:
+        return v.page(*viewer.query_page(q))          # 200 = JPEG bytes
     return 404, {}
 
 
@@ -407,7 +416,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, q = self.query()
         if path in devfw.FW:
             return self.fw(path, devfw.query(urllib.parse.urlsplit(self.path).query, devfw.FW[path]))
-        self.out(*api_get(self.server.brain, path, q))
+        code, obj = api_get(self.server.brain, path, q)
+        self.out(code, obj, "image/jpeg") if isinstance(obj, bytes) else self.out(code, obj)
 
     def _post(self):
         path, _ = self.query()

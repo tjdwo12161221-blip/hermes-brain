@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 from .config import clean_text
-from .permit import SEND_N, WAIT_S, slim
+from .permit import ASK_TOOL, SEND_N, WAIT_S, orig_answers, slim
 
 PROTO = "2025-06-18"
 NO_LINK = "뇌와 연결이 안 돼 거절했어요"
@@ -56,6 +56,9 @@ def ask_brain(args, env):
     except (OSError, ValueError):                    # 연결 안 됨 · 시간 초과 · 깨진 답
         return _deny(NO_LINK)
     if isinstance(d, dict) and d.get("behavior") == "allow":
+        ans = (d.get("updatedInput") or {}).get("answers") if isinstance(d.get("updatedInput"), dict) else None
+        if tool == ASK_TOOL and isinstance(ans, dict):                    # 객관식: 뇌는 다듬은 질문만 봤으니 원래 질문 글로
+            return {"behavior": "allow", "updatedInput": dict(inp, answers=orig_answers(inp, ans))}
         return {"behavior": "allow", "updatedInput": inp}                 # 뇌는 잘린 입력만 봤으니 원본으로
     if isinstance(d, dict) and d.get("behavior") == "deny":
         return _deny(str(d.get("message") or "거절했어요"))

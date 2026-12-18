@@ -8,6 +8,8 @@ sid = 뇌 전체 id (예 "claude:<uuid>"). 같은 세션의 물음은 하나씩 
   Bash · PowerShell · 가운데를 숨긴 긴 물음은 단추 없음 (한 번 「항상」 = 그 세션의 모든 명령이 안 묻게 되니).
 물음 id = "<sid>:<켤 때마다 다른 6 자>-<번호>" → 늦게 온 답 · 재시작 전 답이 다른 물음에 들어가지 않게.
 「다 허용」 (3 차, auto) = auto() 가 참이면 묻지 않고 바로 허용 (웹앱 스위치 → 뇌 메모리 · 설정 파일엔 안 남음).
+객관식 (1.4, AskUserQuestion) = kind "ask" 물음 (questions · 보기). 「다 허용」 이어도 기기에 띄움.
+  답 = {"id", "answers": {질문 글: 고른 보기 (여러 개면 ", " 로)}} → 허용 + updatedInput.answers (원래 질문 글로 되돌려).
 """
 import itertools
 import logging
@@ -24,8 +26,11 @@ WHY_N, TOOL_N = 120, 40
 LONG_N, HEAD_N, TAIL_N = 200, 120, 70           # 200 자 넘는 표시 = 앞 120 + " … " + 끝 70
 SEND_N = 2000                                    # permit_mcp → local 한 칸 길이 (넘으면 앞 · 끝 반씩)
 NO_ALWAYS = ("Bash", "PowerShell")
+ASK_TOOL = "AskUserQuestion"
+ASK_Q, ASK_O, Q_N, HEAD_Q_N, LABEL_N, DESC_N = 4, 8, 400, 20, 60, 160
 GONE = "이미 끝난 물음이에요"
 BAD = "behavior 는 allow · deny"
+BAD_ANS = "답이 보기와 안 맞아요"
 TIMEOUT = "기기에서 5 분 안에 답이 없어 거절했어요"
 DENIED = "기기에서 거절했어요"
 ENDED = "클로드 차례가 끝나 거절했어요"
@@ -45,9 +50,30 @@ def show_key(tool, inp):
     return next((k for k, x in inp.items() if isinstance(x, str)), None)
 
 
+def ask_qs(v):
+    """AskUserQuestion 의 questions → 짧게 다듬은 [{"q", "header", "multi", "options": [{"label", "desc"}]}]."""
+    out = []
+    for q in (v if isinstance(v, list) else [])[:ASK_Q]:
+        if not isinstance(q, dict):
+            continue
+        opts = [{"label": one_line(clean_text(str(o.get("label"))), LABEL_N),
+                 "desc": one_line(clean_text(str(o.get("description") or "")), DESC_N)}
+                for o in (q.get("options") if isinstance(q.get("options"), list) else [])[:ASK_O]
+                if isinstance(o, dict) and str(o.get("label") or "").strip()]
+        if opts:
+            out.append({"q": one_line(clean_text(str(q.get("question") or "")), Q_N),
+                        "header": one_line(clean_text(str(q.get("header") or "")), HEAD_Q_N),
+                        "multi": bool(q.get("multiSelect")), "options": opts})
+    return out
+
+
 def slim(tool, inp):
     """permit_mcp → local 로 보낼 입력 = 표시 칸 · description 만, 한 줄로 펴서 SEND_N 자까지.
-    → (입력, 표시 칸을 잘랐나)"""
+    객관식은 질문 · 보기만 (ask_qs). → (입력, 표시 칸을 잘랐나)"""
+    if tool == ASK_TOOL:                             # 원래 칸 이름 그대로, 다듬은 글만 (뇌가 ask_qs 를 다시 거쳐도 같게)
+        return {"questions": [{"question": q["q"], "header": q["header"], "multiSelect": q["multi"],
+                               "options": [{"label": o["label"], "description": o["desc"]} for o in q["options"]]}
+                              for q in ask_qs(inp.get("questions"))]}, False
     out, cut = {}, False
     k = show_key(tool, inp)
     for f in (k, "description"):
@@ -65,6 +91,10 @@ def slim(tool, inp):
 def make_req(qid, tool, inp, cut=False):
     """기기 줄의 req. always = 글자 (펌웨어가 「<글자> · 다시 안 물어요」 로 보여 줌, 빈 글자면 단추 없음).
     cut = permit_mcp 가 원본을 잘라 보냄."""
+    if tool == ASK_TOOL:
+        qs = ask_qs(inp.get("questions"))
+        if qs:
+            return {"id": qid, "kind": "ask", "questions": qs}
     k = show_key(tool, inp)
     v = _flat(inp[k]) if k else ""
     if len(v) > LONG_N:                              # 가운데를 숨김 → 「항상」 으로 넘기지 않게
@@ -74,6 +104,23 @@ def make_req(qid, tool, inp, cut=False):
     return {"id": qid, "kind": "perm", "tool": name, "desc": v,
             "why": one_line(clean_text(why), WHY_N) if isinstance(why, str) else "",
             "always": "" if cut or tool in NO_ALWAYS else name}
+
+
+def _ask_answers(qs, answers):
+    """기기 답 {질문 글: 보기} → 같은 dict (보기 이름만, 모든 질문에 답) 또는 None."""
+    if not isinstance(answers, dict):
+        return None
+    out = {}
+    for q in qs:
+        v = answers.get(q["q"])
+        if not isinstance(v, str):
+            return None
+        names = {o["label"] for o in q["options"]}
+        picked = [x.strip() for x in v.split(", ")] if q["multi"] else [v.strip()]
+        if not picked or any(x not in names for x in picked):
+            return None
+        out[q["q"]] = ", ".join(picked)
+    return out
 
 
 class Permits:
@@ -92,7 +139,7 @@ class Permits:
         tool = str(tool or "")
         inp = inp if isinstance(inp, dict) else {}
         allow = {"behavior": "allow", "updatedInput": inp}
-        if self.auto is not None and self.auto():
+        if self.auto is not None and self.auto() and tool != ASK_TOOL:   # 객관식은 「다 허용」 이어도 물음
             log.info("다 허용으로 통과 %s", one_line(clean_text(tool), TOOL_N))
             return allow
         with self._cv:
@@ -125,6 +172,8 @@ class Permits:
             return {"behavior": "deny", "message": TIMEOUT}
         if res == "end":
             return {"behavior": "deny", "message": ENDED}
+        if isinstance(res, dict):                         # 객관식 답
+            return {"behavior": "allow", "updatedInput": dict(inp, answers=res)}
         return allow if res == "allow" else {"behavior": "deny", "message": DENIED}
 
     def pending(self, sid):
@@ -133,12 +182,19 @@ class Permits:
             q = self._open.get(sid)
             return dict(q["req"]) if q and q["res"] is None else None
 
-    def answer(self, sid, behavior, always=False, qid=None):
-        """→ 오류 글 또는 None. qid 를 주면 그 물음일 때만 받음."""
+    def answer(self, sid, behavior, always=False, qid=None, answers=None):
+        """→ 오류 글 또는 None. qid 를 주면 그 물음일 때만 받음. 객관식은 answers (거절은 behavior deny)."""
         with self._cv:
             q = self._open.get(sid)
             if not q or q["res"] is not None or (qid is not None and qid != q["req"]["id"]):
                 return GONE
+            if q["req"].get("kind") == "ask" and behavior != "deny":
+                res = _ask_answers(q["req"]["questions"], answers)
+                if res is None:
+                    return BAD_ANS
+                q["res"] = res
+                q["ev"].set()
+                return None
             if behavior not in ("allow", "deny"):
                 return BAD
             q["res"] = behavior
@@ -158,3 +214,19 @@ class Permits:
                 q["res"] = "end"
                 q["ev"].set()
             self._cv.notify_all()
+
+
+def orig_answers(inp, ans):
+    """뇌가 받은 답 (다듬은 질문 · 보기 이름) → 원래 질문 글 · 보기 이름 (permit_mcp 가 클로드에 돌려줄 때)."""
+    out = {}
+    for q in (inp.get("questions") if isinstance(inp.get("questions"), list) else [])[:ASK_Q]:
+        s = ask_qs([q])
+        if not s or not isinstance(ans.get(s[0]["q"]), str):
+            continue
+        full = {}
+        for o in (q.get("options") if isinstance(q.get("options"), list) else [])[:ASK_O]:
+            if isinstance(o, dict) and str(o.get("label") or "").strip():
+                full.setdefault(one_line(clean_text(str(o.get("label"))), LABEL_N), str(o.get("label")))
+        picked = ans[s[0]["q"]].split(", ") if s[0]["multi"] else [ans[s[0]["q"]]]
+        out[str(q.get("question") or "")] = ", ".join(full.get(x, x) for x in picked)
+    return out
