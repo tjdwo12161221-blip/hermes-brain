@@ -11,13 +11,16 @@ import release  # noqa: E402
 
 WEB = Path(__file__).resolve().parent.parent / "hermes" / "web"
 
-# 작은 가짜 시안: 기기 화면 (style 1 · script 5) + 바깥 페이지 (style · shell 템플릿) + 로고
-# 안쪽 스크립트 · 스타일 · onclick · 뇌에 없는 /api · 실명 · 주석 · 내부 낱말 · 틀(iframe) · 뺄 칸이 섞여 있음
+# 작은 가짜 시안: 기기 화면 (style 1 · script 5) + 바깥 페이지 (viewport 만 씀) + 로고
+# 안쪽 스크립트 · 스타일 · onclick · 뇌에 없는 /api · 실명 · 주석 · 내부 낱말 · 맨 위 * 규칙 · Tailwind 와 겹치는 애니메이션이 섞여 있음
 FAKE_DEV = """<!doctype html><html><head>
 <meta name="viewport" content="width=device-width">
 <!-- 개인 메모: 홍길동 -->
 <style>/* 주석 */
-#dev { color: red }   /* 끝 주석 */
+* { margin: 0 }
+#dev { color: red; animation: pulse 1s }   /* 끝 주석 */
+@keyframes pulse { 50% { opacity: .3 } }
+#kL1.mupulse i { opacity: 1 }
 </style></head>
 <body>
 <div id="dev"><button id="go" onclick="go()">관제탑 열기</button><span id="who">홍길동</span></div>
@@ -81,10 +84,7 @@ FAKE_SPEC = {
     "head": 'function none() {}\nconst rec = none;\nconst LOGO = "__HV_LOGO_CLAUDE__";\n',
     "tail": '$("go").addEventListener("click", go);\n',
     "html_edits": ((' onclick="go()"', ""),), "below": None,
-    "page_cut": (('<div class="setbox">', "설정 카드</div>"),),
-    "page_edits": (('<div class="devbox"><iframe src="${base}device"></iframe></div>', '<div class="devbox" id="devbox">@@DEVICE@@</div>'),
-                   ("누른 채 말하기", "글로 말하기")),
-    "page_vars": ("ink", "bg"), "page_dead": ("setbox",), "page_dead_tags": ("iframe",), "page_anims": ("tk",),
+    "frame": bd.FRAME, "reset_css": "#reset { all: revert }\n", "stars": 1, "keyframes": (("pulse", "hvpulse"),),
     "css": "#x { color: blue }\n", "logos": ("claude",),
 }
 
@@ -113,15 +113,20 @@ def test_build_fake_source(scrub):
     for s in files.values():
         assert "홍길동" not in s and "Hong Gildong" not in s
         assert bd.MADE in s
-    # 안쪽 코드 없음 · 바깥 파일 둘만 · 한 문서 (틀 없음)
+    # 안쪽 코드 없음 · 정해 둔 바깥 파일만 (기기 · 바깥 화면 React) · 한 문서 (틀 없음)
     assert "onclick" not in html and "<style" not in html and "<iframe" not in html and "${" not in html
-    assert re.findall(r"<script[^>]*>", html) == ['<script src="/web/device.js" defer>']
-    assert '<link rel="stylesheet" href="/web/device.css">' in html
+    assert re.findall(r"<script[^>]*>", html) == ['<script src="/web/device.js" defer>', '<script type="module" src="/web/device-ui.js">']
+    assert re.findall(r'<link rel="stylesheet"[^>]*>', html) == ['<link rel="stylesheet" href="/web/device.css">',
+                                                               '<link rel="stylesheet" href="/web/device-ui.css">']
+    assert html.index("device.css") < html.index("device-ui.css")          # 층 순서 선언이 먼저 읽힘
     assert "<!--" in html and "개인 메모" not in html
-    # 바깥 페이지 = 클래스 · id 에 p2- · 기기 화면이 상자 안에 · 뺄 칸 없음
-    assert '<div class="p2-devbox" id="p2-devbox">\n<div id="dev">' in html
-    assert '<button class="p2-talk" id="p2-talk">글로 말하기</button>' in html and "설정 카드" not in html
+    # 틀 = 머리 · 기기 상자 · 옆 칸 · 키 안내 (React 자리), 바깥 페이지 마크업 · CSS 는 안 씀
+    assert '<div class="hd-dev"><div class="p2-devbox" id="p2-devbox">\n<div id="dev">' in html
+    for i in bd.UI_MOUNTS:
+        assert html.count('id="%s"></' % i) == 1, i
+    assert "글로 말하기" not in html and "talk" not in html and "설정 카드" not in html and "p2-wrap" not in css
     assert 'content="width=device-width,initial-scale=1"' in html and bd.LOCKED in html
+    assert '<meta name="color-scheme" content="light dark">' in html
     # 큰 그림 · 얼굴 스크립트는 버림 · 주석 지움 · 글 안의 // /* 는 그대로
     assert "BIG" not in js and "FACE" not in js and "주석" not in js and "뺄 기능" not in js
     assert '"a // 글 안의 빗금"' in js and "/\\/\\*x/g" in js and "/* 템플릿 */" in js
@@ -133,13 +138,13 @@ def test_build_fake_source(scrub):
     assert js.index("hermesFetch") < js.index("function go()") < js.index("hvKeep") < js.index('$("go").addEventListener')
     assert "X-Hermes-Web" in js
     assert "관제탑" not in html and "뇌 열기" in html and "PC ${1 + 2}" in js
-    # CSS = 바깥 페이지 (p2-) → 기기 → 꼬리에서 꺼낸 것 → 덧붙임
-    assert "box-sizing" not in css and "iframe" not in css and "setbox" not in css
-    assert ":root{--p2-ink:#111;--p2-bg:#fff}" in css and "body{color:var(--p2-ink);background:var(--p2-bg)}" in css
-    assert ".p2-talk{animation:p2tk 1s}" in css and "@keyframes p2tk{" in css
-    assert "@media(max-width:900px){\n.p2-wrap{display:block}\n}" in css
-    assert css.index(".p2-wrap{display:grid}") < css.index("#dev { color: red }") < css.index("#scr .hv { color: green }")
-    assert "#scr .ai { color: blue }" in css and "주석" not in css and css.endswith("#x { color: blue }\n")
+    # CSS = 통째로 한 층: 되돌림 → 기기 (* 는 상자 안으로 · pulse 는 hvpulse) → 꼬리에서 꺼낸 것 → 덧붙임
+    assert css.split("\n", 1)[1].startswith(bd.LAYERS + "@layer hermes-device {\n#reset { all: revert }\n")
+    assert ":where(#p2-devbox), :where(#p2-devbox) * { margin: 0 }" in css and "\n* {" not in css
+    assert "#dev { color: red; animation: hvpulse 1s }" in css and "@keyframes hvpulse {" in css
+    assert "#kL1.mupulse i" in css and not re.search(r"(?<![\w-])pulse(?![\w-])", css)
+    assert css.index("#reset") < css.index("#dev { color: red") < css.index("#scr .hv { color: green }")
+    assert "#scr .ai { color: blue }" in css and "주석" not in css and css.endswith("#x { color: blue }\n}\n")
     assert bd.check(files, scrub) == []
     assert _build(scrub) == (files, hits)                       # 다시 돌려도 같음
 
@@ -167,9 +172,15 @@ def test_build_stops_on_unknown_shape(scrub):
         _build(scrub, tail_keep=())
     with pytest.raises(bd.BuildError, match="꼬리에 없는 표시"):
         _build(scrub, tail_drop=("hvGone", "hvNope"))
-    # 바깥 페이지 틀(iframe)이 남으면 · 로고가 없으면 · 기기 화면 꼴이 다르면 멈춤
-    with pytest.raises(bd.BuildError, match="iframe"):
-        _build(scrub, page_edits=())
+    # 틀에 기기 자리가 없으면 · * 규칙 · 애니메이션 이름 수가 다르면 · viewport 가 없으면 · 로고가 없으면 · 기기 화면 꼴이 다르면 멈춤
+    with pytest.raises(bd.BuildError, match="기기 자리"):
+        _build(scrub, frame="<div></div>")
+    with pytest.raises(bd.BuildError, match="\\* 규칙"):
+        _build(scrub, stars=2)
+    with pytest.raises(bd.BuildError, match="애니메이션 이름"):
+        _build(scrub, keyframes=(("nope", "x"),))
+    with pytest.raises(bd.BuildError, match="viewport"):
+        _build(scrub, page=FAKE_PAGE.replace('<meta name="viewport"', '<meta name="x"'))
     with pytest.raises(bd.BuildError, match="로고"):
         _build(scrub, logos={})
     with pytest.raises(bd.BuildError, match="기기 화면 꼴"):
@@ -212,7 +223,7 @@ def test_committed_device_files_pass_check():
 def test_committed_device_files_no_inline_code():
     f = _files()
     html = f["device.html"]
-    assert re.findall(r"<script[^>]*>", html) == ['<script src="/web/device.js" defer>']
+    assert re.findall(r"<script[^>]*>", html) == ['<script src="/web/device.js" defer>', '<script type="module" src="/web/device-ui.js">']
     assert "<style" not in html and not re.search(r"\sstyle\s*=", html)
     assert not re.search(r"\son[a-z]+\s*=", html, re.I) and "javascript:" not in html
     for s in f.values():
@@ -241,8 +252,57 @@ def test_committed_device_touch():
     f = _files()
     css, js = f["device.css"], f["device.js"]
     assert "touch-action: manipulation" in css and "#dev { touch-action: none }" in css
-    assert "#pad::after" in css and ".l1hit::after" in css and "form.p2-send button { width: 44px; height: 44px }" in css
-    assert "Math.max(r.width / 2 * 0.4, 22)" in js and "visualViewport" in js
+    assert "#pad::after" in css and ".l1hit::after" in css
+    assert "Math.max(r.width / 2 * 0.4, 22)" in js
     assert "interactive-widget=resizes-content" in f["device.html"]
-    for id_ in ("pad", "kEsc", "kVoice", "l1a", "l1b", "p2-talk", "p2-sb", "p2-t", "p2-seg"):
+    for id_ in ("pad", "kEsc", "kVoice", "l1a", "l1b"):
         assert 'id="%s"' % id_ in f["device.html"], id_
+
+
+def test_committed_device_outer_ui_is_react():
+    # 바깥 화면 (머리 · 글로 말하기 · 키 안내 · 대화 칸) 은 device.* 에서 빠지고 React (device-ui.*) 자리만 남음
+    f = _files()
+    html, js, css = f["device.html"], f["device.js"], f["device.css"]
+    for gone in ("p2-talk", "p2-sb", "p2-t\"", "p2-seg", "p2-wrap", "p2-chat"):
+        assert gone not in html and gone not in js and gone not in css, gone
+    assert "글로 말하기" not in html                  # 기기 화면 안 L1 안내 글 (device.js) 은 그대로
+    assert not re.search(r"\bp2(Chat|Focus|Talk|Seg)\b", js)
+    assert html.count('id="p2-devbox"') == 1 and all(html.count('id="%s"' % i) == 1 for i in bd.UI_MOUNTS)
+    assert '<link rel="stylesheet" href="/web/device-ui.css">' in html
+    assert html.index('href="/web/device.css"') < html.index('href="/web/device-ui.css"')
+    assert css.split("\n", 1)[1].startswith(bd.LAYERS + "@layer hermes-device {\n")
+
+
+def test_committed_device_bridge():
+    # React 와 기기 사이 다리 하나: window.HermesDevice (HV · HV_* 와 안 겹침)
+    js = _files()["device.js"]
+    assert js.count("window.HermesDevice = Object.freeze({") == 1
+    for k in ("snapshot()", "subscribe(fn)", "select(id)", "send: hdSend", "answer: hdAnswer", "cancel()", "logo(kind)"):
+        assert k in js, k
+    assert 'window.dispatchEvent(new Event("hermesdevice"))' in js
+    assert not re.search(r"\b(HV|HV_\w+)\s*=\s*window\.HermesDevice", js)
+    src = (WEB.parent.parent / "web-src" / "src" / "device-ui" / "bridge.ts").read_text(encoding="utf-8")
+    for k in ("snapshot", "subscribe", "select", "send", "answer", "cancel", "logo"):
+        assert re.search(r"\b%s\(" % k, src), k
+
+
+def _css_names(css):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    cls = set()
+    for sel in re.findall(r"([^{}@;]+)\{", css):
+        cls |= {c.replace("\\", "") for c in re.findall(r"\.((?:\\.|[\w-])+)", sel)}
+    return cls, set(re.findall(r"@keyframes\s+([\w-]+)", css))
+
+
+def test_committed_device_css_no_clash_with_ui():
+    # 기기 CSS 와 바깥 화면 CSS (Tailwind) 가 같은 문서: 애니메이션 이름 · 기기가 쓰는 클래스가 안 겹쳐야 함
+    ui = WEB / "device-ui.css"
+    if not ui.is_file():
+        pytest.skip("hermes/web/device-ui.css 이 아직 없음")
+    f = _files()
+    dcls, dkf = _css_names(f["device.css"])
+    ucls, ukf = _css_names(ui.read_text(encoding="utf-8"))
+    assert not dkf & ukf
+    # 기기 CSS 의 클래스 중 Tailwind 와 겹치는 건 "group" 하나 (Tailwind 는 :where(.group) 안 꼴로만 씀 → 모양 없음)
+    assert dcls & ucls <= {"group"}
+    assert not re.search(r"(^|[},])\s*\.group\s*\{", ui.read_text(encoding="utf-8"))

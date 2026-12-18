@@ -1,21 +1,26 @@
-"""가상 기기 화면 만들기: 디자인 시안 2 (기기 화면 + 바깥 페이지) → hermes/web/device.html · device.js · device.css
+"""가상 기기 화면 만들기: 디자인 시안 2 (기기 화면) → hermes/web/device.html · device.js · device.css
 
   HERMES_SCRUB=<지울 실명 목록 파일> python tools/build_device.py <기기 html> <바깥 페이지 html> <로고 폴더> [--out 폴더]
 
   기기 html     = 시안 2 빌더가 만든 기기 화면 (style 1 · script 5 = 머리 · 얼굴 그림 · 정본 · 꼬리 · 시안 2 꼬리)
-  바깥 페이지   = 시안 2 바깥 페이지 원본 (style 1 · shell() 템플릿 · 자리표 그대로)
+  바깥 페이지   = 시안 2 바깥 페이지 원본 (viewport 만 씀. 바깥 화면은 1.2 부터 React = web-src/src/device-ui)
   로고 폴더     = claude.png · gemini.png (data URI 로 넣음)
 
 실명 목록 = 줄마다 「찾을=바꿀」 (= 없으면 지우기, # 줄은 건너뜀). 내용은 메모리에서만 씀 — 출력 · 로그에 안 냄.
 다시 돌리면 같은 결과. 하는 일:
-  1. 기기 화면 + 바깥 페이지를 한 문서로 (틀에 못 넣음 = frame-ancestors 'none'). 스타일 · 스크립트는 바깥 파일로, 주석 지움
+  1. 기기 화면을 한 문서 틀 (머리 · 기기 · 옆 칸) 에 (틀에 못 넣음 = frame-ancestors 'none'). 스타일 · 스크립트는 바깥 파일로,
+     주석 지움. 머리 · 옆 칸 = React 자리 (/web/device-ui.js · device-ui.css 가 채움)
   2. 뇌 세션 하나 = 옆으로 넘기는 칸 하나 (맨 앞 = 새 세션 칸) · 전환 키 = 설정. 뮤즈 · 앱 칸 (녹음 · 게임 · 카메라 · 갤러리) 은 뺌
      = 맨 위 수준 선언째 빼고 빈 껍데기 (STUBS) 로. 남은 코드가 부르는 이름은 다 껍데기에 있어야 함 (빌드가 셈)
   3. 꼬리 스크립트의 맨 위 묶음은 하나하나 남김 / 뺌 중 하나로 정해 둠 (모르는 묶음 = 멈춤)
-  4. 말하기 = 바깥 페이지 글 입력칸 (L1 · 키보드 L · 큰 단추) → 세션 칸이면 /api/tell, 새 세션 칸이면 /api/new
+  4. 바깥 화면과 잇는 다리 = window.HermesDevice 하나 (칸 목록 · 지금 칸 · select · send · answer · cancel · subscribe).
+     말하기 = 바깥 글 입력칸 (L1 · 키보드 L 이 그 칸으로) → 세션 칸이면 /api/tell, 새 세션 칸이면 /api/new
   5. 같은 곳 /api/ 요청 = 머리말 X-Hermes-Web: 1 (fetch 감싸기 하나) · 뇌에 없는 /api 는 안 보냄 · 401 = 안내 한 줄
-  6. 검사 (check): 안쪽 스크립트 · 스타일 · on* · style= · javascript: · 바깥 주소 · eval · 뇌에 없는 /api ·
-     release.py 개인 정보 꼴 · 내부 낱말 · 실명 · id 겹침 → 하나라도 있으면 실패
+  6. device.css 는 통째로 @layer hermes-device (Tailwind base 뒤 · utilities 앞). 기기 상자 안은 all: revert 로
+     Tailwind 기본값 (preflight) 을 걷어 내 예전 모양 그대로, 기기의 * 규칙은 기기 상자 안으로만,
+     Tailwind 와 겹치는 애니메이션 이름 (pulse) 은 바꿈
+  7. 검사 (check): 안쪽 스크립트 · 스타일 · on* · style= · javascript: · 바깥 주소 · eval · 뇌에 없는 /api ·
+     정해 둔 것 밖 스크립트 · 스타일 파일 · release.py 개인 정보 꼴 · 내부 낱말 · 실명 · id 겹침 → 하나라도 있으면 실패
 """
 import argparse
 import base64
@@ -329,82 +334,6 @@ def between(s, a, b, where):
     return s[i:j]
 
 
-# ── 바깥 페이지 CSS: 클래스 · 변수 · 애니메이션 이름 앞에 p2- (기기 CSS 와 안 겹치게), 뺀 칸 규칙은 버림 ──
-def _css_blocks(css):
-    """맨 위 규칙 → [(앞글, 안글)] (안글 = 중괄호 안, @media 는 다시 나눔)."""
-    out, i, n = [], 0, len(css)
-    while i < n:
-        j = css.find("{", i)
-        if j < 0:
-            if css[i:].strip():
-                raise BuildError("CSS 끝에 남은 글")
-            break
-        depth, k = 0, j
-        while k < n:
-            if css[k] == "{":
-                depth += 1
-            elif css[k] == "}":
-                depth -= 1
-                if not depth:
-                    break
-            k += 1
-        if depth:
-            raise BuildError("CSS 중괄호 짝이 안 맞음")
-        out.append((css[i:j].strip(), css[j + 1:k]))
-        i = k + 1
-    return out
-
-
-def page_css(css, sp):
-    css = strip_css(css)
-    css = re.sub(r"--(%s)\b" % "|".join(sp["page_vars"]), r"--p2-\1", css)
-    dead = set(sp["page_dead"])
-
-    def sel_ok(sel):
-        if any(re.search(r"(^|[\s>+~,(])%s\b" % t, sel) for t in sp["page_dead_tags"]):
-            return False
-        return not (set(re.findall(r"\.(-?[A-Za-z_][\w-]*)", sel)) & dead)
-
-    def rules(text):
-        res = []
-        for pre, body in _css_blocks(text):
-            if pre.startswith("@media"):
-                inner = rules(body)
-                if inner:
-                    res.append(pre + "{\n" + "".join(inner) + "}\n")
-                continue
-            if pre.startswith("@keyframes"):
-                res.append(re.sub(r"@keyframes\s+([\w-]+)", r"@keyframes p2\1", pre) + "{" + body + "}\n")
-                continue
-            if pre.startswith("@"):
-                raise BuildError("바깥 페이지 CSS: 모르는 @ 규칙 " + pre[:30])
-            sels = [s.strip() for s in pre.split(",") if s.strip() and s.strip() != "*" and sel_ok(s.strip())]
-            if not sels:
-                continue
-            sels = [re.sub(r"\.(-?[A-Za-z_][\w-]*)", r".p2-\1", s) for s in sels]
-            for name in sp["page_anims"]:
-                body = re.sub(r"(animation\s*:\s*)%s\b" % name, r"\1p2" + name, body)
-            res.append(",".join(sels) + "{" + body.strip() + "}\n")
-        return res
-
-    return "".join(rules(css))
-
-
-def page_markup(tmpl, sp):
-    """shell() 템플릿 → 바깥 페이지 마크업 (클래스 · id 에 p2-). 기기 자리 = @@DEVICE@@"""
-    for a, z in sp["page_cut"]:
-        tmpl = edit_between(tmpl, a, z, "", where="바깥 페이지")
-    for e in sp["page_edits"]:
-        tmpl = edit(tmpl, *e, where="바깥 페이지")
-    if "${" in tmpl or "<iframe" in tmpl:
-        raise BuildError("바깥 페이지: 템플릿 자리표 · iframe 이 남음")
-    tmpl = re.sub(r'class="([^"]*)"', lambda m: 'class="%s"' % " ".join("p2-" + c for c in m.group(1).split()), tmpl)
-    tmpl = re.sub(r'\bid="([^"]*)"', r'id="p2-\1"', tmpl)
-    tmpl = re.sub(r'\bfor="([^"]*)"', r'for="p2-\1"', tmpl)
-    lines = [ln.rstrip() for ln in tmpl.split("\n")]
-    return "\n".join(ln for ln in lines if ln.strip())
-
-
 # ── 무엇을 빼고 무엇을 넣나 (정본 스크립트) ──
 # 뺄 맨 위 이름 (한 묶음에 여러 이름이면 다 들어 있어야 함)
 DROP = set("""
@@ -552,7 +481,7 @@ function hvAiSync() {
   }
   if (HV.wantNew && born.length && Date.now() - HV.wantNew < 120000) { HV.wantNew = 0; hvGo(born[born.length - 1]) }
 }
-function l1Down() { $("kL1").dataset.down = "1"; leds(); if (!sleeping) hap("tick"); input(); p2Focus() }
+function l1Down() { $("kL1").dataset.down = "1"; leds(); if (!sleeping) hap("tick"); input(); hdTalk() }
 function l1Up() { delete $("kL1").dataset.down; leds() }
 const MUSE = (() => {
   const PURPLE = "#af52de", GREEN = "#34c759", ORANGE = "#ff9f0a", RED = "#ff3b30", BLUE = "#0a84ff", FEED_N = 3;
@@ -578,7 +507,7 @@ const MUSE = (() => {
       if (r.ok) { feeds[id] = await r.json(); M.at[id] = Date.now() }
     } catch (e) {}
     M.busy[id] = false;
-    const s = sess(); if (s && s.id === id && here()) draw(); else p2Chat();
+    const s = sess(); if (s && s.id === id && here()) draw();
   }
   function want(s) {
     const sig = [s.state, s.note, s.text, s.ask, s.req ? s.req.id : ""].join("|");
@@ -662,7 +591,7 @@ const MUSE = (() => {
 })();
 '''
 
-# 맨 끝: 불빛 · 그리기 · 크기 감싸기, 바깥 페이지 (세션 단추 줄 · 대화 · 말하기 칸 · 접기), 시작
+# 맨 끝: 불빛 · 그리기 · 크기 감싸기, 바깥 화면 (React) 과 잇는 다리 window.HermesDevice, 시작
 BRAIN_TAIL = r'''
 const hvLeds0 = leds;
 leds = function () {
@@ -677,7 +606,7 @@ leds = function () {
   });
 };
 const hvDraw1 = draw;
-draw = function () { hvAiSync(); hvDraw1(); p2Sync() };
+draw = function () { hvAiSync(); hvDraw1(); hdNotify() };
 const hvLayout1 = layout;
 layout = function () {
   hvLayout1();
@@ -692,91 +621,63 @@ function hvSeenTick() {
   const T = tabNow(), s = T.sid ? find(T.sid) : null;
   if (s && unseen(s)) { seen.add(qkey(s)); leds(); draw() }
 }
-const P2 = { seg: "", chat: "", ses: undefined, at: undefined };
-function p2Tab() { const T = tabNow(); if (T && T.k === "muse") return T; const L = HV.last.muse != null ? TABS[HV.last.muse] : null; return L && L.k === "muse" ? L : TABS[0] }
-function p2Sync() { p2Seg(); p2Chat(); p2Conn() }
-function p2Fade() {
-  const g = $("p2-seg"); if (!g) return;
-  const L = g.scrollLeft > 2, R = g.scrollLeft + g.clientWidth < g.scrollWidth - 2;
-  const m = (L || R) ? `linear-gradient(90deg, ${L ? "transparent 0, #000 28px" : "#000 0"}, ${R ? "#000 calc(100% - 28px), transparent 100%" : "#000 100%"})` : "";
-  g.style.webkitMaskImage = m; g.style.maskImage = m;
+const HD = { subs: new Set(), snap: null, sig: "", talk: 0, w: -1 };
+function hdTab() { const T = tabNow(); if (T && T.k === "muse") return T; const L = HV.last.muse != null ? TABS[HV.last.muse] : null; return L && L.k === "muse" ? L : TABS[0] }
+function hdStr(v) { return v == null ? "" : String(v) }
+function hdSnap() {
+  const T = hdTab(), sid = hdStr(T && T.sid), s = sid ? find(sid) : null, O = s ? MUSE.opts(s) : null, r = s ? s.req : null, p = pendingSend;
+  return {
+    conn: !data ? "wait" : Date.now() - lastOk < 10000 ? "on" : "off",
+    tabs: TABS.filter(t => t.k === "muse" && t.sid).map(t => {
+      const x = find(t.sid) || {};
+      return { id: t.sid, title: hdStr(x.title || t.n), kind: hdStr(x.agent || hvAi(t.sid)), acct: hdStr(x.acct), state: hdStr(x.state),
+               note: hdStr(x.note), text: hdStr(x.text), ask: hdStr(x.ask), unseen: !!hvUnseen(t.sid) };
+    }),
+    current: sid,
+    prompt: O && r ? { sid, rid: hdStr(r.id), kind: hdStr(r.kind), head: hdStr(O.head), tool: hdStr(r.tool), desc: hdStr(r.desc), why: hdStr(r.why),
+                       options: O.list.map(o => hdStr(o.t)) } : null,
+    pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0 } : null,
+    talk: HD.talk,
+  };
 }
-function p2Seg() {
-  const g = $("p2-seg"), T = p2Tab(), M = TABS.filter(t => t.k === "muse"), sig = JSON.stringify([M.map(t => [t.sid, t.n]), T.sid]);
-  if (sig === P2.seg) return; P2.seg = sig;
-  const x = g.scrollLeft; g.textContent = "";
-  M.forEach((t, i) => {
-    const b = el("button", (t.sid ? "p2-ai" : "p2-mu") + (t === T ? " p2-on" : "")); b.type = "button"; b.title = t.n;
-    b.appendChild(t.sid ? hvLogoEl(t, "p2-lg") : el("span", "p2-lg p2-new", "+")); b.appendChild(document.createTextNode(t.n));
-    b.addEventListener("click", () => hvGo(t.sid)); g.appendChild(b);
-    if (!i && M.length > 1) g.appendChild(el("span", "p2-sep"));
-  });
-  $("p2-ph").textContent = T.n; $("p2-t").placeholder = T.sid ? T.n + " 에 할 말" : "새 세션에 맡길 일";
-  g.scrollLeft = x;
-  const on = g.querySelector(".p2-on");
-  if (on && P2.ses !== T.sid) {
-    P2.ses = T.sid;
-    if (on.offsetLeft < g.scrollLeft) g.scrollLeft = on.offsetLeft - 24;
-    else if (on.offsetLeft + on.offsetWidth > g.scrollLeft + g.clientWidth) g.scrollLeft = on.offsetLeft + on.offsetWidth - g.clientWidth + 24;
-  }
-  p2Fade();
+function hdNotify() {
+  const s = hdSnap(), k = JSON.stringify(s);
+  if (k === HD.sig) return;
+  HD.sig = k; HD.snap = s;
+  HD.subs.forEach(f => { try { f(s) } catch (e) { setTimeout(() => { throw e }, 0) } });
 }
-function p2Chat() {
-  const T = p2Tab(), s = T.sid ? find(T.sid) : null, box = $("p2-chat"), O = s ? MUSE.opts(s) : null, L = MUSE.turns(s);
-  const sig = JSON.stringify([T.sid, L, s && s.state, s && s.note, O && O.list.map(o => o.t)]);
-  if (sig === P2.chat) return; P2.chat = sig;
-  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  box.textContent = "";
-  const bub = (cls, text) => { const w = el("div", cls); w.appendChild(el("div", "p2-b", text)); box.appendChild(w) };
-  if (!L.length && !O && !(s && s.state === "working")) { box.appendChild(el("div", "p2-empty", T.sid ? "아직 대화가 없어요." : "할 일을 적으면 PC 에 새 세션이 열려요.")); P2.at = T.sid; return }
-  L.forEach(t => { if (t.me) bub("p2-me", t.me); if (t.a) bub("p2-mu", t.a); else if (t.mid) bub("p2-mu p2-wait", t.mid) });
-  if (s && s.state === "working") bub("p2-mu p2-wait", "일하는 중…");
-  if (s && s.state === "stalled") bub("p2-mu p2-err", s.note || "멈춤");
-  if (O) {
-    const r = s.req;
-    if (r.kind === "perm") bub("p2-mu", (r.tool || "도구") + " 허락 요청\n" + (r.desc || "") + (r.why ? "\n" + r.why : ""));
-    const ob = el("div", "p2-opts");
-    O.list.forEach(it => { const b = el("button", null, it.t); b.type = "button"; b.addEventListener("click", () => { const x = find(T.sid); if (x && MUSE.opts(x)) { input(); MUSE.pick(x, it) } }); ob.appendChild(b) });
-    box.appendChild(ob);
-  }
-  if (atEnd || P2.at !== T.sid) box.scrollTop = box.scrollHeight; P2.at = T.sid;
-}
-function p2Conn() {
-  const c = $("p2-conn"), on = !!data && Date.now() - lastOk < 10000, t = !data ? "뇌에 붙는 중" : on ? "뇌 연결됨" : "뇌 끊김";
-  if (c.textContent !== t) { c.textContent = t; c.className = "p2-pill" + (data ? (on ? " p2-on" : " p2-off") : "") }
-}
-function p2Show() { $("p2-f").scrollIntoView({ block: "nearest" }) }
-function p2Focus() { const t = $("p2-t"); setTimeout(() => { t.focus({ preventScroll: true }); p2Show() }, 0) }
-function p2Send() {
-  const t = $("p2-t"), text = t.value.trim(), T = p2Tab();
-  if (!text) { edge(); return }
-  if (!T.sid) { t.value = ""; newSession(text); return }
+function hdTalk() { HD.talk++; hdNotify() }
+function hdSend(text) {
+  const t = hdStr(text).trim(), T = hdTab();
+  if (!t) { edge(); return { ok: false, error: "empty" } }
+  if (!T.sid) { newSession(t); return { ok: true } }
   const s = find(T.sid);
-  if (!s) { edge(); toast("세션이 목록에서 빠짐"); return }
-  if (s.req && s.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); return }
-  t.value = ""; MUSE.sent(); queueSend({ tell: true, sid: s.id, text, stay: true, msg: "보냄 · " + text });
+  if (!s) { edge(); toast("세션이 목록에서 빠짐"); return { ok: false, error: "gone" } }
+  if (s.req && s.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); return { ok: false, error: "perm" } }
+  MUSE.sent(); queueSend({ tell: true, sid: s.id, text: t, stay: true, msg: "보냄 · " + t });
+  return { ok: true };
 }
-(function p2Init() {
-  const g = $("p2-seg"), t = $("p2-t");
-  g.addEventListener("scroll", p2Fade, { passive: true });
-  g.addEventListener("wheel", e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && g.scrollWidth > g.clientWidth) { g.scrollLeft += e.deltaY; e.preventDefault() } }, { passive: false });
-  document.querySelectorAll(".p2-fold .p2-fh").forEach(h => h.addEventListener("click", e => {
-    if (!matchMedia("(max-width:900px)").matches || e.target.closest("input,label,select,textarea,button")) return;
-    h.closest(".p2-fold").classList.toggle("p2-open");
-  }));
-  $("p2-talk").addEventListener("click", () => { l1Down(); l1Up() });
-  $("p2-f").addEventListener("submit", e => { e.preventDefault(); p2Send() });
-  t.addEventListener("keydown", e => {
-    e.stopPropagation(); if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); p2Send() } else if (e.key === "Escape") { e.preventDefault(); t.blur() }
-  });
-  t.addEventListener("keyup", e => e.stopPropagation());
-  if (window.visualViewport) visualViewport.addEventListener("resize", () => { if (document.activeElement === t) p2Show() });
-})();
+function hdAnswer(sid, rid, i) {
+  const s = find(hdStr(sid)), O = s ? MUSE.opts(s) : null, it = O ? O.list[i] : null;
+  if (!it || hdStr(s.req.id) !== hdStr(rid)) { edge(); return false }
+  input(); MUSE.pick(s, it); return true;
+}
+window.HermesDevice = Object.freeze({
+  version: 1,
+  snapshot() { if (!HD.snap) hdNotify(); return HD.snap },
+  subscribe(fn) { if (typeof fn !== "function") return () => {}; HD.subs.add(fn); return () => { HD.subs.delete(fn) } },
+  select(id) { hvGo(id ? hdStr(id) : null) },
+  send: hdSend,
+  answer: hdAnswer,
+  cancel() { if (!pendingSend) return false; cancelSend(); return true },
+  logo(kind) { return HV_LOGO[kind] || "" },
+});
 S.theme = "light";
-addEventListener("resize", () => { layout(); draw(); p2Fade() });
+addEventListener("resize", () => { layout(); draw() });
 layout(); draw(); loadSettings();
+if (window.ResizeObserver) new ResizeObserver(() => { const w = $("p2-devbox").clientWidth; if (w !== HD.w) { HD.w = w; layout(); draw() } }).observe($("p2-devbox"));
 poll(); setInterval(poll, 2000); setInterval(leds, 2000); setInterval(hvSeenTick, 300);
+window.dispatchEvent(new Event("hermesdevice"));
 '''
 
 # 남은 코드 고칠 곳 (정확히 그 수만큼 있어야 함)
@@ -835,46 +736,51 @@ HTML_EDITS = (
 )
 BELOW = '<div id="below"><span></span><br><a href="#" id="calopen">크기 맞추기</a></div>'
 
-# 바깥 페이지 (shell 템플릿) 고칠 곳 · 뺄 칸
-PAGE_CUT = (('<div class="card setbox fold">', "</details>"),)
-PAGE_EDITS = (
-    ('<span class="tag">가상 기기 · 시안 2</span>', '<span class="tag">가상 기기</span>'),
-    ('<div class="devbox"><iframe id="devf" src="${base}device" title="Hermes 기기 화면" allow="microphone"></iframe></div>',
-     '<div class="devbox" id="devbox">@@DEVICE@@</div>'),
-    ("<span>누른 채 말하기</span>", "<span>글로 말하기</span>"),
-    ('<li><b>전환 (아래 키)</b><span>뮤즈 ↔ 앱 · 안에서는 나오기</span>', '<li><b>전환 (아래 키)</b><span>세션 칸 ↔ 설정 · 보내기 취소</span>'),
-    ('<li><b>좌우</b><span>넘기기 · 안에서 왼쪽 = 나오기</span>', '<li><b>좌우</b><span>세션 칸 넘기기 (맨 앞 = 새 세션)</span>'),
-    ('<li><b>위아래 · 가운데</b><span>고르기 · 보내기</span>', '<li><b>위아래 · 가운데</b><span>허락 · 선택지 고르기 · 보내기</span>'),
-    ('<li><b>가운데 길게</b><span>바로가기</span>', '<li><b>가운데 길게</b><span>일하는 세션 멈추기</span>'),
-    ('<li><b>L1 누른 채</b><span>말하기 (위의 큰 단추와 같음)</span>', '<li><b>L1</b><span>글로 말하기 (위의 큰 단추와 같음)</span>'),
-    ('<h2 id="ph">뮤즈</h2>', '<h2 id="ph">새 세션</h2>'),
-    ('placeholder="뮤즈에게 할 말" maxlength="1000"', 'placeholder="새 세션에 맡길 일" maxlength="2000"'),
-)
-PAGE_VARS = ("ink", "sub", "faint", "line", "bg", "card", "blue", "soft")
-PAGE_DEAD = ("setbox", "aibox", "sethd", "sgrid", "scard", "sn", "ss", "sh", "nm", "teamsw", "aisub", "ailist", "aimk",
-             "pc", "ai-claude2", "ai-pc")
-PAGE_DEAD_TAGS = ("iframe", "details", "summary")
-PAGE_ANIMS = ("tk",)
+# 한 문서 틀: 머리 · 옆 칸 · 키 안내 = React 자리 (web-src/src/device-ui → /web/device-ui.js), 기기 = 가운데 상자 (기기 코드가 p2-devbox 를 씀)
+BOX = "p2-devbox"
+UI_MOUNTS = ("hd-head", "hd-side", "hd-keys")
+FRAME = """<div class="hd-page">
+<header class="hd-head" id="hd-head"></header>
+<div class="hd-dev"><div class="p2-devbox" id="p2-devbox">
+@@DEVICE@@
+</div></div>
+<div class="hd-side" id="hd-side"></div>
+<div class="hd-keys" id="hd-keys"></div>
+</div>"""
+SCRIPTS = ('<script src="/web/device.js" defer></script>', '<script type="module" src="/web/device-ui.js"></script>')
+STYLES = ('<link rel="stylesheet" href="/web/device.css">', '<link rel="stylesheet" href="/web/device-ui.css">')
+# device.css 통째로 이 층 (Tailwind 층 순서 사이). 순서 선언은 device.css 가 먼저 읽혀서 정함
+LAYER = "hermes-device"
+LAYERS = "@layer properties, theme, base, %s, components, utilities;\n" % LAYER
+# 기기 상자 안 = Tailwind preflight · 공용 base 를 걷어 냄 (0 구체도라 기기 규칙이 다 이김) + 예전 바깥 페이지가 기기 단추에 주던 것
+RESET_CSS = """
+:where(#p2-devbox), :where(#p2-devbox) *, :where(#p2-devbox) ::before, :where(#p2-devbox) ::after { all: revert }
+:where(#p2-devbox) :where(button, input, textarea) { font: inherit; color: inherit; letter-spacing: inherit }
+"""
 
-# 기기 CSS 뒤에 붙일 것: 한 문서 (바깥 페이지 안 기기) · 글 고르기 · 새 세션 표시 · 허락 점 · 401 안내
+# 기기 애니메이션 이름 중 device-ui.css (Tailwind) 와 겹치는 것 → 바꿈 (층 밖 @keyframes 가 층 안 것을 이겨서 기기 모양이 바뀜)
+KEYFRAMES = (("pulse", "hvpulse"),)
+
+# 기기 CSS 뒤에 붙일 것: 한 문서 틀 (PC = 기기 왼쪽 · 옆 칸 오른쪽, 폰 = 위아래) · 손가락 자리 · 허락 점 · 401 안내
 EXTRA_CSS = """
-html, body { height: auto; overflow: visible; background: var(--p2-bg); touch-action: manipulation }
-body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; color: var(--p2-ink); -webkit-font-smoothing: antialiased; letter-spacing: -.1px }
-.p2-devbox { position: relative; width: 100%; height: 560px; letter-spacing: normal; -webkit-font-smoothing: auto; color: #ddd; font-family: -apple-system, "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif; -webkit-tap-highlight-color: transparent }
-.p2-devbox, .p2-talk { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation }
-.p2-chat, .p2-chat *, .p2-send textarea { -webkit-user-select: text; user-select: text }
+html, body { height: auto; overflow: visible; background: var(--background, #f5f5f7); touch-action: manipulation }
+body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; color: var(--foreground, #1d1d1f); -webkit-font-smoothing: antialiased }
+.hd-page { max-width: 1080px; margin: 0 auto; padding: 0 20px 48px; display: grid; gap: 8px 28px; grid-template-columns: 420px minmax(0, 1fr); grid-template-areas: "head head" "dev side" "keys side"; grid-template-rows: auto auto 1fr; align-items: start }
+.hd-head { grid-area: head; min-width: 0; min-height: 72px }
+.hd-dev { grid-area: dev; min-width: 0 }
+.hd-side { grid-area: side; min-width: 0 }
+.hd-keys { grid-area: keys; min-width: 0 }
+@media (max-width: 900px) {
+  .hd-page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "dev" "side" "keys"; grid-template-rows: none; padding: 0 12px 32px; gap: 8px }
+  .hd-head { min-height: 60px }
+  .hd-dev { width: 100%; max-width: 440px; margin: 0 auto }
+}
+.p2-devbox { position: relative; width: 100%; height: 560px; line-height: normal; letter-spacing: normal; -webkit-font-smoothing: auto; color: #ddd; font-family: -apple-system, "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif; -webkit-tap-highlight-color: transparent }
+.p2-devbox { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation }
 #pad::after { content: ""; position: absolute; inset: -14px; border-radius: 50% }
 .l1hit::after { content: ""; position: absolute; left: -14px; top: -14px; right: 0; bottom: 0 }
-@media (max-width: 900px), (pointer: coarse) {
-  form.p2-send button { width: 44px; height: 44px }
-  .p2-seg button { padding-top: 13px; padding-bottom: 13px }
-  .p2-opts button { min-height: 44px }
-}
-.p2-seg .p2-new { display: inline-flex; align-items: center; justify-content: center; background: var(--p2-blue); color: #fff; font-size: 15px; font-weight: 800; line-height: 1 }
-.p2-seg b.p2-lg { display: inline-flex; align-items: center; justify-content: center; background: #636366; color: #fff; font-size: 11px }
-.p2-opts button:disabled { opacity: .4 }
 #scr .hvdots i.q { background: #ff9f0a }
-#locked { position: fixed; left: 0; right: 0; top: 45%; z-index: 9; margin: 0; padding: 0 16px; text-align: center; font-size: 17px; color: var(--p2-ink) }
+#locked { position: fixed; left: 0; right: 0; top: 45%; z-index: 9; margin: 0; padding: 0 16px; text-align: center; font-size: 17px; color: var(--foreground, #1d1d1f) }
 #locked[hidden] { display: none }
 body.locked > :not(#locked) { display: none !important }
 """
@@ -883,8 +789,7 @@ SPEC = {"drop": DROP, "drop_stmt": DROP_STMT, "between": ((HELP_A, HELP_B, HELP)
         "tail_keep": TAIL_KEEP, "tail_keep_stmt": TAIL_KEEP_STMT, "tail_drop": TAIL_DROP, "tail_drop_stmt": TAIL_DROP_STMT,
         "tail_edits": TAIL_EDITS, "tail_css": TAIL_CSS, "aik_css": AIK_CSS,
         "head": STUBS + BRAIN_HEAD, "tail": BRAIN_TAIL, "html_edits": HTML_EDITS, "below": BELOW,
-        "page_cut": PAGE_CUT, "page_edits": PAGE_EDITS, "page_vars": PAGE_VARS, "page_dead": PAGE_DEAD,
-        "page_dead_tags": PAGE_DEAD_TAGS, "page_anims": PAGE_ANIMS, "css": EXTRA_CSS, "logos": LOGOS,
+        "frame": FRAME, "reset_css": RESET_CSS, "stars": 1, "keyframes": KEYFRAMES, "css": EXTRA_CSS, "logos": LOGOS,
         "vp_add": ",interactive-widget=resizes-content"}
 
 
@@ -926,8 +831,13 @@ def check(files, scrub=()):
         bad.append("device.html: style= 속성")
     if re.search(r"\son[a-z]+\s*=", html, re.I):
         bad.append("device.html: on* 속성")
-    if re.search(r"<script[^>]*\bsrc=", html, re.I) and not re.search(r'<script src="/web/device\.js"', html):
-        bad.append("device.html: 다른 스크립트 파일")
+    if re.findall(r"<script\b[^>]*>", html, re.I) != [t[:t.index(">") + 1] for t in SCRIPTS]:
+        bad.append("device.html: 정해 둔 것 밖 스크립트 (device.js · device-ui.js 만)")
+    if [t for t in re.findall(r"<link\b[^>]*>", html, re.I) if 'rel="icon" href="data:,"' not in t] != list(STYLES):
+        bad.append("device.html: 정해 둔 것 밖 link (device.css · device-ui.css 만)")
+    for i in (BOX,) + UI_MOUNTS:
+        if html.count('id="%s"' % i) != 1:
+            bad.append("device.html: 자리 없음 " + i)
     if re.search(r"<iframe|<object|<embed", html, re.I):
         bad.append("device.html: 틀 · 끼움 요소")
     ids = re.findall(r'\sid="([^"]+)"', html)
@@ -957,10 +867,28 @@ def check(files, scrub=()):
         bad.append("device.js: X-Hermes-Web 감싸기 없음")
     if re.search(r"@import|@font-face|url\((?!\s*['\"]?data:)", css, re.I):
         bad.append("device.css: 바깥 파일 · 글꼴")
+    body = css.split("\n", 1)[1] if "\n" in css else ""
+    if not (body.startswith(LAYERS + "@layer %s {\n" % LAYER) and body.endswith("\n}\n")
+            and body.count("@layer") == 2 and not _css_outside(body[len(LAYERS):])):
+        bad.append("device.css: @layer %s 밖 규칙" % LAYER)
     for name in ("device.html", "device.js", "device.css"):
         if MADE not in files.get(name, ""):
             bad.append(name + ": 맨 위 안내 줄 없음")
     return bad
+
+
+def _css_outside(css):
+    """@layer 한 덩어리 뒤에 남은 글이 있나 (중괄호 짝으로 셈, 글 · 주석 안 중괄호는 strip_css 가 이미 처리)."""
+    depth, end = 0, None
+    for i, c in enumerate(css):
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    return end is None or bool(css[end + 1:].strip())
 
 
 def _pick(us, sp):
@@ -1072,18 +1000,28 @@ def _parts(dev_text, page_text):
     b = re.search(r"<body>(.*?)<script>", dev_text, re.S)
     if not (m and b) or len(scripts) != 5:
         raise BuildError("기기 화면 꼴이 달라요 (style 1 · script 5 · body)")
-    pm = re.findall(r"<style>(.*?)</style>", page_text, re.S)
-    pv = re.search(r'<meta name="viewport" content="([^"]*)">', page_text)
-    tm = re.findall(r"\$\('#app'\)\.innerHTML = `(.*?)`;\n", page_text, re.S)
-    if len(pm) != 1 or not pv or len(tm) != 1:
-        raise BuildError("바깥 페이지 꼴이 달라요 (style 1 · viewport · shell 템플릿 1)")
-    return m.group(1), scripts, b.group(1), pm[0], pv.group(1), tm[0]
+    pv = re.findall(r'<meta name="viewport" content="([^"]*)">', page_text)
+    if len(pv) != 1:
+        raise BuildError("바깥 페이지 꼴이 달라요 (viewport 1)")
+    return m.group(1), scripts, b.group(1), pv[0]
+
+
+def device_css(dcss, sp):
+    """기기 CSS → @layer 한 덩어리. 기기의 맨 위 * 규칙은 기기 상자 안으로만 (예전엔 문서 전체)."""
+    css = strip_css(dcss)
+    if sp.get("stars") is not None:
+        css, n = re.subn(r"(?m)^\*(\s*\{)", r":where(#%s), :where(#%s) *\1" % (BOX, BOX), css)
+        if n != sp["stars"]:
+            raise BuildError("기기 CSS: * 규칙 %d 곳 (기대 %d)" % (n, sp["stars"]))
+    if re.search(r"(?m)^\s*\*", css):
+        raise BuildError("기기 CSS: 모르는 * 규칙")
+    return css
 
 
 def build(dev_text, page_text, logo_bytes, scrub, spec=None):
-    """기기 html 글 · 바깥 페이지 글 · {로고 이름: png 바이트} · 실명 목록 → ({파일: 글}, 실명 바꾼 수)"""
+    """기기 html 글 · 바깥 페이지 글 (viewport) · {로고 이름: png 바이트} · 실명 목록 → ({파일: 글}, 실명 바꾼 수)"""
     sp = spec or SPEC
-    dcss, scripts, dbody, pcss, vp, tmpl = _parts(dev_text, page_text)
+    dcss, scripts, dbody, vp = _parts(dev_text, page_text)
     vp += sp.get("vp_add", "")
     h = hashlib.sha256()
     for part in (dev_text, page_text) + tuple(logo_bytes[k] for k in sorted(logo_bytes)):
@@ -1094,7 +1032,12 @@ def build(dev_text, page_text, logo_bytes, scrub, spec=None):
     js, tcss = build_js(scripts[2], scripts[3] + "\n" + scripts[4], logos, sp)
     if js.count("data:image/png;base64,") != len(sp.get("logos", ())):
         raise BuildError("device.js: 로고 그림 수가 달라요")
-    css = page_css(pcss, sp) + strip_css(dcss) + tcss + sp["css"].lstrip("\n")
+    inner = sp.get("reset_css", "").lstrip("\n") + device_css(dcss, sp) + tcss + sp["css"].lstrip("\n")
+    for a, z in sp.get("keyframes", ()):
+        inner, n = re.subn(r"(@keyframes\s+|animation(?:-name)?\s*:\s*)%s(?![\w-])" % re.escape(a), r"\g<1>" + z, inner)
+        if not n or re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(a), inner):
+            raise BuildError("기기 CSS: 애니메이션 이름 %s 을 다 못 바꿈" % a)
+    css = LAYERS + "@layer %s {\n%s}\n" % (LAYER, inner)
     device = re.sub(r"<!--.*?-->", "", dbody, flags=re.S).strip("\n")
     for e in sp["html_edits"]:
         device = edit(device, *e, where="device.html")
@@ -1102,15 +1045,15 @@ def build(dev_text, page_text, logo_bytes, scrub, spec=None):
         if len(re.findall(r'<div id="below">.*?</div>', device)) != 1:
             raise BuildError("device.html: #below 가 한 곳이 아님")
         device = re.sub(r'<div id="below">.*?</div>', sp["below"], device)
-    page = page_markup(tmpl, sp)
-    if page.count("@@DEVICE@@") != 1:
-        raise BuildError("바깥 페이지: 기기 자리가 한 곳이 아님")
-    markup = page.replace("@@DEVICE@@", "\n" + device + "\n")
+    frame = sp.get("frame", FRAME)
+    if frame.count("@@DEVICE@@") != 1:
+        raise BuildError("틀: 기기 자리가 한 곳이 아님")
+    markup = frame.replace("@@DEVICE@@", device)
     html = ("<!doctype html>\n<!-- %s · 시안 sha256 %s -->\n<html lang=\"ko\">\n<head>\n<meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"%s\">\n<meta name=\"referrer\" content=\"no-referrer\">\n"
-            "<meta name=\"color-scheme\" content=\"light\">\n<title>Hermes 가상 기기</title>\n<link rel=\"icon\" href=\"data:,\">\n"
-            "<link rel=\"stylesheet\" href=\"/web/device.css\">\n<script src=\"/web/device.js\" defer></script>\n"
-            "</head>\n<body>\n<p id=\"locked\" hidden>%s</p>\n%s\n</body>\n</html>\n") % (MADE, sha, vp, LOCKED, markup)
+            "<meta name=\"color-scheme\" content=\"light dark\">\n<title>Hermes 가상 기기</title>\n<link rel=\"icon\" href=\"data:,\">\n"
+            "%s\n%s\n</head>\n<body>\n<p id=\"locked\" hidden>%s</p>\n%s\n</body>\n</html>\n"
+            ) % (MADE, sha, vp, "\n".join(STYLES), "\n".join(SCRIPTS), LOCKED, markup)
     files = {"device.html": html,
              "device.js": "// %s · 시안 sha256 %s\n%s" % (MADE, sha, js),
              "device.css": "/* %s · 시안 sha256 %s */\n%s" % (MADE, sha, css)}

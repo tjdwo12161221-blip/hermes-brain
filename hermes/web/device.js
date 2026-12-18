@@ -89,7 +89,7 @@ function hvAiSync() {
   }
   if (HV.wantNew && born.length && Date.now() - HV.wantNew < 120000) { HV.wantNew = 0; hvGo(born[born.length - 1]) }
 }
-function l1Down() { $("kL1").dataset.down = "1"; leds(); if (!sleeping) hap("tick"); input(); p2Focus() }
+function l1Down() { $("kL1").dataset.down = "1"; leds(); if (!sleeping) hap("tick"); input(); hdTalk() }
 function l1Up() { delete $("kL1").dataset.down; leds() }
 const MUSE = (() => {
   const PURPLE = "#af52de", GREEN = "#34c759", ORANGE = "#ff9f0a", RED = "#ff3b30", BLUE = "#0a84ff", FEED_N = 3;
@@ -115,7 +115,7 @@ const MUSE = (() => {
       if (r.ok) { feeds[id] = await r.json(); M.at[id] = Date.now() }
     } catch (e) {}
     M.busy[id] = false;
-    const s = sess(); if (s && s.id === id && here()) draw(); else p2Chat();
+    const s = sess(); if (s && s.id === id && here()) draw();
   }
   function want(s) {
     const sig = [s.state, s.note, s.text, s.ask, s.req ? s.req.id : ""].join("|");
@@ -1711,7 +1711,7 @@ leds = function () {
   });
 };
 const hvDraw1 = draw;
-draw = function () { hvAiSync(); hvDraw1(); p2Sync() };
+draw = function () { hvAiSync(); hvDraw1(); hdNotify() };
 const hvLayout1 = layout;
 layout = function () {
   hvLayout1();
@@ -1726,88 +1726,60 @@ function hvSeenTick() {
   const T = tabNow(), s = T.sid ? find(T.sid) : null;
   if (s && unseen(s)) { seen.add(qkey(s)); leds(); draw() }
 }
-const P2 = { seg: "", chat: "", ses: undefined, at: undefined };
-function p2Tab() { const T = tabNow(); if (T && T.k === "muse") return T; const L = HV.last.muse != null ? TABS[HV.last.muse] : null; return L && L.k === "muse" ? L : TABS[0] }
-function p2Sync() { p2Seg(); p2Chat(); p2Conn() }
-function p2Fade() {
-  const g = $("p2-seg"); if (!g) return;
-  const L = g.scrollLeft > 2, R = g.scrollLeft + g.clientWidth < g.scrollWidth - 2;
-  const m = (L || R) ? `linear-gradient(90deg, ${L ? "transparent 0, #000 28px" : "#000 0"}, ${R ? "#000 calc(100% - 28px), transparent 100%" : "#000 100%"})` : "";
-  g.style.webkitMaskImage = m; g.style.maskImage = m;
+const HD = { subs: new Set(), snap: null, sig: "", talk: 0, w: -1 };
+function hdTab() { const T = tabNow(); if (T && T.k === "muse") return T; const L = HV.last.muse != null ? TABS[HV.last.muse] : null; return L && L.k === "muse" ? L : TABS[0] }
+function hdStr(v) { return v == null ? "" : String(v) }
+function hdSnap() {
+  const T = hdTab(), sid = hdStr(T && T.sid), s = sid ? find(sid) : null, O = s ? MUSE.opts(s) : null, r = s ? s.req : null, p = pendingSend;
+  return {
+    conn: !data ? "wait" : Date.now() - lastOk < 10000 ? "on" : "off",
+    tabs: TABS.filter(t => t.k === "muse" && t.sid).map(t => {
+      const x = find(t.sid) || {};
+      return { id: t.sid, title: hdStr(x.title || t.n), kind: hdStr(x.agent || hvAi(t.sid)), acct: hdStr(x.acct), state: hdStr(x.state),
+               note: hdStr(x.note), text: hdStr(x.text), ask: hdStr(x.ask), unseen: !!hvUnseen(t.sid) };
+    }),
+    current: sid,
+    prompt: O && r ? { sid, rid: hdStr(r.id), kind: hdStr(r.kind), head: hdStr(O.head), tool: hdStr(r.tool), desc: hdStr(r.desc), why: hdStr(r.why),
+                       options: O.list.map(o => hdStr(o.t)) } : null,
+    pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0 } : null,
+    talk: HD.talk,
+  };
 }
-function p2Seg() {
-  const g = $("p2-seg"), T = p2Tab(), M = TABS.filter(t => t.k === "muse"), sig = JSON.stringify([M.map(t => [t.sid, t.n]), T.sid]);
-  if (sig === P2.seg) return; P2.seg = sig;
-  const x = g.scrollLeft; g.textContent = "";
-  M.forEach((t, i) => {
-    const b = el("button", (t.sid ? "p2-ai" : "p2-mu") + (t === T ? " p2-on" : "")); b.type = "button"; b.title = t.n;
-    b.appendChild(t.sid ? hvLogoEl(t, "p2-lg") : el("span", "p2-lg p2-new", "+")); b.appendChild(document.createTextNode(t.n));
-    b.addEventListener("click", () => hvGo(t.sid)); g.appendChild(b);
-    if (!i && M.length > 1) g.appendChild(el("span", "p2-sep"));
-  });
-  $("p2-ph").textContent = T.n; $("p2-t").placeholder = T.sid ? T.n + " 에 할 말" : "새 세션에 맡길 일";
-  g.scrollLeft = x;
-  const on = g.querySelector(".p2-on");
-  if (on && P2.ses !== T.sid) {
-    P2.ses = T.sid;
-    if (on.offsetLeft < g.scrollLeft) g.scrollLeft = on.offsetLeft - 24;
-    else if (on.offsetLeft + on.offsetWidth > g.scrollLeft + g.clientWidth) g.scrollLeft = on.offsetLeft + on.offsetWidth - g.clientWidth + 24;
-  }
-  p2Fade();
+function hdNotify() {
+  const s = hdSnap(), k = JSON.stringify(s);
+  if (k === HD.sig) return;
+  HD.sig = k; HD.snap = s;
+  HD.subs.forEach(f => { try { f(s) } catch (e) { setTimeout(() => { throw e }, 0) } });
 }
-function p2Chat() {
-  const T = p2Tab(), s = T.sid ? find(T.sid) : null, box = $("p2-chat"), O = s ? MUSE.opts(s) : null, L = MUSE.turns(s);
-  const sig = JSON.stringify([T.sid, L, s && s.state, s && s.note, O && O.list.map(o => o.t)]);
-  if (sig === P2.chat) return; P2.chat = sig;
-  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  box.textContent = "";
-  const bub = (cls, text) => { const w = el("div", cls); w.appendChild(el("div", "p2-b", text)); box.appendChild(w) };
-  if (!L.length && !O && !(s && s.state === "working")) { box.appendChild(el("div", "p2-empty", T.sid ? "아직 대화가 없어요." : "할 일을 적으면 PC 에 새 세션이 열려요.")); P2.at = T.sid; return }
-  L.forEach(t => { if (t.me) bub("p2-me", t.me); if (t.a) bub("p2-mu", t.a); else if (t.mid) bub("p2-mu p2-wait", t.mid) });
-  if (s && s.state === "working") bub("p2-mu p2-wait", "일하는 중…");
-  if (s && s.state === "stalled") bub("p2-mu p2-err", s.note || "멈춤");
-  if (O) {
-    const r = s.req;
-    if (r.kind === "perm") bub("p2-mu", (r.tool || "도구") + " 허락 요청\n" + (r.desc || "") + (r.why ? "\n" + r.why : ""));
-    const ob = el("div", "p2-opts");
-    O.list.forEach(it => { const b = el("button", null, it.t); b.type = "button"; b.addEventListener("click", () => { const x = find(T.sid); if (x && MUSE.opts(x)) { input(); MUSE.pick(x, it) } }); ob.appendChild(b) });
-    box.appendChild(ob);
-  }
-  if (atEnd || P2.at !== T.sid) box.scrollTop = box.scrollHeight; P2.at = T.sid;
-}
-function p2Conn() {
-  const c = $("p2-conn"), on = !!data && Date.now() - lastOk < 10000, t = !data ? "뇌에 붙는 중" : on ? "뇌 연결됨" : "뇌 끊김";
-  if (c.textContent !== t) { c.textContent = t; c.className = "p2-pill" + (data ? (on ? " p2-on" : " p2-off") : "") }
-}
-function p2Show() { $("p2-f").scrollIntoView({ block: "nearest" }) }
-function p2Focus() { const t = $("p2-t"); setTimeout(() => { t.focus({ preventScroll: true }); p2Show() }, 0) }
-function p2Send() {
-  const t = $("p2-t"), text = t.value.trim(), T = p2Tab();
-  if (!text) { edge(); return }
-  if (!T.sid) { t.value = ""; newSession(text); return }
+function hdTalk() { HD.talk++; hdNotify() }
+function hdSend(text) {
+  const t = hdStr(text).trim(), T = hdTab();
+  if (!t) { edge(); return { ok: false, error: "empty" } }
+  if (!T.sid) { newSession(t); return { ok: true } }
   const s = find(T.sid);
-  if (!s) { edge(); toast("세션이 목록에서 빠짐"); return }
-  if (s.req && s.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); return }
-  t.value = ""; MUSE.sent(); queueSend({ tell: true, sid: s.id, text, stay: true, msg: "보냄 · " + text });
+  if (!s) { edge(); toast("세션이 목록에서 빠짐"); return { ok: false, error: "gone" } }
+  if (s.req && s.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); return { ok: false, error: "perm" } }
+  MUSE.sent(); queueSend({ tell: true, sid: s.id, text: t, stay: true, msg: "보냄 · " + t });
+  return { ok: true };
 }
-(function p2Init() {
-  const g = $("p2-seg"), t = $("p2-t");
-  g.addEventListener("scroll", p2Fade, { passive: true });
-  g.addEventListener("wheel", e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && g.scrollWidth > g.clientWidth) { g.scrollLeft += e.deltaY; e.preventDefault() } }, { passive: false });
-  document.querySelectorAll(".p2-fold .p2-fh").forEach(h => h.addEventListener("click", e => {
-    if (!matchMedia("(max-width:900px)").matches || e.target.closest("input,label,select,textarea,button")) return;
-    h.closest(".p2-fold").classList.toggle("p2-open");
-  }));
-  $("p2-talk").addEventListener("click", () => { l1Down(); l1Up() });
-  $("p2-f").addEventListener("submit", e => { e.preventDefault(); p2Send() });
-  t.addEventListener("keydown", e => {
-    e.stopPropagation(); if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); p2Send() } else if (e.key === "Escape") { e.preventDefault(); t.blur() }
-  });
-  t.addEventListener("keyup", e => e.stopPropagation());
-  if (window.visualViewport) visualViewport.addEventListener("resize", () => { if (document.activeElement === t) p2Show() });
-})();
+function hdAnswer(sid, rid, i) {
+  const s = find(hdStr(sid)), O = s ? MUSE.opts(s) : null, it = O ? O.list[i] : null;
+  if (!it || hdStr(s.req.id) !== hdStr(rid)) { edge(); return false }
+  input(); MUSE.pick(s, it); return true;
+}
+window.HermesDevice = Object.freeze({
+  version: 1,
+  snapshot() { if (!HD.snap) hdNotify(); return HD.snap },
+  subscribe(fn) { if (typeof fn !== "function") return () => {}; HD.subs.add(fn); return () => { HD.subs.delete(fn) } },
+  select(id) { hvGo(id ? hdStr(id) : null) },
+  send: hdSend,
+  answer: hdAnswer,
+  cancel() { if (!pendingSend) return false; cancelSend(); return true },
+  logo(kind) { return HV_LOGO[kind] || "" },
+});
 S.theme = "light";
-addEventListener("resize", () => { layout(); draw(); p2Fade() });
+addEventListener("resize", () => { layout(); draw() });
 layout(); draw(); loadSettings();
+if (window.ResizeObserver) new ResizeObserver(() => { const w = $("p2-devbox").clientWidth; if (w !== HD.w) { HD.w = w; layout(); draw() } }).observe($("p2-devbox"));
 poll(); setInterval(poll, 2000); setInterval(leds, 2000); setInterval(hvSeenTick, 300);
+window.dispatchEvent(new Event("hermesdevice"));
