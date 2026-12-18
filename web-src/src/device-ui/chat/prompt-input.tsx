@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import { ArrowUpIcon } from "lucide-react"
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from "@/components/ui/input-group"
 import { device } from "../bridge"
 
-// 글 입력칸 + 보내기 (3b 에서 shadcn.io AI prompt-input 으로 바꿀 자리).
+// 글 입력칸 + 보내기 = shadcn.io prompt-input 꼴 (InputGroup · Textarea · 아래 줄에 둥근 보내기 단추).
 // Enter = 보내기 · Shift+Enter = 줄 바꿈 · Esc = 칸 나가기. 기기 L1 · 키보드 L = 이 칸으로 (talk).
 // 보내기 = 기기와 같은 길 (세션 칸 = /api/tell, 새 세션 칸 = /api/new). 못 보내면 글을 남겨 둠.
 
@@ -64,18 +64,20 @@ export function PromptInput({ placeholder, talk }: { placeholder: string; talk: 
           aria-label={placeholder}
           maxLength={2000}
           rows={1}
-          className="max-h-40 min-h-11 px-3.5 py-2.5 text-base select-text"
+          className="max-h-40 min-h-11 p-3 text-base select-text"
         />
-        <InputGroupAddon align="inline-end" className="self-end pb-1.5">
+        <InputGroupAddon align="block-end">
+          <InputGroupText className="text-xs font-normal max-md:hidden">Enter 보내기 · Shift+Enter 줄 바꿈</InputGroupText>
           <InputGroupButton
             type="submit"
             variant="default"
             size="icon-sm"
-            className="size-11 rounded-full md:size-8"
+            pill
+            className="ms-auto max-md:size-11"
             aria-label="보내기"
             disabled={!text.trim()}
           >
-            <ArrowUpIcon className="size-4" strokeWidth={2.5} />
+            <ArrowUpIcon aria-hidden="true" strokeWidth={2.5} />
           </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
