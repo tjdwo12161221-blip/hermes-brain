@@ -333,9 +333,32 @@ def find(claude_dir, sid):
     return p
 
 
+def _chain(recs):
+    """앱에서 말을 되돌려 고쳐 보내면 기록엔 옛 가지도 남음 (새 말은 뒤에 이어 붙고, 옛 말과 parentUuid 가 같음).
+    → 부모가 같은 사람 말이 (사이에 압축 없이) 다시 나오면 앞의 말부터 새 말 바로 앞까지 (uuid 있는 줄) 뺌. 부모 줄이 기록에 없는 일이 잦아
+    끝에서 거슬러 따라가지는 않음. uuid 없는 줄 (제목 등) · 하위 에이전트 줄은 그대로."""
+    seen, cuts, gen = {}, [], 0
+    for i, r in enumerate(recs):
+        if r.get("subtype") == "compact_boundary":
+            gen += 1                                     # 압축을 사이에 둔 같은 부모 = 되돌림 아님 (압축 무렵 옛 줄에 붙는 일이 있음)
+            continue
+        p = r.get("parentUuid")
+        if p is None or r.get("isSidechain") or _prompt(r) is None:
+            continue
+        if p in seen and seen[p][1] == gen:
+            cuts.append((seen[p][0], i))
+        seen[p] = (i, gen)
+    if not cuts:
+        return recs
+    drop = set()
+    for a, b in cuts:
+        drop.update(range(a, b))
+    return [r for i, r in enumerate(recs) if i not in drop or not r.get("uuid") or r.get("isSidechain")]
+
+
 def _feed(path, n):
     recs, found, pos = _back(path, n + 1, FEED_BYTES + n * FEED_TURN_BYTES)
-    sc = _scan(recs)
+    sc = _scan(_chain(recs))
     turns = sc["turns"][-n:]
     feed = []
     for i, t in enumerate(reversed(turns)):                  # 최근 차례가 맨 앞

@@ -223,3 +223,40 @@ def test_feed_reads_further_back_when_asked_for_more(tmp_path, monkeypatch):
     all6 = ch.feed(p, n=6)
     assert [t["me"] for t in all6["feed"]] == ["질문 %d" % i for i in range(5, -1, -1)]
     assert all6["more"] is False
+
+
+def test_feed_skips_rewound_branch(tmp_path):
+    """앱에서 말을 되돌려 고쳐 보내면 기록엔 옛 가지도 남음 → 세션 화면엔 지금 이어지는 가지만 (압축 지점은 logicalParentUuid)."""
+    def link(recs):
+        prev = None
+        for i, r in enumerate(recs):
+            r.setdefault("uuid", "u%d" % i)
+            if "parentUuid" not in r:
+                r["parentUuid"] = prev
+            prev = r["uuid"]
+        return recs
+    base = link([U("첫 질문"), A("첫 답"), END()])
+    boundary = {"type": "system", "subtype": "compact_boundary", "content": "압축", "uuid": "cb", "parentUuid": None,
+                "logicalParentUuid": base[-1]["uuid"]}
+    after = link([U("압축 뒤 질문"), A("압축 뒤 답"), END()])
+    after[0]["parentUuid"] = "cb"
+    fork = after[-1]["uuid"]
+    old = [dict(U("되돌린 말"), uuid="o1", parentUuid=fork), dict(A("되돌린 답"), uuid="o2", parentUuid="o1"),
+           dict(END(), uuid="o3", parentUuid="o2")]
+    new = [dict(U("고쳐 보낸 말"), uuid="n1", parentUuid=fork), dict(A("고친 답"), uuid="n2", parentUuid="n1"),
+           dict(END(), uuid="n3", parentUuid="n2")]
+    p = write(tmp_path, base + [boundary] + after + old + new)
+    d = ch.feed(p, n=10)
+    assert [t["me"] for t in d["feed"]] == ["고쳐 보낸 말", "압축 뒤 질문", "첫 질문"]
+
+
+def test_feed_same_parent_across_compaction_is_not_rewind(tmp_path):
+    """압축 무렵 새 말이 압축 앞 옛 줄을 부모로 적히는 일이 있음 → 그 사이 차례는 그대로 보임."""
+    recs = [dict(U("앞 질문"), uuid="a1", parentUuid="x"), dict(A("앞 답"), uuid="a2", parentUuid="a1"),
+            dict(END(), uuid="a3", parentUuid="a2"),
+            {"type": "system", "subtype": "compact_boundary", "content": "압축", "uuid": "cb", "parentUuid": None,
+             "logicalParentUuid": "a3"},
+            dict(U("압축 뒤 질문", isCompactSummary=False), uuid="b1", parentUuid="x"), dict(A("압축 뒤 답"), uuid="b2", parentUuid="b1"),
+            dict(END(), uuid="b3", parentUuid="b2")]
+    p = write(tmp_path, recs)
+    assert [t["me"] for t in ch.feed(p, n=5)["feed"]] == ["압축 뒤 질문", "앞 질문"]
