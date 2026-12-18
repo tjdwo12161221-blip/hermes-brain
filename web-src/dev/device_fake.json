@@ -1,0 +1,22 @@
+{
+  "_설명": "tools/check_web_device.py 가짜 뇌 덧자료: tests/fixtures/web_fake.json 위에 키마다 덮어씀 (사전은 안쪽 키끼리). 이름 · 글은 가짜. /api/session 응답 = {id, feed, more} 만 (제목 · 상태는 /api/state 에서). perm = 검사 중에 세션 하나에 붙이는 허락 물음.",
+  "GET /api/session": {
+    "claude:aaa": {
+      "id": "claude:aaa",
+      "feed": [
+        { "me": "시험 돌려 줘", "items": [{ "t": "npm test 돌리는 중", "final": false }] },
+        { "me": "버튼 색 바꿔 줘", "items": [{ "t": "**버튼** 색을 바꿨어요.\n파랑 → 남색", "final": true }] }
+      ],
+      "more": false
+    },
+    "claude2:bbb": {
+      "id": "claude2:bbb",
+      "feed": [{ "me": "도면 검토해 줘", "items": [{ "t": "검토 끝났어요. 고칠 곳은 세 군데예요.", "final": true }] }],
+      "more": false
+    }
+  },
+  "perm": {
+    "sid": "claude2:bbb",
+    "req": { "id": "claude2:bbb:t1-1", "kind": "perm", "tool": "Bash", "desc": "npm run build", "why": "빌드가 되는지 확인", "always": "Bash" }
+  }
+}
