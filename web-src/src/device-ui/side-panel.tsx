@@ -1,6 +1,7 @@
+import { useEffect, useRef, useState } from "react"
 import { Card } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
-import { currentTab, useDevice } from "./bridge"
+import { currentTab, device, useDevice } from "./bridge"
 import { MessageList } from "./chat/message-list"
 import { PendingBar } from "./chat/pending-bar"
 import { PromptCard } from "./chat/prompt-card"
@@ -9,14 +10,54 @@ import { useSessionFeed } from "./feed"
 import { guardKeys } from "./keys"
 import { SessionTabs } from "./session-tabs"
 
+// 새 세션 = 옆 칸 맨 앞 탭에서만 (기기 화면엔 없음). 보내면 /api/new → 새 탭이 생기면 그 칸으로 감.
+async function openNew(text: string): Promise<string> {
+  try {
+    const r = await fetch("/api/new", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })
+    const j = await r.json().catch(() => ({}))
+    return j.ok ? "" : String(j.error || "안 열렸어요")
+  } catch {
+    return "뇌에 못 보냈어요"
+  }
+}
+
 const STATE: Record<string, string> = { working: "일하는 중", question: "답 기다림", stalled: "멈춤", done: "준비됨" }
 
 export function SidePanel() {
   const snap = useDevice()
-  const tab = currentTab(snap)
+  const [isNew, setIsNew] = useState(false)
+  const [note, setNote] = useState("")
+  const before = useRef<Set<string> | null>(null)
+  const tab = isNew ? null : currentTab(snap)
+  const newMode = !tab
+
+  // 기기에서 칸을 넘기면 새 세션 탭에서 나옴
+  useEffect(() => setIsNew(false), [snap.current])
+  // 새 세션을 보낸 뒤 처음 보이는 새 탭 = 방금 연 세션 → 그 칸으로
+  useEffect(() => {
+    if (!before.current) return
+    const fresh = snap.tabs.find((t) => !before.current?.has(t.id))
+    if (!fresh) return
+    before.current = null
+    setNote("")
+    setIsNew(false)
+    device()?.select(fresh.id)
+  }, [snap.tabs])
+  const sendNew = async (text: string) => {
+    const ids = new Set(snap.tabs.map((t) => t.id))
+    setNote("새 세션 여는 중…")
+    const err = await openNew(text)
+    if (err) {
+      setNote(err)
+      return false
+    }
+    before.current = ids
+    setNote("새 세션 여는 중… 열리면 이 탭으로 넘어가요")
+    return true
+  }
   const { turns, loading, more, loadMore } = useSessionFeed(tab)
   const prompt = snap.prompt && snap.prompt.sid === snap.current ? snap.prompt : null
-  const title = tab ? tab.title : "PC 세션 없음"
+  const title = tab ? tab.title : "새 세션"
   const state = tab ? [STATE[tab.state] ?? "", tab.state === "working" ? tab.note : ""].filter(Boolean).join(" · ") : ""
   return (
     <div onKeyDown={guardKeys} onKeyUp={guardKeys}>
@@ -28,12 +69,13 @@ export function SidePanel() {
             </h2>
             {state ? <span className="shrink-0 truncate text-xs text-muted-foreground">{state}</span> : null}
           </div>
-          <SessionTabs snap={snap} />
+          <SessionTabs snap={snap} isNew={newMode} onNew={setIsNew} />
         </div>
         <Separator />
         <div className="flex min-h-0 flex-1 flex-col max-[900px]:max-h-[56vh] max-[900px]:min-h-[300px]">
           <MessageList
-            sid={snap.current}
+            sid={tab ? snap.current : ""}
+            emptyText={newMode ? note || "할 일을 적으면 PC 에 새 세션이 열려요." : undefined}
             turns={turns}
             working={tab?.state === "working"}
             stalled={tab?.state === "stalled" ? tab.note || "멈춤" : null}
@@ -43,9 +85,14 @@ export function SidePanel() {
             view={snap.view}
           />
         </div>
-        {prompt ? <PromptCard prompt={prompt} /> : null}
-        {snap.pending ? <PendingBar pending={snap.pending} /> : null}
-        <PromptInput placeholder={tab ? `${tab.title} 에 할 말` : "PC 세션이 열리면 여기서 말해요"} talk={snap.talk} disabled={!tab} />
+        {prompt && tab ? <PromptCard prompt={prompt} /> : null}
+        {snap.pending && tab ? <PendingBar pending={snap.pending} /> : null}
+        <PromptInput
+          key={newMode ? "new" : "tell"}
+          placeholder={tab ? `${tab.title} 에 할 말` : "새 세션에 맡길 일"}
+          talk={snap.talk}
+          onSend={newMode ? sendNew : undefined}
+        />
       </Card>
     </div>
   )

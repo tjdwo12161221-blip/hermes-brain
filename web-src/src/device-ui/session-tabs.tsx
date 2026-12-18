@@ -1,8 +1,12 @@
+import { PlusIcon } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { device, type DeviceSnap, type DeviceTab } from "./bridge"
 
 // 세션 칸 = 기기의 세션 칸 (앱 칸은 없음). 고르면 기기도 그 칸으로, 기기에서 넘기면 여기도 따라옴.
+// 맨 앞 「＋ 새 세션」 = 옆 칸에만 있음 (기기 화면엔 없음, 12/18 결정). 고르면 글로 새 세션을 염 (/api/new).
+
+export const NEW = "@new"
 
 // 기기 불빛과 같은 색: 일하는 중 = 파랑 (숨쉼) · 물음 = 주황 · 새 답 = 초록
 function dotOf(t: DeviceTab) {
@@ -24,13 +28,15 @@ function Logo({ kind }: { kind: string }) {
   )
 }
 
-export function SessionTabs({ snap }: { snap: DeviceSnap }) {
-  if (!snap.tabs.length) return null
+export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: boolean; onNew: (on: boolean) => void }) {
   return (
     <Tabs
-      value={snap.current}
+      value={isNew || !snap.current ? NEW : snap.current}
       onValueChange={(v, d) => {
-        if (d.reason === "none" && v) device()?.select(String(v))
+        if (d.reason !== "none" || !v) return
+        if (v === NEW) return onNew(true)
+        onNew(false)
+        device()?.select(String(v))
       }}
       className="min-w-0"
     >
@@ -39,6 +45,12 @@ export function SessionTabs({ snap }: { snap: DeviceSnap }) {
         activateOnFocus
         className="hd-noscroll h-auto w-full justify-start overflow-x-auto rounded-xl group-data-horizontal/tabs:h-auto"
       >
+        <TabsTrigger value={NEW} className="h-11 flex-none gap-1.5 px-3 md:h-8" data-sid="">
+          <span className="flex size-4 items-center justify-center rounded-[23%] bg-primary text-primary-foreground">
+            <PlusIcon className="size-3!" strokeWidth={3} />
+          </span>
+          새 세션
+        </TabsTrigger>
         {snap.tabs.map((t) => {
           const dot = dotOf(t)
           const st = STATE_TEXT[t.state] ?? (t.unseen ? "새 답" : "")
@@ -51,7 +63,10 @@ export function SessionTabs({ snap }: { snap: DeviceSnap }) {
               data-sid={t.id}
               onClick={() => {
                 // 기기가 앱 칸이면 옆 칸은 마지막 세션이 이미 골라져 있음 → 같은 탭을 눌러도 기기를 그 칸으로
-                if (t.id === snap.current) device()?.select(t.id)
+                if (t.id === snap.current) {
+                  onNew(false)
+                  device()?.select(t.id)
+                }
               }}
             >
               <Logo kind={t.kind} />

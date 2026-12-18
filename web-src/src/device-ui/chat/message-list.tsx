@@ -48,7 +48,9 @@ export function MessageList({
   more,
   onMore,
   view,
+  emptyText,
 }: {
+  emptyText?: string
   sid: string
   turns: Turn[]
   working: boolean
@@ -104,6 +106,8 @@ export function MessageList({
             <EmptyDescription>
               {loading ? (
                 <Spinner className="mx-auto" aria-label="대화 불러오는 중" />
+              ) : emptyText ? (
+                emptyText
               ) : sid ? (
                 "아직 대화가 없어요."
               ) : (

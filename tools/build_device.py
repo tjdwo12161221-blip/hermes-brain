@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "hermes" / "web"
 MADE = "tools/build_device.py 로 만든 파일, 손으로 고치지 말 것"
-BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/stop", "/api/answer",
+BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer",
              "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec",
              "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page")
 LOCKED = "터미널에서 hermes open 으로 여세요"
