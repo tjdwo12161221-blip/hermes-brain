@@ -236,3 +236,15 @@ def test_app_ask_text_and_app_down():
     assert st["req"]["id"] == rid and st["note"] == appask.IN_USE
     assert b.answer({"id": rid, "answers": {"어느 안?": "1안"}})[1]["error"] == appask.IN_USE
     assert len(jobs) == 1
+
+
+def test_long_text_top_rows_full():
+    from hermes.config import Config
+    from hermes.sessions import Brain, FULL_ROWS, ROW_TEXT_N
+    from tests.test_sessions import Fake
+    long = "가" * 5000
+    rows = [{"id": "s%d" % i, "title": "t", "state": "done", "text": long, "ask": "", "age": i} for i in range(FULL_ROWS + 2)]
+    b = Brain([Fake("claude", rows=rows)], Config({}), spawn=lambda f: f())
+    got = [r["text"] for r in b.state()["sessions"]]
+    assert got[0] == long and got[FULL_ROWS - 1] == long
+    assert got[FULL_ROWS] == long[:ROW_TEXT_N] + " …"

@@ -33,6 +33,7 @@ STATUS_TTL = 60
 SHOW_STATUS = ("logged_out", "limit")
 UNKNOWN = ("ready", "")                                # 첫 확인이 끝나기 전 = 준비됨으로 봄 (목록이 비지 않게)
 MAX_ROWS = 96
+FULL_ROWS, ROW_TEXT_N = 8, 1600                         # 위 8 줄만 답 글 전부, 나머지는 줄여서 (기기가 받는 양)
 DEV_TITLE_N = 16                                       # 기기 목록 제목 글자 수
 GONE = "이미 끝난 물음이에요"
 NO_PC = "이 세션은 기기에서 답해요"
@@ -155,6 +156,10 @@ class Brain:
                     rows.append(r)
         rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
         rows = rows[:MAX_ROWS]
+        for r in rows[FULL_ROWS:]:
+            t = r.get("text")
+            if isinstance(t, str) and len(t) > ROW_TEXT_N:
+                r["text"] = t[:ROW_TEXT_N] + " …"
         # 물음 id 도 넣음: 같은 세션에 다음 물음이 바로 떠도 v 가 바뀌게
         allow_all = bool(self.permits and self.permits.auto and self.permits.auto())   # 기기가 「다 허용 중」 표시
         sig = json.dumps([allow_all] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),

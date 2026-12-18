@@ -22,7 +22,7 @@ from ..config import clean_text
 from .runner import next_opts, one_line
 
 ID_RE = re.compile(r"^[A-Za-z0-9-]{1,80}$")
-TITLE_N, TEXT_N, ASK_N = 60, 1600, 400
+TITLE_N, TEXT_N, ASK_N = 60, 8000, 400   # 긴 답도 끝까지 (목록 아래쪽 줄은 sessions 가 다시 줄임)
 WORKING_S = 600             # 차례가 안 끝났어도 이만큼 조용하면 끝난 것으로 봄 (창을 닫음 등)
 CHUNK = 1_000_000
 HEAD_BYTES = 256_000        # 앞에서 읽을 양 (제목 · 첫 말 · 폴더)
