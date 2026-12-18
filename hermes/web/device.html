@@ -5,18 +5,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Hermes 가상 기기</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/web/device.css">
+<link rel="stylesheet" href="/web/device-ui.css">
 <script src="/web/device.js" defer></script>
+<script type="module" src="/web/device-ui.js"></script>
 </head>
 <body>
 <p id="locked" hidden>터미널에서 hermes open 으로 여세요</p>
-  <header><h1>Hermes</h1><span class="p2-tag">가상 기기</span><span id="p2-conn" class="p2-pill">…</span></header>
-  <div class="p2-wrap">
-    <div class="p2-stage">
-      <div class="p2-devbox" id="p2-devbox">
+<div class="hd-page">
+<header class="hd-head" id="hd-head"></header>
+<div class="hd-dev"><div class="p2-devbox" id="p2-devbox">
 <div id="dev">
   <div id="win" class="abs"><div id="scrwrap" class="abs"><div id="camLayer"></div><div id="scr"></div></div></div>
   <div id="padwell" class="abs"></div><div id="pad" class="abs"><div id="padHi" class="abs"></div><div id="padc" class="abs"></div></div>
@@ -36,25 +37,9 @@
   <p id="cv"></p>
   <div class="row2"><button id="cc">취소</button><button id="co" class="ok">맞음</button></div>
 </div>
+</div></div>
+<div class="hd-side" id="hd-side"></div>
+<div class="hd-keys" id="hd-keys"></div>
 </div>
-      <button type="button" class="p2-talk" id="p2-talk"><i></i><span>글로 말하기</span></button>
-      <div class="p2-note" id="p2-note"></div>
-      <div class="p2-card p2-legend p2-fold"><div class="p2-cap p2-fh">키<i class="p2-chev"></i></div><ul>
-        <li><b>화면 (위 키)</b><span>화면 끄기 · 켜기</span><em><kbd>Esc</kbd></em></li>
-        <li><b>전환 (아래 키)</b><span>세션 칸 ↔ 설정 · 보내기 취소</span><em><kbd>Tab</kbd></em></li>
-        <li><b>좌우</b><span>세션 칸 넘기기 (맨 앞 = 새 세션)</span><em><kbd>←</kbd><kbd>→</kbd></em></li>
-        <li><b>위아래 · 가운데</b><span>허락 · 선택지 고르기 · 보내기</span><em><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd></em></li>
-        <li><b>가운데 길게</b><span>일하는 세션 멈추기</span><em><kbd>H</kbd></em></li>
-        <li><b>L1</b><span>글로 말하기 (위의 큰 단추와 같음)</span><em><kbd>L</kbd></em></li>
-      </ul></div>
-    </div>
-    <div class="p2-side">
-      <div class="p2-card p2-panel">
-        <div class="p2-phead"><h2 id="p2-ph">새 세션</h2><div class="p2-seg" id="p2-seg"></div></div>
-        <div class="p2-chat" id="p2-chat"></div>
-        <form class="p2-send" id="p2-f"><textarea id="p2-t" placeholder="새 세션에 맡길 일" maxlength="2000"></textarea><button id="p2-sb" aria-label="보내기">↑</button></form>
-      </div>
-    </div>
-  </div>
 </body>
 </html>

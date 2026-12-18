@@ -1,0 +1,39 @@
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Kbd, KbdGroup } from "@/components/ui/kbd"
+
+// 기기 키 안내 (기기의 조작 안내와 같은 뜻, 짧게). 폰은 키보드 칸을 숨김.
+const KEYS: [string, string, string[]][] = [
+  ["화면 (위 키)", "화면 끄기 · 켜기", ["Esc"]],
+  ["전환 (아래 키)", "세션 칸 ↔ 설정 · 보내기 취소", ["Tab"]],
+  ["좌우", "세션 칸 넘기기 (맨 앞 = 새 세션)", ["←", "→"]],
+  ["위아래 · 가운데", "허락 · 선택지 고르기 · 보내기", ["↑", "↓", "Enter"]],
+  ["가운데 길게", "일하는 세션 멈추기", ["H"]],
+  ["L1", "글 입력칸으로", ["L"]],
+]
+
+export function KeyGuide() {
+  return (
+    <Card size="sm" data-slot="key-guide">
+      <CardHeader>
+        <CardTitle className="text-sm text-muted-foreground">기기 키</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2 text-sm max-sm:grid-cols-[auto_1fr]">
+          {KEYS.map(([k, what, kbd]) => (
+            <div key={k} className="contents">
+              <dt className="font-medium whitespace-nowrap">{k}</dt>
+              <dd className="text-muted-foreground">{what}</dd>
+              <dd className="justify-self-end max-sm:hidden">
+                <KbdGroup>
+                  {kbd.map((x) => (
+                    <Kbd key={x}>{x}</Kbd>
+                  ))}
+                </KbdGroup>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
+  )
+}

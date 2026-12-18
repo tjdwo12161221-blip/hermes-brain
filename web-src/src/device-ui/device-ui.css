@@ -1,0 +1,19 @@
+/* 가상 기기 바깥 화면만의 규칙 (공용 index.css 는 그대로) */
+
+@layer components {
+  /* Base UI ScrollArea 가 <style> 로 넣던 것 (CSP 때문에 CSPProvider disableStyleElements 로 끔) */
+  .base-ui-disable-scrollbar {
+    scrollbar-width: none;
+  }
+  .base-ui-disable-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 옆으로 넘기는 세션 탭 줄: 스크롤 막대 없이 */
+  .hd-noscroll {
+    scrollbar-width: none;
+  }
+  .hd-noscroll::-webkit-scrollbar {
+    display: none;
+  }
+}
