@@ -37,7 +37,8 @@ OUT = ROOT / "hermes" / "web"
 MADE = "tools/build_device.py 로 만든 파일, 손으로 고치지 말 것"
 BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer",
              "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec",
-             "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page")
+             "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
+             "/api/pc/sessions", "/api/pc/pick")       # 마지막 둘 = 가상 기기 옆 칸만 (기기 문엔 없음)
 LOCKED = "터미널에서 hermes open 으로 여세요"
 LOGOS = ("claude", "gemini")
 # 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패. 뇌와의 연결 = 「뇌」, 그 밖 = PC
@@ -853,7 +854,7 @@ function hdSnap() {
     conn: !data ? "wait" : Date.now() - lastOk < 10000 ? "on" : "off",
     tabs: TABS.filter(t => t.k === "muse" && t.sid).map(t => {
       const x = find(t.sid) || {};
-      return { id: t.sid, title: hdStr(x.title || t.n), kind: hdStr(x.agent || hvAi(t.sid)), acct: hdStr(x.acct), state: hdStr(x.state),
+      return { id: t.sid, title: hdStr((data && data.full && data.full[t.sid]) || x.title || t.n), kind: hdStr(x.agent || hvAi(t.sid)), acct: hdStr(x.acct), state: hdStr(x.state),
                note: hdStr(x.note), text: hdStr(x.text), ask: hdStr(x.ask), unseen: !!hvUnseen(t.sid) };
     }),
     current: sid,
@@ -862,6 +863,7 @@ function hdSnap() {
     pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0 } : null,
     talk: HD.talk,
     view: hdView(),
+    accts: ((data && data.accts) || []).map(a => ({ key: hdStr(a.key), kind: hdStr(a.kind), label: hdStr(a.label), def: !!a.def })),
   };
 }
 function hdView() {

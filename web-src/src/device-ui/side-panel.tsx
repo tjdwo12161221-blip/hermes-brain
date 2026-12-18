@@ -82,6 +82,7 @@ export function SidePanel() {
           <MessageList
             sid={tab ? snap.current : ""}
             emptyText={newMode ? note || "할 일을 적으면 PC 에 새 세션이 열려요." : undefined}
+            hideNext={!!prompt && !!tab && prompt.kind !== "perm" && prompt.kind !== "ask"}
             turns={turns}
             working={tab?.state === "working"}
             stalled={tab?.state === "stalled" ? tab.note || "멈춤" : null}

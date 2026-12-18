@@ -260,3 +260,17 @@ def test_feed_same_parent_across_compaction_is_not_rewind(tmp_path):
             dict(END(), uuid="b3", parentUuid="b2")]
     p = write(tmp_path, recs)
     assert [t["me"] for t in ch.feed(p, n=5)["feed"]] == ["압축 뒤 질문", "앞 질문"]
+
+
+def test_feed_shows_progress_only_while_working(tmp_path):
+    """도구 사이 중간 보고는 「생각」 칸에 요약 글로 남음 → 일하는 차례에만 중간 글로, 끝나면 「글」 칸 답만. 빈 생각 칸은 안 셈."""
+    def AT(think, tool=True):
+        c = [{"type": "thinking", "thinking": think, "signature": "x"}]
+        if tool:
+            c.append({"type": "tool_use", "id": "t" + think[:2], "name": "Bash", "input": {}})
+        return {"type": "assistant", "message": {"role": "assistant", "content": c, "stop_reason": "tool_use" if tool else "end_turn"}}
+    recs = [U("앞 질문"), AT("앞 차례 중간 보고"), A("앞 답"), END(), U("지금 질문"), AT(""), AT("파일을 찾는 중")]
+    p = write(tmp_path, recs)
+    f = ch.feed(p, n=2)["feed"]
+    assert f[0]["items"] == [{"t": "파일을 찾는 중", "final": False}]
+    assert [x["t"] for x in f[1]["items"]] == ["앞 답"]

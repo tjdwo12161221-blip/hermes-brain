@@ -35,6 +35,7 @@ UNKNOWN = ("ready", "")                                # 첫 확인이 끝나기
 MAX_ROWS = 96
 FULL_ROWS, ROW_TEXT_N = 8, 1600                         # 위 8 줄만 답 글 전부, 나머지는 줄여서 (기기가 받는 양)
 DEV_TITLE_N = 16                                       # 기기 목록 제목 글자 수
+FULL_TITLE_N = 60                                      # 가상 기기 옆 칸 (넓은 화면) 제목 글자 수
 GONE = "이미 끝난 물음이에요"
 NO_PC = "이 세션은 기기에서 답해요"
 HIDE_N = 200                                           # 기기가 「PC에서 답하기」 · 「끝」 으로 닫은 물음 id 기억 수
@@ -57,6 +58,7 @@ class Brain:
         self._lk = threading.Lock()
         self._new_t = -1e9
         self._hidden = []                              # 기기가 닫은 다음 후보 · PC 앱 질문 id (다시 안 띄움)
+        self.full = {}                                 # 마지막 목록의 세션 id → 안 자른 제목 (가상 기기 옆 칸용, 기기 문엔 안 감)
 
     def _hook(self, a):
         if self.permits and hasattr(a, "on_turn_end") and a.on_turn_end is None:
@@ -114,12 +116,12 @@ class Brain:
             return None, None
         return a, local
 
-    def _title(self, sid, title):
+    def _title(self, sid, title, n=DEV_TITLE_N):
         t = self.titles.get(sid) if self.titles else ""
-        return one_line(t or title, DEV_TITLE_N)
+        return one_line(t or title, n)
 
     def state(self):
-        rows = []
+        rows, full = [], {}
         for key, a in self.agents.items():
             if not self._on(key):
                 continue
@@ -141,6 +143,7 @@ class Brain:
                 r["id"] = "%s:%s" % (key, r.get("id"))
                 r["agent"], r["acct"] = kind, acct
                 if ID_RE.match(r["id"]):
+                    full[r["id"]] = self._title(r["id"], r.get("title"), FULL_TITLE_N)
                     r["title"] = self._title(r["id"], r.get("title"))
                     req = self.permits.pending(r["id"]) if self.permits else None
                     nxt, pend = r.pop("next", None), r.pop("pend", None)
@@ -156,6 +159,7 @@ class Brain:
                     rows.append(r)
         rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
         rows = rows[:MAX_ROWS]
+        self.full = {r["id"]: full[r["id"]] for r in rows if r["id"] in full}
         for r in rows[FULL_ROWS:]:
             t = r.get("text")
             if isinstance(t, str) and len(t) > ROW_TEXT_N:

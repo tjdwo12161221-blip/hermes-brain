@@ -74,7 +74,8 @@ DEV_HEADERS = tuple((k, DEV_CSP if k == "Content-Security-Policy" else v) for k,
 DEV_FILES = frozenset(("/device", "/web/device.js", "/web/device.css", "/web/device-ui.js", "/web/device-ui.css",
                        "/emu/mgba.js", "/emu/mgba.wasm"))
 VDEV = "가상 기기"
-VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST) | devapps.PATHS
+PC_GET, PC_POST = "/api/pc/sessions", "/api/pc/pick"   # 가상 기기 옆 칸만: PC 세션 목록 · 기기에 보이기 (기기 문엔 없음)
+VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST + (PC_GET, PC_POST)) | devapps.PATHS
 LOOPBACK = ("127.0.0.1", "::1")
 BODY_MAX = 64 * 1024
 DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버리고 400
@@ -101,7 +102,8 @@ def _thread(f):
 
 POSTS = ("pair", "unpair", "pick", "gemini", "allow_all", "recheck",
          "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
-         "stt_key", "stt_check", "games_open", "key_new")
+         "stt_key", "stt_check", "games_open", "key_new", "hide")
+HIDE_MAX = 500                     # 첫 화면 세션 목록에서 숨긴 것 (agent:id) 최대 수
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
 
@@ -278,6 +280,8 @@ class Web:
         """켜진 클로드 계정마다 PC 세션 최근 목록 (계정 순 · 계정 안은 새것 먼저). history 없는 어댑터는 뺌."""
         keep = ("id", "title", "cwd", "mtime", "picked", "state")
         t = getattr(self.brain, "titles", None)
+        hid = set(self.cfg.get("hidden_sessions") or [])
+        home = os.path.normcase(str(Path.home())).rstrip("\\/")
         out = []
         for key, a in self._claudes():
             if not hasattr(a, "history") or not self.cfg.agent(key).get("on"):
@@ -285,6 +289,9 @@ class Web:
             for r in a.history(limit=HIST_N):
                 row = dict({"agent": key}, **{k: r.get(k) for k in keep})
                 row["name"] = t.get("%s:%s" % (key, r.get("id"))) if t else ""
+                row["hidden"] = "%s:%s" % (key, r.get("id")) in hid
+                if os.path.normcase(str(row.get("cwd") or "")).rstrip("\\/") == home:
+                    row["cwd"] = ""                    # 홈 폴더 = 모든 줄이 같은 이름 → 안 보임
                 out.append(row)
         return out
 
@@ -462,6 +469,28 @@ class Web:
         t.set("%s:%s" % (key, sid), title)
         return 200, {"ok": True}
 
+    def hide(self, d):
+        """첫 화면 세션 목록에서 숨기기 · 다시 보이기 (기록 · 기기 목록은 그대로)."""
+        key, sid, on = d.get("agent"), d.get("id"), d.get("on")
+        if not isinstance(key, str) or not isinstance(sid, str) or not isinstance(on, bool) or not LOCAL_ID.match(sid) or ".." in sid:
+            raise ValueError("본문 모양")
+        if key not in self.brain.agents:
+            return 404, {"error": "그런 AI 없어요"}
+        k = "%s:%s" % (key, sid)
+        cur = [x for x in (self.cfg.get("hidden_sessions") or []) if isinstance(x, str) and x != k]
+        if on:
+            cur.append(k)
+        self.cfg.set("hidden_sessions", cur[-HIDE_MAX:])
+        return 200, {"ok": True}
+
+    def pc_sessions(self):
+        """가상 기기 옆 칸 「세션 더하기」: 아직 기기에 안 보이는 PC 세션 (숨긴 것 빼고) 최근 순."""
+        keep = ("agent", "id", "title", "name", "cwd", "mtime", "state")
+        rows = [r for r in self.sessions() if not r.get("picked") and not r.get("hidden")]
+        rows.sort(key=lambda r: -(r.get("mtime") or 0))
+        kind = lambda k: getattr(self.brain.agents.get(k), "kind", "") or "claude"
+        return {"sessions": [dict({k: r.get(k) for k in keep}, kind=kind(r.get("agent"))) for r in rows]}
+
     # ---- 받아쓰기 · 게임 (1.3) ----
 
     def stt_key(self, d):
@@ -617,6 +646,8 @@ class Web:
 
     def vdev(self, h, method, path, query, here):
         """가상 기기 요청 하나: 기기 문과 같은 코드 · 같은 응답 (오류 모양도 gate 그대로). seen 엔 안 남김."""
+        if path in (PC_GET, PC_POST):                  # 옆 칸 「세션 더하기」 (웹 키 쿠키 있는 화면만 옴)
+            return self.vpc(h, method, path, here)
         if method == "POST":
             if path not in gate.API_POST:
                 return self.out(h, 404, {})            # 본문은 안 씀 (작으면 send 가 읽어 버림) · 연결을 닫음
@@ -628,7 +659,9 @@ class Web:
                 if isinstance(obj, bytes):             # 보기 쪽 그림 (JPEG)
                     return self.send(h, code, obj, "image/jpeg")
                 if path == "/api/state" and code == 200:   # 가상 기기만: 녹음 카드 · 새 세션 계정 (기기 문은 그대로)
-                    obj = dict(self.apps.with_recs(obj), accts=self.new_accts())
+                    f = getattr(self.brain, "full", None) or {}
+                    obj = dict(self.apps.with_recs(obj), accts=self.new_accts(),
+                               full={r["id"]: f[r["id"]] for r in obj.get("sessions") or [] if r.get("id") in f})
             else:
                 d = self.body(h, dev=True)
                 code, obj = gate.api_post(self.brain, path, d)
@@ -642,6 +675,17 @@ class Web:
         except Exception:
             log.exception("가상 기기 오류")
             code, obj = gate.OOPS
+        self.out(h, code, obj)
+
+    def vpc(self, h, method, path, here):
+        if (method, path) not in (("GET", PC_GET), ("POST", PC_POST)):
+            return self.out(h, 404, {})
+        if method == "POST" and not self.same_origin(h, here):
+            return self.out(h, 403, {})
+        try:
+            code, obj = (200, self.pc_sessions()) if method == "GET" else self.pick(self.body(h, dev=True))
+        except ValueError:
+            code, obj = gate.BAD
         self.out(h, code, obj)
 
     def vapp(self, h, method, path, query, here):

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react"
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Message, MessageContent, MessageGroup } from "@/components/ui/message"
@@ -7,15 +7,17 @@ import { cn } from "@/lib/utils"
 import { device, type DeviceView } from "../bridge"
 import type { Turn } from "../feed"
 import { FileList } from "./file-list"
+import { dropNext, RichText } from "./rich-text"
 
 // 대화 목록 = shadcn.io Message (내 말 align="end" · AI 말 start). 말풍선은 작은 Bubble 하나 (shadcn.io bubble 부품 자리).
 // 받는 것: 차례 · 일하는 중 · 멈춤 글 · 기기 뷰어 상태 (답 속 파일 줄 = FileList).
 
-function Bubble({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: boolean; children: string }) {
+function Bubble({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: boolean; children: ReactNode }) {
   return (
     <div
       className={cn(
-        "max-w-[86%] rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed break-words whitespace-pre-wrap select-text",
+        "max-w-[86%] rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed break-words select-text",
+        typeof children === "string" && "whitespace-pre-wrap",
         me ? "rounded-ee-md bg-primary text-primary-foreground" : "self-start rounded-es-md bg-muted text-foreground",
         wait && "text-muted-foreground",
         err && "bg-destructive/10 text-destructive",
@@ -27,7 +29,7 @@ function Bubble({ me, wait, err, children }: { me?: boolean; wait?: boolean; err
   )
 }
 
-function Say({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: boolean; children: string }) {
+function Say({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: boolean; children: ReactNode }) {
   return (
     <Message align={me ? "end" : "start"} data-role={me ? "me" : "ai"}>
       <MessageContent>
@@ -49,8 +51,10 @@ export function MessageList({
   onMore,
   view,
   emptyText,
+  hideNext,
 }: {
   emptyText?: string
+  hideNext?: boolean // 아래에 「▸ 다음」 버튼이 떠 있음 → 마지막 답의 그 줄은 숨김 (기기 화면과 같게)
   sid: string
   turns: Turn[]
   working: boolean
@@ -135,7 +139,13 @@ export function MessageList({
           {turns.map((t, i) => (
             <MessageGroup key={i}>
               {t.me ? <Say me>{t.me}</Say> : null}
-              {t.answer ? <Say>{t.answer}</Say> : t.mid ? <Say wait>{t.mid}</Say> : null}
+              {t.answer ? (
+                <Say>
+                  <RichText text={hideNext && i === turns.length - 1 ? dropNext(t.raw) : t.raw} />
+                </Say>
+              ) : t.mid ? (
+                <Say wait>{t.mid}</Say>
+              ) : null}
               {t.raw ? <FileList sid={sid} files={device()?.files(t.raw) ?? []} view={view} /> : null}
             </MessageGroup>
           ))}

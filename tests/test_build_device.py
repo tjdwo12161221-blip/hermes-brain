@@ -240,7 +240,9 @@ def test_committed_device_js_only_brain_api():
     # 1.4.5: 새 세션 (/api/new) = 옆 칸 「＋ 새 세션」 탭만 (기기 화면엔 없음) · 녹음 · 사진 · 말 · 게임 경로 · 옛 X-Hermes 머리말은 감싸기에서 지움
     assert set(bd.BRAIN_API) == {"/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer",
                                  "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
-                                 "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page"}
+                                 "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
+                                 "/api/pc/sessions", "/api/pc/pick"}      # 1.4.7: 옆 칸 「세션 더하기」 (가상 기기만)
+    assert js.count("/api/pc/sessions") == 1 and js.count("/api/pc/pick") == 1
     assert js.count("/api/new") == 1 and 'h.delete("X-Hermes")' in js     # 허용 목록에만 (기기 화면 코드는 안 부름)
     assert not re.search(r'"X-Hermes"\s*[:\]]', js) and js.count('"X-Hermes"') == 1
     # 이진 본문 (말 · 사진 · 녹음 조각 · 세이브) 은 제 Content-Type 그대로: json 은 본문이 있고 Content-Type 이 없을 때만

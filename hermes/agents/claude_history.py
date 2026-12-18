@@ -172,6 +172,11 @@ def _head(path):
     return ct, sm, an, first, cwds
 
 
+class _Think(str):
+    """일하는 중간 보고 = 모델이 도구 사이에 쓴 글의 요약 (기록엔 「생각」 칸 글로 남음, 진짜 생각은 빈 칸).
+    아직 일하는 마지막 차례에만 남김 → 끝난 차례는 지금처럼 「글」 칸 답만."""
+
+
 def _scan(recs):
     """줄들 (오래된 것 먼저) → 차례 [{"me", "items": [글]}] · 차례 중인가 · 제목들 · 폴더들 (나온 순) · 마지막 말 사본."""
     turns, opened, start, cwds = [], False, None, []
@@ -216,6 +221,8 @@ def _scan(recs):
                     continue
                 if b.get("type") == "text" and str(b.get("text") or "").strip():
                     turns[-1]["items"].append(str(b["text"]))
+                elif b.get("type") == "thinking" and str(b.get("thinking") or "").strip():
+                    turns[-1]["items"].append(_Think(str(b["thinking"]).strip()))
                 elif b.get("type") == "tool_use":
                     opened = True
                     if b.get("name") == ASK_TOOL and r.get("entrypoint") == APP_ENTRY and b.get("id"):
@@ -227,6 +234,9 @@ def _scan(recs):
                 opened = True
         elif t == "system" and r.get("subtype") in END_SUB:
             opened, pend = False, None
+    for i, tn in enumerate(turns):
+        if not (opened and i == len(turns) - 1):
+            tn["items"] = [x for x in tn["items"] if not isinstance(x, _Think)]
     return {"turns": turns, "open": opened, "start": start, "ct": ct, "an": an, "cwds": cwds, "lp": lp,
             "pend": pend if opened else None}
 

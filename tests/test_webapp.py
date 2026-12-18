@@ -401,7 +401,7 @@ def test_sessions_and_pick(app):
     assert code == 200 and app.claude.limit == 40
     assert d["sessions"] == [{"agent": "claude", "id": "11111111-2222-3333-4444-555555555555", "title": "로그인 화면 고치기",
                               "cwd": "C:\\work\\shop-app", "mtime": 1700000000, "picked": False, "state": "done",
-                              "name": ""}]
+                              "name": "", "hidden": False}]
     sid = d["sessions"][0]["id"]
     assert app.jcall("POST", "/api/web/pick", {"id": sid, "on": True}) == (200, {"ok": True})
     assert app.claude.picks == [(sid, True)]
@@ -411,6 +411,22 @@ def test_sessions_and_pick(app):
     assert app.call("POST", "/api/web/pick", {"id": "bad-id", "on": True})[0] == 400   # 어댑터의 ValueError
     assert app.call("POST", "/api/web/pick", {"id": "../x", "on": True})[0] == 400
     assert app.call("POST", "/api/web/pick", {"id": sid, "on": "yes"})[0] == 400
+
+
+def test_sessions_hide_and_home_folder(app, monkeypatch):
+    """첫 화면 목록 숨기기 (기록 · 고르기는 그대로) · 홈 폴더 세션은 폴더 이름을 안 보냄."""
+    sid = app.claude.sid
+    ok = {"agent": "claude", "id": sid, "on": True}
+    assert app.jcall("POST", "/api/web/hide", ok) == (200, {"ok": True})
+    assert app.jcall("GET", "/api/web/sessions")[1]["sessions"][0]["hidden"] is True
+    assert app.cfg.get("hidden_sessions") == ["claude:" + sid]
+    assert app.call("POST", "/api/web/hide", dict(ok, on=False))[0] == 200
+    assert app.jcall("GET", "/api/web/sessions")[1]["sessions"][0]["hidden"] is False
+    assert app.call("POST", "/api/web/hide", dict(ok, agent="nope"))[0] == 404
+    for bad in (dict(ok, id="../x"), dict(ok, on="y"), dict(ok, agent=3)):
+        assert app.call("POST", "/api/web/hide", bad)[0] == 400, bad
+    monkeypatch.setattr(webapp.Path, "home", classmethod(lambda c: webapp.Path("C:\\work\\shop-app")))
+    assert app.jcall("GET", "/api/web/sessions")[1]["sessions"][0]["cwd"] == ""
 
 
 def test_sessions_without_history(app):

@@ -118,6 +118,7 @@ def no_recs(m, p, got):
     if m == "GET" and p.split("?")[0] == "/api/state" and code == 200:
         assert obj.pop("recs") == []
         assert isinstance(obj.pop("accts"), list)
+        assert isinstance(obj.pop("full"), dict)
     return code, obj
 
 
@@ -290,3 +291,14 @@ def test_vdev_new_session_accounts(start, tmp_path):
     assert code == 200 and t.brain.calls[-1] == ("new", "일", "echo")
     t.web("POST", "/api/new", {"text": "둘", "agent": 3})          # 글자가 아니면 기본 계정
     assert t.brain.calls[-1] == ("new", "둘")
+
+
+def test_vdev_pc_sessions_only_on_web(start):
+    """옆 칸 「세션 더하기」 목록 · 고르기는 웹 키 있는 가상 기기에서만 (기기 문 · 키 없음은 안 됨)."""
+    t = start(FakeBrain())
+    assert t.web("GET", "/api/pc/sessions") == (200, {"sessions": []})
+    assert t.web("POST", "/api/pc/pick", {"id": "x", "on": True})[0] == 404      # 고를 AI 없음
+    assert t.web("POST", "/api/pc/pick", {"id": 3, "on": True})[0] == 400
+    assert t.web("GET", "/api/pc/sessions", cookie=None)[0] == 401
+    assert t.web("POST", "/api/pc/pick", {"id": "x", "on": True}, origin="http://evil.test")[0] == 403
+    assert t.dev("GET", "/api/pc/sessions")[0] == 404

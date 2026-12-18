@@ -134,7 +134,8 @@
         "mtime": 1765500000,
         "picked": true,
         "state": "working",
-        "name": ""
+        "name": "",
+        "hidden": false
       },
       {
         "agent": "claude",
@@ -144,7 +145,8 @@
         "mtime": 1765499800,
         "picked": true,
         "state": "question",
-        "name": ""
+        "name": "",
+        "hidden": false
       },
       {
         "agent": "claude2",
@@ -154,7 +156,8 @@
         "mtime": 1765493000,
         "picked": true,
         "state": "done",
-        "name": "설계 검토"
+        "name": "설계 검토",
+        "hidden": false
       },
       {
         "agent": "claude2",
@@ -164,7 +167,8 @@
         "mtime": 1765410000,
         "picked": false,
         "state": "done",
-        "name": ""
+        "name": "",
+        "hidden": false
       }
     ]
   },

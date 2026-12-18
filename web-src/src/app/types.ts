@@ -65,6 +65,7 @@ export interface Session {
   picked: boolean
   state?: string
   name?: string
+  hidden?: boolean // 첫 화면 목록에서 숨김 (기록 · 기기 목록은 그대로)
 }
 
 // 가상 기기 약속 GET /api/state (기기에 보이는 세션)

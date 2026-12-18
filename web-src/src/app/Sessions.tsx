@@ -28,6 +28,7 @@ export function Sessions() {
   const [all, setAll] = useState(false)
   const [want, setWant] = useState<Record<string, boolean>>({}) // 보낸 뒤 답 올 때까지
   const [edit, setEdit] = useState<Session | null>(null)
+  const [showHid, setShowHid] = useState(false)
 
   const claudes = (S?.agents || []).filter((a) => kindOf(a) === "claude")
   const byKey: Record<string, Agent> = Object.fromEntries((S?.agents || []).map((a) => [a.key, a]))
@@ -39,7 +40,9 @@ export function Sessions() {
 
   const list = ses || []
   const words = q.trim().toLowerCase()
-  const inTab = list.filter((s) => cur === ALL || (s.agent || "claude") === cur)
+  const inAcct = list.filter((s) => cur === ALL || (s.agent || "claude") === cur)
+  const hidN = inAcct.filter((s) => s.hidden).length
+  const inTab = showHid ? inAcct : inAcct.filter((s) => !s.hidden)
   const hits = words ? inTab.filter((s) => [s.name, s.title, s.cwd, s.id].some((x) => (x || "").toLowerCase().includes(words))) : inTab
   const short = !words && !all
   const shown = short ? hits.filter((s, i) => i < SES_FEW || s.picked) : hits
@@ -116,6 +119,11 @@ export function Sessions() {
                         기기 이름
                       </Badge>
                     )}
+                    {s.hidden && (
+                      <Badge variant="secondary" className="shrink-0">
+                        숨김
+                      </Badge>
+                    )}
                   </div>
                   <p className="truncate text-xs text-muted-foreground">
                     {w && <span className={cn("sm:hidden", s.state === "question" ? "text-warning-foreground" : "text-info-foreground")}>{w[0]} · </span>}
@@ -123,7 +131,7 @@ export function Sessions() {
                   </p>
                 </div>
                 <StateBadge state={s.state} className="hidden shrink-0 sm:inline-flex" />
-                <Button variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground" aria-label={"기기에 보일 이름: " + title} onClick={() => setEdit(s)}>
+                <Button variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground" aria-label={"이름 · 숨기기: " + title} onClick={() => setEdit(s)}>
                   <PencilIcon />
                 </Button>
                 <Switch checked={on} disabled={key(s) in want} onCheckedChange={(v) => onPick(s, v)} aria-label={"기기에 보이기: " + title} className={SWITCH_HIT} />
@@ -136,8 +144,9 @@ export function Sessions() {
         ) : all && !words && hits.length > SES_FEW ? (
           <MoreRow onClick={() => setAll(false)}>접기</MoreRow>
         ) : null}
+        {hidN ? <MoreRow onClick={() => setShowHid(!showHid)}>{showHid ? "숨긴 세션 빼고 보기" : `숨긴 세션 보기 (${hidN} 개)`}</MoreRow> : null}
       </Card>
-      <p className="mt-2 px-1 text-xs text-muted-foreground">켠 세션만 기기 목록에 보여요.</p>
+      <p className="mt-2 px-1 text-xs text-muted-foreground">켠 세션만 기기 목록에 보여요. 연필 = 기기에 보일 이름 · 목록에서 숨기기.</p>
       <RenameSession s={edit} onClose={() => setEdit(null)} />
     </section>
   )
@@ -159,6 +168,18 @@ function RenameSession({ s, onClose }: { s: Session | null; onClose: () => void 
   const [title, setTitle] = useState("")
   const [busy, setBusy] = useState(false)
   useEffect(() => setTitle(s?.name || ""), [s])
+  async function hide(on: boolean) {
+    if (!s) return
+    setBusy(true)
+    try {
+      await api("hide", { agent: s.agent || "claude", id: s.id, on })
+      onClose()
+    } catch (e) {
+      flash(errText(e))
+    }
+    setBusy(false)
+    loadSes()
+  }
   async function save(v: string) {
     if (!s) return
     setBusy(true)
@@ -194,8 +215,11 @@ function RenameSession({ s, onClose }: { s: Session | null; onClose: () => void 
           <FieldDescription>짧을수록 기기에서 잘 보여요. 비우면 원래 제목.</FieldDescription>
         </Field>
         <DialogFooter>
+          <Button variant="outline" className="h-11 sm:mr-auto" onClick={() => hide(!s?.hidden)} disabled={busy}>
+            {s?.hidden ? "목록에 다시 보이기" : "목록에서 숨기기"}
+          </Button>
           {s?.name ? (
-            <Button variant="outline" className="h-11 sm:mr-auto" onClick={() => save("")} disabled={busy}>
+            <Button variant="outline" className="h-11" onClick={() => save("")} disabled={busy}>
               원래 제목으로
             </Button>
           ) : null}
