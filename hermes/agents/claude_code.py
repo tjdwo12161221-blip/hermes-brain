@@ -249,6 +249,8 @@ class ClaudeCodeAgent(Agent):
                "since": max(0, int(now - d["start"])) if d["start"] else None}
         if run and run["state"] == "working":                # 뇌가 쓰는 중
             row.update(state="working", note=run["note"], since=run["since"])
+        elif d.get("pend"):                                  # PC 앱 질문 창이 답을 기다림 → 기기에도 띄움 (sessions)
+            row["pend"] = d["pend"]
         elif run and run["state"] == "stalled" and run["age"] <= age:   # 뇌 차례가 오류로 끝났고 그 뒤 PC 가 안 씀
             row.update(state="stalled", note=run["note"])
         return row
@@ -261,6 +263,16 @@ class ClaudeCodeAgent(Agent):
             if r:
                 rows.append(r)
         return rows
+
+    def app_ask(self, sid):
+        """기기에 올린 PC 세션이 PC 앱 질문 창에서 기다리는 객관식 {"tid", "questions"} 또는 None."""
+        if sid not in self._picked() or self.pc.busy(sid):
+            return None
+        p = claude_history.find(self.claude_dir(), sid)
+        try:
+            return claude_history.info(p).get("pend") if p else None
+        except OSError:
+            return None
 
     def detail(self, sid, n=1):
         if sid in self._picked():

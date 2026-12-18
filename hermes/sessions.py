@@ -12,6 +12,8 @@ on_turn_end 가 있는 어댑터 (클로드) 는 차례가 끝나면 그 세션�
 acct = 계정 표시 이름 (기본 계정 · 다른 AI = ""). id 앞붙임은 어댑터 key 그대로 (claude2:<uuid>).
 기기 제목 = 바꾼 이름 (titles) 또는 원래 제목, 16 자 넘으면 15 자 + "…".
 웹앱이 계정을 더하고 빼면 add_agent · drop_agent (목록을 통째로 바꿔 끼움 → 도는 중인 state 와 안 부딪힘).
+PC 앱 질문 (1.4, apps = appask.AppAsk): 기기에 올린 PC 세션이 데스크톱 앱 질문 창에서 기다리면 같은 객관식을
+req (kind ask, id "<세션 id>:a-<6 자>") 로 띄움. 기기 답 → apps 가 앱 창 보기를 대신 누름 (앱 창은 그대로 떠 있음).
 """
 import hashlib
 import json
@@ -20,7 +22,9 @@ import re
 import threading
 import time
 
+from . import appask
 from .agents.runner import one_line
+from .permit import ask_qs
 
 log = logging.getLogger("hermes.sessions")
 ORDER = {"question": 0, "stalled": 1, "working": 2, "done": 3}
@@ -39,9 +43,9 @@ def _thread(f):
 
 
 class Brain:
-    def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None, titles=None):
+    def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None, titles=None, apps=None):
         self.agents = {a.key: a for a in agents}
-        self.cfg, self.clock, self.permits, self.titles = cfg, clock, permits, titles
+        self.cfg, self.clock, self.permits, self.titles, self.apps = cfg, clock, permits, titles, apps
         self.spawn = spawn or _thread                  # 상태 확인을 띄우는 법 (시험은 그 자리에서 부름)
         for a in agents:
             self._hook(a)
@@ -135,9 +139,11 @@ class Brain:
                 if ID_RE.match(r["id"]):
                     r["title"] = self._title(r["id"], r.get("title"))
                     req = self.permits.pending(r["id"]) if self.permits else None
-                    nxt = r.pop("next", None)
+                    nxt, pend = r.pop("next", None), r.pop("pend", None)
                     if req:
                         r["state"], r["req"] = "question", req
+                    elif pend and self.apps:                 # PC 앱 질문 창이 기다림 → 기기에도
+                        self._app_req(r, pend)
                     elif nxt and r.get("state") == "done":   # 답 끝 「▸ 다음:」 후보 → 기기가 골라 /api/tell 로 보냄
                         h = hashlib.sha1(json.dumps([r.get("ask"), r.get("text"), nxt], ensure_ascii=False).encode("utf-8"))
                         r["req"] = {"id": "%s:n-%s" % (r["id"], h.hexdigest()[:6]), "kind": "next", "options": nxt}
@@ -150,6 +156,30 @@ class Brain:
                                          r.get("title"), r.get("acct")) for r in rows], ensure_ascii=False)
         return {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
                 "allow_all": allow_all, "sessions": rows}
+
+    def _app_req(self, r, pend):
+        st, why = self.apps.status(r["id"], pend["tid"])
+        if st == "sending":
+            r["state"], r["note"] = "working", appask.BUSY
+            return
+        qs = ask_qs(pend.get("questions"))
+        if qs:
+            r["state"] = "question"
+            r["req"] = {"id": "%s:a-%s" % (r["id"], appask.tag(pend["tid"])), "kind": "ask", "questions": qs, "via": "app"}
+            if why:
+                r["note"] = why
+
+    def _answer_app(self, sid, t, body):
+        a, local = self._split(sid)
+        pend = a.app_ask(local) if a and self.apps and hasattr(a, "app_ask") else None
+        if not pend or appask.tag(pend["tid"]) != t:
+            return 409, {"ok": False, "error": GONE}
+        if body.get("behavior") == "deny":
+            return 400, {"ok": False, "error": "PC 앱 질문은 보기를 골라 주세요 (거절은 앱에서)"}
+        err = self.apps.start(sid, local, pend, body.get("answers"))
+        if err:
+            return 400, {"ok": False, "error": err}
+        return 200, {"ok": True, "error": None}
 
     def session(self, sid, n=1):
         a, local = self._split(sid)
@@ -204,7 +234,9 @@ class Brain:
         if body.get("pc"):
             return 409, {"ok": False, "error": "PC 화면이 없어요"}
         qid = str(body.get("id") or "")
-        sid = qid.rpartition(":")[0]                     # 물음 id = "<세션 id>:<6 자>-<번호>"
+        sid, _, tail = qid.rpartition(":")               # 물음 id = "<세션 id>:<6 자>-<번호>"
+        if tail.startswith("a-"):                        # PC 앱 질문 창 (1.4)
+            return self._answer_app(sid, tail[2:], body)
         if not self.permits or not sid or not self.permits.pending(sid):
             return 409, {"ok": False, "error": GONE}
         err = self.permits.answer(sid, body.get("behavior"), bool(body.get("always")), qid=qid, answers=body.get("answers"))

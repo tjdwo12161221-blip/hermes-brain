@@ -1,5 +1,6 @@
 """1.4: 객관식 (AskUserQuestion) · 「▸ 다음」 후보 · 답 속 파일 보기."""
 import threading
+import time
 
 import pytest
 
@@ -108,3 +109,77 @@ def test_view_routes(pdf, tmp_path):
     assert code == 200 and isinstance(img, bytes)
     with pytest.raises(ValueError):
         gate.api_get(b, "/api/view", {"sid": "나쁜 id!", "path": str(pdf)})
+
+
+# ── PC 앱 질문 창 (데스크톱 앱 세션의 AskUserQuestion) ──
+
+def _jl(path, *recs):
+    import json
+    with open(path, "a", encoding="utf-8") as f:
+        for r in recs:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def _asked(entry="claude-desktop"):
+    return {"type": "assistant", "entrypoint": entry, "cwd": "C:\\w",
+            "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "AskUserQuestion", "input": QS}]}}
+
+
+def test_history_app_pend(tmp_path):
+    from hermes.agents import claude_history as ch
+    d = tmp_path / "projects" / "C--w"
+    d.mkdir(parents=True)
+    p = d / "s1.jsonl"
+    _jl(p, {"type": "user", "cwd": "C:\\w", "message": {"role": "user", "content": "골라 줘"}}, _asked())
+    assert ch.info(p)["pend"] == {"tid": "toolu_1", "questions": QS["questions"]}
+    _jl(p, {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_1", "content": "answered"}]}})
+    assert ch.info(p)["pend"] is None                          # 답이 옴
+    q = d / "s2.jsonl"
+    _jl(q, {"type": "user", "cwd": "C:\\w", "message": {"role": "user", "content": "골라 줘"}}, _asked("sdk-cli"))
+    assert ch.info(q)["pend"] is None                          # 뇌가 돌린 차례 = permit 쪽
+
+
+def test_app_plan():
+    from hermes import appask
+    got = appask.plan(QS["questions"], {"어느 안?": "1안", "색?": "빨강, 파랑"})
+    assert got == [{"q": "어느 안?", "multi": False, "names": ["1안 가"], "labels": ["1안"]},
+                   {"q": "색?", "multi": True, "names": ["빨강", "파랑"], "labels": ["빨강", "파랑"]}]
+    assert appask.plan(QS["questions"], {"어느 안?": "9안", "색?": "빨강"}) is None
+
+
+def test_app_ask_state_answer():
+    from hermes import appask
+    from hermes.config import Config
+    from hermes.sessions import Brain
+    from tests.test_sessions import Fake
+    pend = {"tid": "toolu_1", "questions": QS["questions"]}
+    a = Fake("claude", rows=[{"id": "s1", "title": "t", "state": "done", "text": "", "ask": "", "age": 0, "pend": pend}])
+    a.app_ask = lambda sid: pend if sid == "s1" else None
+    jobs, gate = [], threading.Event()
+
+    def run(job):
+        jobs.append(job)
+        gate.wait(2)
+        return "OK" if len(jobs) == 1 else "ERR opt1"
+    apps = appask.AppAsk(run=run, find=lambda cid: "local_x", on=True)
+    b = Brain([a], Config({}), spawn=lambda f: f(), apps=apps)
+    r = b.state()["sessions"][0]
+    rid = r["req"]["id"]
+    assert r["state"] == "question" and r["req"]["kind"] == "ask" and rid == "claude:s1:a-" + appask.tag("toolu_1")
+    assert "pend" not in r
+    assert b.answer({"id": rid, "answers": {"어느 안?": "9안", "색?": "빨강"}})[0] == 400
+    assert b.answer({"id": "claude:s1:a-ffffff", "answers": {}})[0] == 409
+    assert b.answer({"id": rid, "answers": {"어느 안?": "2안", "색?": "파랑"}}) == (200, {"ok": True, "error": None})
+    assert b.answer({"id": rid, "answers": {"어느 안?": "2안", "색?": "파랑"}})[1]["error"] == appask.BUSY
+    assert b.state()["sessions"][0]["state"] == "working"     # 넣는 중
+    gate.set()
+    wait_until(lambda: not apps._busy)
+    assert jobs[0]["url"] == "claude://claude.ai/epitaxy/local_x" and jobs[0]["qs"][1]["labels"] == ["파랑"]
+    assert b.state()["sessions"][0]["state"] == "working"     # 기록에 답이 찍힐 때까지
+    apps.clock = lambda: time.monotonic() + appask.SENT_S + 1
+    assert b.answer({"id": rid, "answers": {"어느 안?": "1안", "색?": "빨강"}})[0] == 200
+    wait_until(lambda: not apps._busy)
+    r = b.state()["sessions"][0]
+    assert r["state"] == "question" and r["note"] == appask.ERRS["opt"]   # 못 누르면 이유 + 다시 고를 수 있게

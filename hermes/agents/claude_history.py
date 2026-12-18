@@ -33,6 +33,8 @@ USER_HEAD = re.compile(rb'"type"\s*:\s*"user"')
 SKIP_PROMPT = ("<command-name>", "<command-message>", "<local-command", "<task-notification>", "Caveat:")
 NO_TITLE = ("New session", "새 세션")
 END_SUB = ("stop_hook_summary", "turn_duration")
+ASK_TOOL = "AskUserQuestion"
+APP_ENTRY = "claude-desktop"   # PC 클로드 데스크톱 앱에서 쓴 줄 (앱 질문 창 = 기기에서 대신 누를 수 있음)
 
 _lk = threading.Lock()
 _cache = {}                 # (종류, 경로, n) -> ((크기, 시각), 결과)
@@ -171,7 +173,7 @@ def _head(path):
 def _scan(recs):
     """줄들 (오래된 것 먼저) → 차례 [{"me", "items": [글]}] · 차례 중인가 · 제목들 · 폴더들 (나온 순) · 마지막 말 사본."""
     turns, opened, start, cwds = [], False, None, []
-    ct = an = lp = None
+    ct = an = lp = pend = None
     for r in recs:
         t = r.get("type")
         if t == "custom-title":
@@ -190,10 +192,13 @@ def _scan(recs):
         if t == "user":
             text, res = _text(m.get("content"))
             text = text.strip()
+            if pend and any(isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") == pend["tid"]
+                            for b in (m.get("content") if isinstance(m.get("content"), list) else ())):
+                pend = None                                  # 질문에 답이 옴
             if res or text.startswith("Stop hook feedback"):  # 도구 결과 · 훅이 이어 쓰게 함 = 같은 차례
                 opened = True
             elif text.startswith("[Request interrupted"):
-                opened = False
+                opened, pend = False, None
             elif text and not text.startswith(SKIP_PROMPT):
                 turns.append({"me": text, "items": []})
                 opened, start = True, _ts(r)
@@ -211,13 +216,17 @@ def _scan(recs):
                     turns[-1]["items"].append(str(b["text"]))
                 elif b.get("type") == "tool_use":
                     opened = True
+                    if b.get("name") == ASK_TOOL and r.get("entrypoint") == APP_ENTRY and b.get("id"):
+                        q = (b.get("input") or {}).get("questions") if isinstance(b.get("input"), dict) else None
+                        pend = {"tid": str(b["id"]), "questions": q} if isinstance(q, list) and q else None
             if m.get("stop_reason") in ("end_turn", "stop_sequence"):
                 opened = False
             elif m.get("stop_reason") == "tool_use":
                 opened = True
         elif t == "system" and r.get("subtype") in END_SUB:
-            opened = False
-    return {"turns": turns, "open": opened, "start": start, "ct": ct, "an": an, "cwds": cwds, "lp": lp}
+            opened, pend = False, None
+    return {"turns": turns, "open": opened, "start": start, "ct": ct, "an": an, "cwds": cwds, "lp": lp,
+            "pend": pend if opened else None}
 
 
 def _cached(k, st, make):
@@ -253,9 +262,11 @@ def _info(path):
     text = last["items"][-1] if last and last["items"] else ""
     ask = (last["me"] if last else "") or sc["lp"] or ""
     title = ct or an or first or (sc["turns"][0]["me"] if sc["turns"] else "") or ""
-    return clean_text({"title": one_line(title, TITLE_N), "cwd": cwd or "", "open": sc["open"],
-                       "start": sc["start"], "text": text[:TEXT_N], "ask": str(ask)[:ASK_N],
-                       "next": next_opts(text)})
+    out = clean_text({"title": one_line(title, TITLE_N), "cwd": cwd or "", "open": sc["open"],
+                      "start": sc["start"], "text": text[:TEXT_N], "ask": str(ask)[:ASK_N],
+                      "next": next_opts(text)})
+    out["pend"] = sc["pend"]                                 # 원문 그대로 (앱 화면 글과 맞춰 누름)
+    return out
 
 
 def info(path, now=None):
@@ -267,7 +278,7 @@ def info(path, now=None):
     working = d["open"] and (now or time.time()) - st.st_mtime < WORKING_S
     return {"id": path.stem, "title": d["title"], "cwd": d["cwd"], "mtime": st.st_mtime,
             "state": "working" if working else "done", "text": d["text"], "ask": d["ask"], "next": d.get("next") or [],
-            "start": d["start"] if working else None}
+            "start": d["start"] if working else None, "pend": d.get("pend")}
 
 
 def recent(claude_dir, limit=40, skip_cwds=(), skip_ids=()):
