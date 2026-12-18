@@ -152,6 +152,21 @@ def test_new_uses_new_agent_then_fallback(tmp_path):
     assert br.new("  ") == "빈 말이에요"
 
 
+def test_new_with_picked_agent(tmp_path):
+    """옆 칸에서 고른 계정 = 그 계정으로만. 못 쓰는 계정이면 다른 계정으로 몰래 열지 않고 오류."""
+    clk = Clock()
+    c = cfg(tmp_path, aa=True, bb=True, cc=True)
+    a, b, x = Fake("aa"), Fake("bb"), Fake("cc", st=("logged_out", "x"))
+    br = brain([a, b, x], c, clock=clk)
+    assert br.new("회사 일", "bb") is None
+    assert b.told == [(None, "회사 일")] and a.told == []
+    clk.t += 11
+    assert br.new("안 됨", "cc") == "고른 AI 를 지금 못 써요"
+    clk.t += 11
+    assert br.new("없음", "zz") == "고른 AI 를 지금 못 써요"
+    assert a.told == [] and x.told == []
+
+
 def test_new_nothing_ready(tmp_path):
     br = brain([Fake("aa", st=("missing", ""))], cfg(tmp_path, aa=True))
     assert "쓸 수 있는 AI 가 없어요" in br.new("x")

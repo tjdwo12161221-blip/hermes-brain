@@ -233,7 +233,11 @@ class Brain:
             if now - self._new_t < 10:
                 return "새 세션은 10 초에 하나만 열어요"
             self._new_t = now
-        first = key or self.cfg.get("new_agent") or "claude"
+        if key is not None:                              # 골라서 보낸 계정 = 그 계정만 (다른 계정으로 몰래 안 엶)
+            if key in self.agents and self._on(key) and self.status(key)[0] == "ready":
+                return self.agents[key].tell(None, text)[1]
+            return "고른 AI 를 지금 못 써요"
+        first = self.cfg.get("new_agent") or "claude"
         for k in [first] + [k for k in self.agents if k != first]:
             if k in self.agents and self._on(k) and self.status(k)[0] == "ready":
                 _, err = self.agents[k].tell(None, text)

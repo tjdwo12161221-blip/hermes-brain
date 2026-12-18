@@ -217,6 +217,20 @@ class Web:
                 "auth": a.auth() if hasattr(a, "auth") else "none",
                 "dir": MAIN_DIR if key == "claude" or not d else Path(d).name}
 
+    def new_accts(self):
+        """옆 칸 「새 세션」 에서 고를 AI · 계정 = 켜져 있고 쓸 수 있는 것만. def = 기본 (설정의 새 세션 AI)."""
+        d, out = self._new_agent(), []
+        for key, a in self._agents():
+            if not self.cfg.agent(key).get("on") or self.brain.status(key)[0] != "ready":
+                continue
+            kind = _kind(key, a)
+            if key == kind:
+                label = "메인" if kind == "claude" else (getattr(a, "label", "") or key)
+            else:
+                label = str(getattr(a, "name", "") or key)
+            out.append({"key": key, "kind": kind, "label": label, "def": key == d})
+        return out
+
     def _new_agent(self):
         k = self.cfg.get("new_agent") or "claude"
         return k if k in self.brain.agents else "claude"
@@ -613,8 +627,8 @@ class Web:
                 code, obj = gate.api_get(self.brain, path, gate.parse_query(query))
                 if isinstance(obj, bytes):             # 보기 쪽 그림 (JPEG)
                     return self.send(h, code, obj, "image/jpeg")
-                if path == "/api/state" and code == 200:   # 가상 기기만: 녹음 카드 (기기 문은 그대로)
-                    obj = self.apps.with_recs(obj)
+                if path == "/api/state" and code == 200:   # 가상 기기만: 녹음 카드 · 새 세션 계정 (기기 문은 그대로)
+                    obj = dict(self.apps.with_recs(obj), accts=self.new_accts())
             else:
                 d = self.body(h, dev=True)
                 code, obj = gate.api_post(self.brain, path, d)

@@ -55,7 +55,10 @@ export type DeviceSnap = {
   pending: DevicePending | null
   talk: number // L1 · 키보드 L 을 짧게 누를 때마다 +1 (글 입력칸으로)
   view: DeviceView | null
+  accts: DeviceAcct[] // 옆 칸 「새 세션」 에서 고를 AI · 계정 (쓸 수 있는 것만) · def = 기본
 }
+
+export type DeviceAcct = { key: string; kind: string; label: string; def: boolean }
 
 export type SendResult = { ok: boolean; error?: string } // error: empty · nosession · gone · perm
 
@@ -78,7 +81,7 @@ declare global {
   }
 }
 
-const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0, view: null }
+const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0, view: null, accts: [] }
 
 export function device(): HermesDevice | null {
   return window.HermesDevice ?? null

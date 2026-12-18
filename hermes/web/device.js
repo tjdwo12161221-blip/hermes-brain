@@ -270,10 +270,13 @@ const MUSE = (() => {
   function turns(s) {
     if (!s) return [];
     const f = feeds[s.id], F = f && f.feed && f.feed.length ? f.feed : (s.ask || s.text ? [{ me: s.ask || "", items: s.text ? [{ t: s.text, final: s.state !== "working" }] : [] }] : []);
-    return F.slice().reverse().map(t => {
+    const r = s.req, nx = !!r && r.kind !== "perm" && r.kind !== "ask" && (r.options || []).length > 0 && !M.sent[r.id];
+    return F.slice().reverse().map((t, i, all) => {
       const its = (t.items || []).filter(x => x && x.t), fin = its.filter(x => x.final), mid = its.filter(x => !x.final);
       const raw = fin.map(x => x.t).join("\n\n");
-      return { me: plain(t.me), a: plain(raw), raw, mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
+      let a = plain(raw);
+      if (nx && i === all.length - 1) a = a.replace(/\n*[ \t]*▸\s*다음\s*:[^\n]*\s*$/, "");   // 아래 선택지와 같은 줄 → 답에선 숨김 (작은 화면)
+      return { me: plain(t.me), a, raw, mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
     });
   }
   function files(s) {
@@ -342,7 +345,7 @@ const MUSE = (() => {
         const long = isLong(t.a), k = akeyOf(s, t), open = long && M.open[k], sel = long && k === M.akey;
         const b = el("div", "md" + (long && !open ? (last ? " fold" : " fold old") : "") + (sel ? " sel" : ""), t.a);
         if (last) b.id = "muLast";
-        if (long) b.onclick = () => { M.akey = k; M.fsel = -1; M.open[k] = !M.open[k]; M.ain = 0; M.aend = false; tick(); draw() };   // 폰 화면에선 눌러도 펼침
+        if (long) b.onclick = () => { M.akey = k; M.fsel = -1; toggle(k); M.ain = 0; M.aend = false; tick(); draw() };   // 폰 화면에선 눌러도 펼침
         fd.appendChild(b);
         if (sel) { selEl = b; fd.appendChild(el("div", "hvmore", open ? "가운데 = 접기" + (O ? " · 끝까지 내리면 선택지" : "") : "가운데 = 펼쳐 보기")) }
       }
@@ -380,7 +383,9 @@ const MUSE = (() => {
     if (!f || !f.more || M.busy[s.id]) { edge(); return true }
     M.n[s.id] = Math.min(200, (M.n[s.id] || FEED_N) + 5); tick(); load(s.id); draw(); return true;
   }
-  function pickAns(k, fromBelow) { M.akey = k; M.fsel = -1; M.ain = 0; M.aend = !!fromBelow; tick(); draw(); return true }
+  // 펼친 답은 하나만: 다른 답 · 파일 · 선택지로 옮기면 저절로 접힘 (작은 화면)
+  function toggle(k) { M.open = M.open[k] ? {} : { [k]: true } }
+  function pickAns(k, fromBelow) { if (k !== M.akey) M.open = {}; M.akey = k; M.fsel = -1; M.ain = 0; M.aend = !!fromBelow; tick(); draw(); return true }
   // 휠 순서 (위 → 아래): 긴 답들 (옛 → 새) · 파일 · 선택지 (없으면 맨 아래 = 아무것도 안 고름)
   function roll(d) {
     const s = sess(), O = opts(s), F = files(s), nf = F.length, A = longs(s, turns(s)), ai = M.akey ? A.indexOf(M.akey) : -1;
@@ -391,7 +396,7 @@ const MUSE = (() => {
       }
       if (d < 0) return ai > 0 ? pickAns(A[ai - 1], true) : older(s);
       if (ai < A.length - 1) return pickAns(A[ai + 1], false);
-      M.akey = ""; M.ain = 0; M.off = 0; if (nf) M.fsel = 0; else if (O) M.osel = 0; tick(); draw(); return true;
+      M.open = {}; M.akey = ""; M.ain = 0; M.off = 0; if (nf) M.fsel = 0; else if (O) M.osel = 0; tick(); draw(); return true;
     }
     const up = () => A.length ? pickAns(A[A.length - 1], true) : older(s);
     if (M.fsel >= 0) {
@@ -411,11 +416,11 @@ const MUSE = (() => {
   }
   function click() {
     const s = sess(), O = opts(s), F = files(s);
-    if (s && M.akey) { M.open[M.akey] = !M.open[M.akey]; M.ain = 0; M.aend = false; tick(); draw(); return true }
+    if (s && M.akey) { toggle(M.akey); M.ain = 0; M.aend = false; tick(); draw(); return true }
     if (s && M.fsel >= 0 && F[M.fsel]) { tick(); docOpen(s.id, F[M.fsel]); return true }
     if (O) { tick(); pick(s, O.list[Math.max(0, Math.min(O.list.length - 1, M.osel))]); return true }
     const L = turns(s), e = L[L.length - 1];
-    if (e && e.a && isLong(e.a)) { const k = akeyOf(s, e); M.akey = k; M.open[k] = !M.open[k]; M.ain = 0; M.aend = false; tick(); draw(); return true }
+    if (e && e.a && isLong(e.a)) { const k = akeyOf(s, e); M.akey = k; toggle(k); M.ain = 0; M.aend = false; tick(); draw(); return true }
     tick(); hdTalk(); return true;
   }
   function hold() {
@@ -2601,6 +2606,7 @@ function hdSnap() {
     pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0 } : null,
     talk: HD.talk,
     view: hdView(),
+    accts: ((data && data.accts) || []).map(a => ({ key: hdStr(a.key), kind: hdStr(a.kind), label: hdStr(a.label), def: !!a.def })),
   };
 }
 function hdView() {

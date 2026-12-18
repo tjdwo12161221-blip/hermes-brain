@@ -113,7 +113,8 @@ def api_post(brain, path, d):
         how, err = brain.tell(d.get("sid") or "", str(d.get("text") or ""))
         return (409 if err else 200), {"ok": not err, "how": how, "error": err}
     if path == "/api/new":
-        err = brain.new(str(d.get("text") or ""))
+        k = d.get("agent")                             # 옆 칸에서 고른 AI · 계정 (기기는 안 보냄 = 기본)
+        err = brain.new(str(d.get("text") or ""), k if isinstance(k, str) and k else None)
         return (409 if err else 200), {"ok": not err, "error": err}
     if path == "/api/stop":
         err = brain.stop(d.get("id") or "")

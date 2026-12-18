@@ -39,8 +39,8 @@ class FakeBrain:
         self.calls.append(("tell", sid, text))
         return ("sent", None) if sid == "echo:1" else ("error", "없는 세션이에요")
 
-    def new(self, text):
-        self.calls.append(("new", text))
+    def new(self, text, key=None):
+        self.calls.append(("new", text) if key is None else ("new", text, key))
         return None
 
     def stop(self, sid):

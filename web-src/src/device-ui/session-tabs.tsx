@@ -18,7 +18,7 @@ function dotOf(t: DeviceTab) {
 
 const STATE_TEXT: Record<string, string> = { working: "일하는 중", question: "물음", stalled: "멈춤" }
 
-function Logo({ kind }: { kind: string }) {
+export function Logo({ kind }: { kind: string }) {
   const src = device()?.logo(kind) ?? ""
   if (src) return <img src={src} alt="" className="size-4 shrink-0 rounded-[23%] object-contain" />
   return (

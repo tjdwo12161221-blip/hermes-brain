@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Card } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { currentTab, device, useDevice } from "./bridge"
 import { MessageList } from "./chat/message-list"
 import { PendingBar } from "./chat/pending-bar"
@@ -8,12 +9,14 @@ import { PromptCard } from "./chat/prompt-card"
 import { PromptInput } from "./chat/prompt-input"
 import { useSessionFeed } from "./feed"
 import { guardKeys } from "./keys"
-import { SessionTabs } from "./session-tabs"
+import { Logo, SessionTabs } from "./session-tabs"
 
 // 새 세션 = 옆 칸 맨 앞 탭에서만 (기기 화면엔 없음). 보내면 /api/new → 새 탭이 생기면 그 칸으로 감.
-async function openNew(text: string): Promise<string> {
+// 계정이 둘 이상이면 고른 계정 (agent) 으로 엶. 하나뿐이면 안 보냄 = 뇌 기본.
+async function openNew(text: string, agent: string): Promise<string> {
   try {
-    const r = await fetch("/api/new", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })
+    const body = JSON.stringify(agent ? { text, agent } : { text })
+    const r = await fetch("/api/new", { method: "POST", headers: { "Content-Type": "application/json" }, body })
     const j = await r.json().catch(() => ({}))
     return j.ok ? "" : String(j.error || "안 열렸어요")
   } catch {
@@ -27,6 +30,9 @@ export function SidePanel() {
   const snap = useDevice()
   const [isNew, setIsNew] = useState(false)
   const [note, setNote] = useState("")
+  const [acct, setAcct] = useState("")
+  const accts = snap.accts
+  const pick = accts.some((a) => a.key === acct) ? acct : ((accts.find((a) => a.def) ?? accts[0])?.key ?? "")
   const before = useRef<Set<string> | null>(null)
   const tab = isNew ? null : currentTab(snap)
   const newMode = !tab
@@ -46,7 +52,7 @@ export function SidePanel() {
   const sendNew = async (text: string) => {
     const ids = new Set(snap.tabs.map((t) => t.id))
     setNote("새 세션 여는 중…")
-    const err = await openNew(text)
+    const err = await openNew(text, accts.length > 1 ? pick : "")
     if (err) {
       setNote(err)
       return false
@@ -87,6 +93,25 @@ export function SidePanel() {
         </div>
         {prompt && tab ? <PromptCard prompt={prompt} /> : null}
         {snap.pending && tab ? <PendingBar pending={snap.pending} /> : null}
+        {newMode && accts.length > 1 ? (
+          <div className="flex items-center gap-2 border-t px-3 pt-2.5" data-slot="new-acct">
+            <span className="shrink-0 text-xs text-muted-foreground">열 계정</span>
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              value={[pick]}
+              onValueChange={(v) => v[0] && setAcct(String(v[0]))}
+              className="flex-wrap"
+            >
+              {accts.map((a) => (
+                <ToggleGroupItem key={a.key} value={a.key} aria-label={a.label} className="gap-1.5 px-2.5">
+                  <Logo kind={a.kind} />
+                  {a.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </div>
+        ) : null}
         <PromptInput
           key={newMode ? "new" : "tell"}
           placeholder={tab ? `${tab.title} 에 할 말` : "새 세션에 맡길 일"}

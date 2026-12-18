@@ -113,10 +113,11 @@ def test_same_answers_as_gate(start):
 
 
 def no_recs(m, p, got):
-    """가상 기기 GET /api/state 의 recs (카드 없음 = []) 를 떼어 기기 문 응답과 비교."""
+    """가상 기기 GET /api/state 의 recs (카드 없음 = []) · accts (새 세션 계정) 를 떼어 기기 문 응답과 비교."""
     code, obj = got
     if m == "GET" and p.split("?")[0] == "/api/state" and code == 200:
         assert obj.pop("recs") == []
+        assert isinstance(obj.pop("accts"), list)
     return code, obj
 
 
@@ -278,3 +279,14 @@ def test_device_files_no_inline_or_outside_code():
             assert "@import" not in s and "@font-face" not in s, n
         else:
             assert "eval(" not in s and "new Function" not in s, n
+
+
+def test_vdev_new_session_accounts(start, tmp_path):
+    """가상 기기 상태에 새 세션 계정 목록 (쓸 수 있는 것만) · /api/new 에 고른 계정을 넘김. 기기 문 상태엔 없음."""
+    t = start(FakeBrain())
+    code, st = t.web("GET", "/api/state")
+    assert code == 200 and "accts" in st and "accts" not in t.dev("GET", "/api/state")[1]
+    code, got = t.web("POST", "/api/new", {"text": "일", "agent": "echo"})
+    assert code == 200 and t.brain.calls[-1] == ("new", "일", "echo")
+    t.web("POST", "/api/new", {"text": "둘", "agent": 3})          # 글자가 아니면 기본 계정
+    assert t.brain.calls[-1] == ("new", "둘")
