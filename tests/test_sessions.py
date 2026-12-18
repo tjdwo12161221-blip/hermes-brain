@@ -548,3 +548,21 @@ def test_titles_store_bounded(tmp_path):
         t.set("aa:%d" % i, "n%d" % i)
     got = Titles(tmp_path / "titles.json").all()
     assert len(got) == titles.MAX and "aa:0" not in got and got["aa:%d" % (titles.MAX + 4)] == "n%d" % (titles.MAX + 4)
+
+
+def test_state_row_keys_match_fixture(tmp_path):
+    # 가상 기기 · 펌웨어 약속 (tests/fixtures/web_fake.json 의 GET /api/state 줄 모양)
+    import json
+    from pathlib import Path
+    fx = json.loads((Path(__file__).parent / "fixtures" / "web_fake.json").read_text(encoding="utf-8"))["GET /api/state"]
+    work = cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", which=lambda n: r"C:\x\claude.exe",
+                              run=lambda *a: (0, cc.json.dumps({"type": "result", "result": "됨", "session_id": "x"}), ""),
+                              claude_dir=tmp_path / ".claude-work", key="claude2", name="회사")
+    br = brain([work], cfg(tmp_path, claude2=True))
+    sid, _ = work.tell(None, "도면 검토해 줘")
+    wait_until(lambda: br.state()["sessions"][0]["state"] == "done")
+    st = br.state()
+    assert set(st) == set(fx)
+    r = st["sessions"][0]
+    assert set(r) == set(fx["sessions"][0])
+    assert (r["id"], r["agent"], r["acct"]) == ("claude2:" + sid, "claude", "회사")
