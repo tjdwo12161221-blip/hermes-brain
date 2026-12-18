@@ -322,9 +322,9 @@ def test_answer_bad_behavior_400(tmp_path):
     th, _ = ask_bg(p, "aa:1", "Bash", {"command": "ls"})
     qid = wait_until(lambda: p.pending("aa:1"))["id"]
     assert br.answer({"id": qid, "behavior": "maybe"}) == (400, {"ok": False, "error": "behavior 는 allow · deny"})
-    assert br.answer({"id": qid, "text": "글 답"})[0] == 400
+    assert br.answer({"id": qid, "text": "   "})[0] == 400        # 빈 말
     assert p.pending("aa:1") is not None
-    p.answer("aa:1", "deny")
+    assert br.answer({"id": qid, "text": "글 답"})[0] == 200        # 말로 답 (1.4: 펌웨어 · tower 모양) → 거절 + 그 말
     th.join(5)
 
 

@@ -183,3 +183,27 @@ def test_app_ask_state_answer():
     wait_until(lambda: not apps._busy)
     r = b.state()["sessions"][0]
     assert r["state"] == "question" and r["note"] == appask.ERRS["opt"]   # 못 누르면 이유 + 다시 고를 수 있게
+
+
+# ── 펌웨어 · 옛 PC 쪽 (tower) 답 모양 ──
+
+def test_fw_answer_shapes():
+    from hermes.config import Config
+    from hermes.sessions import Brain
+    from tests.test_sessions import Fake
+    a = Fake("claude", rows=[{"id": "1", "title": "t", "state": "done", "text": "답\n▸ 다음: 올려 둬 | 끝", "ask": "",
+                              "age": 0, "next": ["올려 둬", "끝"]}])
+    P = permit.Permits()
+    b = Brain([a], Config({}), spawn=lambda f: f(), permits=P)
+    nid = b.state()["sessions"][0]["req"]["id"]
+    assert b.answer({"id": nid, "text": "올려 둬"})[0] == 200 and a.told == [("1", "올려 둬")]   # 다음 후보 = 말 걸기
+    assert "req" not in b.state()["sessions"][0]
+    a2 = Fake("claude", rows=[{"id": "1", "title": "t", "state": "done", "text": "", "ask": "", "age": 0, "next": ["가", "끝"]}])
+    b2 = Brain([a2], Config({}), spawn=lambda f: f(), permits=P)
+    nid = b2.state()["sessions"][0]["req"]["id"]
+    assert b2.answer({"id": nid, "pc": True})[0] == 200 and "req" not in b2.state()["sessions"][0]   # 「끝」 = 닫기
+    assert b2.answer({"id": "claude:1:zz-1", "pc": True})[1]["error"] == "PC 화면이 없어요"
+    t, out, req = _ask(P, "claude:1")                     # 객관식에 말로 답 → 거절 + 그 말
+    assert b2.answer({"id": req["id"], "text": "둘 다 아니고 3안"})[0] == 200
+    t.join(2)
+    assert out["r"]["behavior"] == "deny" and "둘 다 아니고 3안" in out["r"]["message"]

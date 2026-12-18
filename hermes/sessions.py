@@ -35,6 +35,8 @@ UNKNOWN = ("ready", "")                                # 첫 확인이 끝나기
 MAX_ROWS = 96
 DEV_TITLE_N = 16                                       # 기기 목록 제목 글자 수
 GONE = "이미 끝난 물음이에요"
+NO_PC = "PC 화면이 없어요"
+HIDE_N = 200                                           # 기기가 「PC에서 답하기」 · 「끝」 으로 닫은 물음 id 기억 수
 SET_KEYS, SET_KEY_N, SET_VAL_B = 64, 40, 2048      # 기기 설정: 모두 합쳐 키 수 · 키 길이 · 값 하나 JSON 바이트
 
 
@@ -53,6 +55,7 @@ class Brain:
         self._checking = set()                         # 지금 확인 중인 key (AI 마다 하나만)
         self._lk = threading.Lock()
         self._new_t = -1e9
+        self._hidden = []                              # 기기가 닫은 다음 후보 · PC 앱 질문 id (다시 안 띄움)
 
     def _hook(self, a):
         if self.permits and hasattr(a, "on_turn_end") and a.on_turn_end is None:
@@ -144,9 +147,11 @@ class Brain:
                         r["state"], r["req"] = "question", req
                     elif pend and self.apps:                 # PC 앱 질문 창이 기다림 → 기기에도
                         self._app_req(r, pend)
-                    elif nxt and r.get("state") == "done":   # 답 끝 「▸ 다음:」 후보 → 기기가 골라 /api/tell 로 보냄
+                    elif nxt and r.get("state") == "done":   # 답 끝 「▸ 다음:」 후보 → 기기가 골라 보냄 (/api/tell · /api/answer text)
                         h = hashlib.sha1(json.dumps([r.get("ask"), r.get("text"), nxt], ensure_ascii=False).encode("utf-8"))
-                        r["req"] = {"id": "%s:n-%s" % (r["id"], h.hexdigest()[:6]), "kind": "next", "options": nxt}
+                        nid = "%s:n-%s" % (r["id"], h.hexdigest()[:6])
+                        if nid not in self._hidden:
+                            r["req"] = {"id": nid, "kind": "next", "options": nxt}
                     rows.append(r)
         rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
         rows = rows[:MAX_ROWS]
@@ -163,9 +168,13 @@ class Brain:
             r["state"], r["note"] = "working", appask.BUSY
             return
         qs = ask_qs(pend.get("questions"))
+        rid = "%s:a-%s" % (r["id"], appask.tag(pend["tid"]))
+        if rid in self._hidden:                          # 기기에서 「PC에서 답하기」
+            r["note"] = "PC 앱 질문 창에서 기다려요"
+            return
         if qs:
             r["state"] = "question"
-            r["req"] = {"id": "%s:a-%s" % (r["id"], appask.tag(pend["tid"])), "kind": "ask", "questions": qs, "via": "app"}
+            r["req"] = {"id": rid, "kind": "ask", "questions": qs, "via": "app"}
             if why:
                 r["note"] = why
 
@@ -174,8 +183,8 @@ class Brain:
         pend = a.app_ask(local) if a and self.apps and hasattr(a, "app_ask") else None
         if not pend or appask.tag(pend["tid"]) != t:
             return 409, {"ok": False, "error": GONE}
-        if body.get("behavior") == "deny":
-            return 400, {"ok": False, "error": "PC 앱 질문은 보기를 골라 주세요 (거절은 앱에서)"}
+        if body.get("behavior") == "deny" or (body.get("text") and body.get("answers") is None):
+            return 400, {"ok": False, "error": "PC 앱 질문은 보기를 골라 주세요 (말 · 거절은 PC 앱에서)"}
         err = self.apps.start(sid, local, pend, body.get("answers"))
         if err:
             return 400, {"ok": False, "error": err}
@@ -230,16 +239,38 @@ class Brain:
             self.permits.cancel(sid)                     # 일하는 중이 아니어도 남은 물음은 닫음 (5 분 안 막히게)
         return err
 
+    def _hide(self, qid):
+        with self._lk:
+            if qid not in self._hidden:
+                self._hidden.append(qid)
+                del self._hidden[:-HIDE_N]
+
     def answer(self, body):
-        if body.get("pc"):
-            return 409, {"ok": False, "error": "PC 화면이 없어요"}
+        """기기 답. 펌웨어 · 옛 PC 쪽 (tower) 모양도 받음: 다음 후보 = {"id", "text"}, 「PC에서 답하기」 · 「끝」 = {"id", "pc": true},
+        허락 · 객관식에 말로 답 = {"id", "text"}."""
         qid = str(body.get("id") or "")
         sid, _, tail = qid.rpartition(":")               # 물음 id = "<세션 id>:<6 자>-<번호>"
-        if tail.startswith("a-"):                        # PC 앱 질문 창 (1.4)
-            return self._answer_app(sid, tail[2:], body)
+        pc = bool(body.get("pc"))
+        if tail.startswith("n-") or tail.startswith("a-"):
+            if pc:                                       # 다음 후보 닫기 · PC 앱 질문은 PC 에서
+                self._hide(qid)
+                return 200, {"ok": True, "error": None}
+            if tail.startswith("a-"):                    # PC 앱 질문 창 (1.4)
+                return self._answer_app(sid, tail[2:], body)
+            text = str(body.get("text") or "").strip()
+            if not text:
+                return 400, {"ok": False, "error": "보낼 말이 비었어요"}
+            st, err = self.tell(sid, text[:2000])
+            if err:
+                return 400, {"ok": False, "error": err}
+            self._hide(qid)
+            return 200, {"ok": True, "error": None}
+        if pc:
+            return 409, {"ok": False, "error": NO_PC}
         if not self.permits or not sid or not self.permits.pending(sid):
             return 409, {"ok": False, "error": GONE}
-        err = self.permits.answer(sid, body.get("behavior"), bool(body.get("always")), qid=qid, answers=body.get("answers"))
+        err = self.permits.answer(sid, body.get("behavior"), bool(body.get("always")), qid=qid, answers=body.get("answers"),
+                                  text=body.get("text"))
         if err:
             return (409 if err == GONE else 400), {"ok": False, "error": err}
         return 200, {"ok": True, "error": None}

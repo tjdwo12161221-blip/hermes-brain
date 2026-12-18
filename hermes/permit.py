@@ -34,6 +34,8 @@ BAD_ANS = "답이 보기와 안 맞아요"
 TIMEOUT = "기기에서 5 분 안에 답이 없어 거절했어요"
 DENIED = "기기에서 거절했어요"
 ENDED = "클로드 차례가 끝나 거절했어요"
+SAID = "사용자가 기기에서 보기 대신 말로 답했어요: %s"
+SAY_N = 2000
 FIELD = {"Bash": "command", "PowerShell": "command", "Edit": "file_path", "Write": "file_path",
          "MultiEdit": "file_path", "Read": "file_path", "NotebookEdit": "notebook_path", "WebFetch": "url"}
 
@@ -172,6 +174,8 @@ class Permits:
             return {"behavior": "deny", "message": TIMEOUT}
         if res == "end":
             return {"behavior": "deny", "message": ENDED}
+        if isinstance(res, tuple):                        # 말로 답함
+            return {"behavior": "deny", "message": SAID % res[1]}
         if isinstance(res, dict):                         # 객관식 답
             return {"behavior": "allow", "updatedInput": dict(inp, answers=res)}
         return allow if res == "allow" else {"behavior": "deny", "message": DENIED}
@@ -182,12 +186,18 @@ class Permits:
             q = self._open.get(sid)
             return dict(q["req"]) if q and q["res"] is None else None
 
-    def answer(self, sid, behavior, always=False, qid=None, answers=None):
-        """→ 오류 글 또는 None. qid 를 주면 그 물음일 때만 받음. 객관식은 answers (거절은 behavior deny)."""
+    def answer(self, sid, behavior, always=False, qid=None, answers=None, text=None):
+        """→ 오류 글 또는 None. qid 를 주면 그 물음일 때만 받음. 객관식은 answers (거절은 behavior deny).
+        text = 보기 · 허락 대신 말로 답함 (기기 음성 · 글) → 거절 + 그 말을 AI 에게."""
+        text = str(text or "").strip()[:SAY_N] if behavior is None and answers is None else ""
         with self._cv:
             q = self._open.get(sid)
             if not q or q["res"] is not None or (qid is not None and qid != q["req"]["id"]):
                 return GONE
+            if text:
+                q["res"] = ("say", text)
+                q["ev"].set()
+                return None
             if q["req"].get("kind") == "ask" and behavior != "deny":
                 res = _ask_answers(q["req"]["questions"], answers)
                 if res is None:
