@@ -435,3 +435,134 @@ def test_state_shows_allow_all_and_changes_v(tmp_path):
     box["on"] = True
     b = br.state()
     assert a["allow_all"] is False and b["allow_all"] is True and a["v"] != b["v"]
+
+
+# ── 1.2: 클로드 계정 여럿 · 이름 바꾸기 · 제목 자르기 ──
+from hermes.titles import Titles  # noqa: E402
+
+
+class Acct(Fake):
+    """클로드 계정 어댑터 흉내 (kind = "claude", key = claude · claude2 …)."""
+    kind = "claude"
+
+    def __init__(self, key, name="", **kw):
+        super().__init__(key, **kw)
+        self.label, self.name = "클로드 코드", name
+
+
+def test_rows_agent_is_kind_and_acct_is_account_name(tmp_path):
+    main = Acct("claude", name="메인", rows=[row("1")])
+    work = Acct("claude2", name="회사", rows=[row("2")])
+    side = Acct("claude3", rows=[row("3")])                            # 이름 없음 = key
+    gem = Fake("gemini", rows=[row("4")])
+    br = brain([main, work, side, gem], cfg(tmp_path, claude=True, claude2=True, claude3=True, gemini=True))
+    got = {r["id"]: (r["agent"], r["acct"]) for r in br.state()["sessions"]}
+    assert got == {"claude:1": ("claude", ""), "claude2:2": ("claude", "회사"), "claude3:3": ("claude", "claude3"),
+                   "gemini:4": ("gemini", "")}                          # 기본 계정 = "" (기기는 로고를 agent 로)
+
+
+def test_status_row_has_kind_and_acct(tmp_path):
+    work = Acct("claude2", name="회사", st=("logged_out", "다시 로그인"), rows=[row("1")])
+    br = brain([work], cfg(tmp_path, claude2=True))
+    r = br.state()["sessions"][0]
+    assert (r["id"], r["agent"], r["acct"], r["title"], r["state"]) == ("claude2:_", "claude", "회사", "클로드 코드", "stalled")
+
+
+def test_routing_for_every_account_key(tmp_path):
+    work = Acct("claude2", rows=[row("1", "done")])
+    br = brain([Acct("claude"), work], cfg(tmp_path, claude=True, claude2=True))
+    assert br.tell("claude2:1", "회사 일") == ("sent", None)
+    assert work.told == [("1", "회사 일")]
+    assert br.session("claude2:1", 1)["id"] == "claude2:1"
+    assert br.stop("claude2:1") is None
+    c = cfg(tmp_path, claude=True, claude2=True)
+    c.set("new_agent", "claude2")
+    br = brain([Acct("claude"), work], c)
+    assert br.new("새 일") is None and work.told[-1] == (None, "새 일")
+
+
+def test_device_title_cut_16_with_mark(tmp_path):
+    long16 = "가" * 16
+    a = Fake("aa", rows=[dict(row("1"), title=long16), dict(row("2"), title="나" * 17), dict(row("3"), title="abc")])
+    br = brain([a], cfg(tmp_path, aa=True))
+    got = {r["id"]: r["title"] for r in br.state()["sessions"]}
+    assert got == {"aa:1": long16, "aa:2": "나" * 15 + "…", "aa:3": "abc"}
+    assert all(len(t) <= 16 for t in got.values())
+
+
+def test_rename_shows_on_device_and_changes_v(tmp_path):
+    t = Titles(tmp_path / "titles.json")
+    a = Fake("aa", rows=[row("1"), row("2")])
+    br = brain([a], cfg(tmp_path, aa=True), titles=t)
+    v0 = br.state()["v"]
+    t.set("aa:1", "설계 검토")
+    st = br.state()
+    assert {r["id"]: r["title"] for r in st["sessions"]} == {"aa:1": "설계 검토", "aa:2": "t2"}
+    assert st["v"] != v0                                              # 기기가 바뀐 이름을 다시 그리게
+    t.set("aa:1", "아주 긴 이름을 붙여 본 세션 이름입니다")
+    assert br.state()["sessions"][0]["title"] == "아주 긴 이름을 붙여 본 세…"
+    t.set("aa:1", "")
+    assert {r["id"]: r["title"] for r in br.state()["sessions"]}["aa:1"] == "t1"
+
+
+def test_add_and_drop_agent_while_running(tmp_path):
+    p = Permits()
+    c = cfg(tmp_path, claude=True, claude2=True)
+    br = brain([Acct("claude", rows=[row("1")])], c, permits=p)
+    work = Acct("claude2", name="회사", rows=[row("9", "working")])
+    work.on_turn_end = None
+    br.add_agent(work)
+    assert [r["id"] for r in br.state()["sessions"]] == ["claude2:9", "claude:1"]
+    assert br.tell("claude2:9", "x") == ("queued", None)
+    th, got = ask_bg(p, "claude2:9", "Edit", {"file_path": "a"})
+    wait_until(lambda: p.pending("claude2:9"))
+    work.on_turn_end("9")                                             # 더한 어댑터도 허락 물음 닫기가 이어짐
+    th.join(5)
+    assert got["r"]["behavior"] == "deny"
+    br.drop_agent("claude2")
+    assert [r["id"] for r in br.state()["sessions"]] == ["claude:1"]
+    assert br.tell("claude2:9", "x") == ("error", "없는 세션이에요")
+    br.drop_agent("claude2")                                          # 없는 것 = 그대로
+
+
+def test_titles_store(tmp_path):
+    p = tmp_path / "d" / "titles.json"
+    t = Titles(p)
+    assert t.get("claude:1") == ""
+    t.set("claude:1", "  첫  이름 ")
+    t.set("claude2:2", "둘")
+    assert Titles(p).get("claude:1") == "첫 이름" and Titles(p).all() == {"claude:1": "첫 이름", "claude2:2": "둘"}
+    t.set("claude:1", "")
+    assert "claude:1" not in Titles(p).all()
+    assert not p.with_name("titles.json.tmp").exists()
+    p.write_text("{깨짐", encoding="utf-8")
+    assert Titles(p).all() == {}
+    p.write_text('{"a:1": 3, "a:2": "ok", "a:3": ""}', encoding="utf-8")
+    assert Titles(p).all() == {"a:2": "ok"}
+
+
+def test_titles_store_bounded(tmp_path):
+    from hermes import titles
+    t = Titles(tmp_path / "titles.json")
+    for i in range(titles.MAX + 5):
+        t.set("aa:%d" % i, "n%d" % i)
+    got = Titles(tmp_path / "titles.json").all()
+    assert len(got) == titles.MAX and "aa:0" not in got and got["aa:%d" % (titles.MAX + 4)] == "n%d" % (titles.MAX + 4)
+
+
+def test_state_row_keys_match_fixture(tmp_path):
+    # 가상 기기 · 펌웨어 약속 (tests/fixtures/web_fake.json 의 GET /api/state 줄 모양)
+    import json
+    from pathlib import Path
+    fx = json.loads((Path(__file__).parent / "fixtures" / "web_fake.json").read_text(encoding="utf-8"))["GET /api/state"]
+    work = cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", which=lambda n: r"C:\x\claude.exe",
+                              run=lambda *a: (0, cc.json.dumps({"type": "result", "result": "됨", "session_id": "x"}), ""),
+                              claude_dir=tmp_path / ".claude-work", key="claude2", name="회사")
+    br = brain([work], cfg(tmp_path, claude2=True))
+    sid, _ = work.tell(None, "도면 검토해 줘")
+    wait_until(lambda: br.state()["sessions"][0]["state"] == "done")
+    st = br.state()
+    assert set(st) == set(fx)
+    r = st["sessions"][0]
+    assert set(r) == set(fx["sessions"][0])
+    assert (r["id"], r["agent"], r["acct"]) == ("claude2:" + sid, "claude", "회사")

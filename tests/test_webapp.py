@@ -3,12 +3,14 @@ import json
 import time
 import logging
 import types
+from pathlib import Path
 
 import pytest
 
-from hermes import consent, local, pair, webapp
+from hermes import accounts, consent, local, pair, webapp
 from hermes.config import Config
 from hermes.permit import Permits
+from hermes.titles import Titles
 
 KEY = "k-test-123"
 WEB_KEY = "w-test-key-456"
@@ -22,13 +24,22 @@ class FakeAgent:
 
 
 class FakeClaude(FakeAgent):
-    def __init__(self):
-        super().__init__("claude", "클로드 코드")
-        self.picks, self.limit, self.ok = [], None, True
+    kind = "claude"
+
+    def __init__(self, key="claude", cdir=None, name="", sid="11111111-2222-3333-4444-555555555555"):
+        super().__init__(key, "클로드 코드")
+        self.picks, self.limit, self.ok, self.sid = [], None, True, sid
+        self.cdir, self.name = cdir, name
+
+    def claude_dir(self):
+        return self.cdir
+
+    def auth(self):
+        return "login" if self.cdir and (self.cdir / ".credentials.json").is_file() else "none"
 
     def history(self, limit=40):
         self.limit = limit
-        return [{"id": "11111111-2222-3333-4444-555555555555", "title": "로그인 화면 고치기",
+        return [{"id": self.sid, "title": "로그인 화면 고치기",
                  "cwd": "C:\\work\\shop-app", "mtime": 1700000000, "picked": False, "state": "done", "extra": 1}]
 
     def pick(self, sid, on=True):
@@ -39,11 +50,18 @@ class FakeClaude(FakeAgent):
 
 
 class FakeBrain:
-    def __init__(self, agents):
+    def __init__(self, agents, titles=None):
         self.agents = {a.key: a for a in agents}
+        self.titles = titles
 
     def status(self, key):
         return self.agents[key].st
+
+    def add_agent(self, a):
+        self.agents = dict(self.agents, **{a.key: a})
+
+    def drop_agent(self, key):
+        self.agents = {k: v for k, v in self.agents.items() if k != key}
 
 
 class Ctx:
@@ -80,15 +98,44 @@ class Ctx:
         return [(True, "짝 맞춘 기기 1 대"), (False, "전원 연결 중 절전으로 들어감")]
 
 
+EXE = r"C:\\tools\\claude.exe"
+LOGINS = {".claude": ("main@example.com", "max", None),            # 가짜 계정 (claude auth status 흉내)
+          ".claude-work": ("work@example.com", "team", "2026-12-31T08:00:00.000Z"),
+          ".claude-side": ("side@example.com", "pro", None)}
+
+
+def fake_status(args, cwd, env, timeout, cancel):
+    email, plan, exp = LOGINS[Path(env["CLAUDE_CONFIG_DIR"]).name]
+    return 0, json.dumps({"loggedIn": True, "email": email, "subscriptionType": plan, "loginExpiresAt": exp}), ""
+
+
+def login(d):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / ".credentials.json").write_text("{}", encoding="utf-8")
+    return d
+
+
 @pytest.fixture
 def app(tmp_path):
     cfg = Config(tmp_path / "config.json")
     gdir = tmp_path / "gate"
-    claude = FakeClaude()
-    brain = FakeBrain([claude, FakeAgent("gemini", "제미나이", ("off", "동의 필요")), FakeAgent("echo", "따라 말하기")])
+    home = tmp_path / "home"
+    for n in LOGINS:
+        login(home / n)
+    claude = FakeClaude(cdir=home / ".claude")
+    brain = FakeBrain([claude, FakeAgent("gemini", "제미나이", ("off", "동의 필요")), FakeAgent("echo", "따라 말하기")],
+                      titles=Titles(tmp_path / "titles.json"))
+    made = []
+
+    def make(k):
+        made.append(k)
+        a = cfg.agent(k)
+        return FakeClaude(k, cdir=Path(a["dir"]), name=a["name"], sid="22222222-2222-3333-4444-555555555555")
+    accts = accounts.Accounts(home=home, exe=lambda: EXE, run=fake_status, spawn=lambda f: f(), make=make,
+                              used=lambda k: k == "claude3")         # claude3 = 옛 자료 폴더가 남음
     ctx = Ctx()
     mem = types.SimpleNamespace(allow_all=False)                   # cli.start 처럼 Permits 와 나눠 씀
-    w = webapp.Web(brain, cfg, gdir, ctx, spawn=lambda f: f(), key=WEB_KEY, mem=mem)
+    w = webapp.Web(brain, cfg, gdir, ctx, spawn=lambda f: f(), key=WEB_KEY, mem=mem, accounts=accts)
     perm = Permits(wait_s=0.2, auto=lambda: mem.allow_all)
     s = local.serve(perm, "127.0.0.1", 0, KEY, web=w)
     port = s.server_address[1]
@@ -123,7 +170,7 @@ def app(tmp_path):
 
     ns = type("App", (), {})()
     ns.__dict__.update(call=call, jcall=jcall, cfg=cfg, gdir=gdir, claude=claude, brain=brain, ctx=ctx, web=w,
-                       port=port, permits=perm, origin=origin, mem=mem, good=good)
+                       port=port, permits=perm, origin=origin, mem=mem, good=good, home=home, made=made)
     yield ns
     s.shutdown()
     s.server_close()
@@ -228,11 +275,16 @@ def test_state_shape(app):
     code, d = app.jcall("GET", "/api/web/state")
     assert code == 200
     assert set(d) == {"version", "gate", "agents", "devices", "devices_error", "allow_all", "gemini", "fw",
-                      "crash_count", "update", "doctor", "device"}
+                      "crash_count", "update", "doctor", "device", "new_agent"}
     assert d["device"] is (webapp.WEB_DIR / "device.html").is_file()
     assert d["gate"] == {"host": "192.0.2.10", "port": 47620, "mdns": "hermes-pc"}
+    assert d["new_agent"] == "claude"
     by = {a["key"]: a for a in d["agents"]}
-    assert by["claude"] == {"key": "claude", "label": "클로드 코드", "on": True, "status": "ready", "fix": ""}
+    assert by["claude"] == {"key": "claude", "kind": "claude", "label": "클로드 코드", "name": "", "on": True,
+                            "status": "ready", "fix": "",
+                            "account": {"email": "main@example.com", "plan": "max", "expires": None, "auth": "login",
+                                        "dir": "기본"}}
+    assert by["gemini"]["kind"] == "gemini" and by["gemini"]["account"] is None and by["gemini"]["name"] == ""
     assert by["gemini"]["status"] == "off" and by["gemini"]["fix"] == "동의 필요"
     assert by["echo"]["on"] is False and by["echo"]["status"] == "off"       # 꺼진 AI 는 확인 안 함
     assert [(x["name"], x["seen"]) for x in d["devices"]] == [("책상", added + 5), ("가방", None)]
@@ -345,8 +397,9 @@ def test_unpair(app):
 def test_sessions_and_pick(app):
     code, d = app.jcall("GET", "/api/web/sessions")
     assert code == 200 and app.claude.limit == 40
-    assert d["sessions"] == [{"id": "11111111-2222-3333-4444-555555555555", "title": "로그인 화면 고치기",
-                              "cwd": "C:\\work\\shop-app", "mtime": 1700000000, "picked": False, "state": "done"}]
+    assert d["sessions"] == [{"agent": "claude", "id": "11111111-2222-3333-4444-555555555555", "title": "로그인 화면 고치기",
+                              "cwd": "C:\\work\\shop-app", "mtime": 1700000000, "picked": False, "state": "done",
+                              "name": ""}]
     sid = d["sessions"][0]["id"]
     assert app.jcall("POST", "/api/web/pick", {"id": sid, "on": True}) == (200, {"ok": True})
     assert app.claude.picks == [(sid, True)]
@@ -489,3 +542,205 @@ def test_permit_route_unchanged_with_web(app):
     c.close()
     assert app.call("GET", "/api/web/state", xweb=None, extra={"X-Hermes-Local": KEY})[0] == 403
     assert app.call("GET", "/other", extra={"X-Hermes-Local": KEY})[0] == 404
+
+
+# ── 1.2: 클로드 계정 여럿 · 이름 바꾸기 · 폰 QR ──
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "web_fake.json").read_text(encoding="utf-8"))
+NEW_POSTS = (("account_add", {"dir": "x", "name": "n"}), ("account_remove", {"key": "claude2"}),
+             ("account", {"key": "claude", "name": "n"}), ("agent", {"key": "echo", "on": True}),
+             ("new_agent", {"key": "echo"}), ("rename", {"agent": "claude", "id": "abc", "title": "n"}),
+             ("phone", {}))
+
+
+def add_work(app, name="회사"):
+    code, d = app.jcall("POST", "/api/web/account_add", {"dir": str(app.home / ".claude-work"), "name": name})
+    assert code == 200, d
+    return d["key"]
+
+
+def test_contract_shapes_match_fixture(app):
+    # 응답 칸 이름 = tests/fixtures/web_fake.json (React 화면이 읽는 약속)
+    add_work(app)
+    st = app.jcall("GET", "/api/web/state")[1]
+    fx = FIXTURE["GET /api/web/state"]
+    assert set(st) == set(fx)
+    assert all(set(a) == set(fx["agents"][0]) for a in st["agents"])
+    assert all(set(a["account"]) == set(fx["agents"][0]["account"]) for a in st["agents"] if a["account"])
+    rows = app.jcall("GET", "/api/web/sessions")[1]
+    assert set(rows) == set(FIXTURE["GET /api/web/sessions"])
+    assert rows["sessions"] and all(set(r) == set(FIXTURE["GET /api/web/sessions"]["sessions"][0]) for r in rows["sessions"])
+    acc = app.jcall("GET", "/api/web/accounts")[1]
+    assert set(acc) == set(FIXTURE["GET /api/web/accounts"])
+    assert all(set(x) == set(FIXTURE["GET /api/web/accounts"]["found"][0]) for x in acc["found"])
+    ph = app.jcall("POST", "/api/web/phone", {})[1]
+    assert set(ph) == set(FIXTURE["POST /api/web/phone"])
+
+
+def test_accounts_found_and_add(app):
+    code, d = app.jcall("GET", "/api/web/accounts")
+    assert code == 200 and d["busy"] is False
+    assert [(x["label"], x["email"], x["plan"], x["expires"], x["added"]) for x in d["found"]] == [
+        (".claude", "main@example.com", "max", None, "claude"),
+        (".claude-side", "side@example.com", "pro", None, None),
+        (".claude-work", "work@example.com", "team", 1798704000, None)]
+    assert d["found"][0]["dir"] == str(app.home / ".claude")
+    assert add_work(app) == "claude2"
+    assert app.made == ["claude2"]
+    assert app.cfg.agent("claude2") == {"on": True, "name": "회사", "dir": str(app.home / ".claude-work")}
+    assert "claude2" in app.brain.agents
+    assert {x["label"]: x["added"] for x in app.jcall("GET", "/api/web/accounts")[1]["found"]}[".claude-work"] == "claude2"
+    by = {a["key"]: a for a in app.jcall("GET", "/api/web/state")[1]["agents"]}
+    assert [a["key"] for a in app.jcall("GET", "/api/web/state")[1]["agents"]] == ["claude", "claude2", "gemini", "echo"]
+    assert by["claude2"]["kind"] == "claude" and by["claude2"]["name"] == "회사"
+    assert by["claude2"]["account"] == {"email": "work@example.com", "plan": "team", "expires": 1798704000,
+                                        "auth": "login", "dir": ".claude-work"}
+    code, d = app.jcall("POST", "/api/web/account_add", {"dir": str(app.home / ".claude-work"), "name": "또"})
+    assert code == 409 and d["error"]                                         # 이미 더함
+    code, d = app.jcall("POST", "/api/web/account_add", {"dir": str(app.home / ".claude-side"), "name": ""})
+    assert (code, d["key"]) == (200, "claude4")                                 # claude3 = 옛 자료 폴더 → 건너뜀
+    assert app.cfg.agent("claude4")["name"] == ".claude-side"                   # 이름 없으면 폴더 이름
+
+
+def test_account_add_only_found_folders(app, tmp_path):
+    other = login(tmp_path / "elsewhere" / ".claude-evil")                   # 로그인 파일은 있지만 찾은 목록 밖
+    for body in ({"dir": str(other), "name": "x"}, {"dir": str(app.home / ".claude-none"), "name": "x"},
+                 {"dir": str(app.home / ".claude-work") + "\\..\\..\\elsewhere\\.claude-evil", "name": "x"}):
+        code, d = app.jcall("POST", "/api/web/account_add", body)
+        assert code == 409 and d["error"], body
+    assert app.call("POST", "/api/web/account_add", {"dir": 3, "name": "x"})[0] == 400
+    assert app.call("POST", "/api/web/account_add", {"dir": str(app.home / ".claude-work"), "name": "가" * 21})[0] == 400
+    assert app.made == [] and "claude2" not in app.cfg.get("agents")
+
+
+def test_account_rename_remove_agent_and_new_agent(app):
+    key = add_work(app)
+    assert app.jcall("POST", "/api/web/account", {"key": key, "name": "  일  "}) == (200, {"ok": True})
+    assert app.cfg.agent(key)["name"] == "일" and app.brain.agents[key].name == "일"
+    assert app.jcall("POST", "/api/web/account", {"key": "claude", "name": "메인"}) == (200, {"ok": True})
+    assert app.cfg.agent("claude")["name"] == "메인"
+    assert app.call("POST", "/api/web/account", {"key": "gemini", "name": "x"})[0] == 404
+    assert app.call("POST", "/api/web/account", {"key": key, "name": None})[0] == 400
+    assert app.jcall("POST", "/api/web/new_agent", {"key": key}) == (200, {"ok": True})
+    assert app.cfg.get("new_agent") == key and app.jcall("GET", "/api/web/state")[1]["new_agent"] == key
+    assert app.call("POST", "/api/web/new_agent", {"key": "nope"})[0] == 404
+    assert app.jcall("POST", "/api/web/agent", {"key": key, "on": False}) == (200, {"ok": True})
+    assert app.cfg.agent(key)["on"] is False
+    assert app.call("POST", "/api/web/agent", {"key": "nope", "on": True})[0] == 404
+    assert app.call("POST", "/api/web/agent", {"key": key, "on": "y"})[0] == 400
+    assert app.call("POST", "/api/web/account_remove", {"key": "claude"})[0] == 400   # 기본 계정은 못 뺌
+    assert app.call("POST", "/api/web/account_remove", {"key": "claude9"})[0] == 404
+    assert app.call("POST", "/api/web/account_remove", {"key": "gemini"})[0] == 404
+    assert app.jcall("POST", "/api/web/account_remove", {"key": key}) == (200, {"ok": True})
+    assert key not in app.cfg.get("agents") and key not in app.brain.agents
+    assert app.cfg.get("new_agent") == "claude"                               # 뺀 계정이 새 세션 AI 였으면 기본으로
+
+
+def test_agent_on_gemini_keeps_consent(app):
+    code, d = app.jcall("POST", "/api/web/agent", {"key": "gemini", "on": True})
+    assert code == 400 and d["error"]                                         # 동의 전엔 못 켬
+    assert app.jcall("POST", "/api/web/agent", {"key": "gemini", "on": False}) == (200, {"ok": True})
+    assert app.cfg.agent("gemini") == {"on": False, "consent": False}
+    app.call("POST", "/api/web/gemini", {"on": True, "agree": True})
+    assert app.jcall("POST", "/api/web/agent", {"key": "gemini", "on": True}) == (200, {"ok": True})
+    assert app.cfg.agent("gemini") == {"on": True, "consent": True}
+    assert app.jcall("POST", "/api/web/agent", {"key": "echo", "on": True}) == (200, {"ok": True})
+    assert app.cfg.agent("echo")["on"] is True
+
+
+def test_sessions_all_accounts_with_names(app):
+    key = add_work(app)
+    app.cfg.set_agent("claude3", on=False, name="꺼짐", dir="C:\\x")
+    app.brain.add_agent(FakeClaude("claude3", sid="33333333-2222-3333-4444-555555555555"))
+    assert app.jcall("POST", "/api/web/rename", {"agent": key, "id": "22222222-2222-3333-4444-555555555555",
+                                                 "title": "  설계  검토 "}) == (200, {"ok": True})
+    rows = app.jcall("GET", "/api/web/sessions")[1]["sessions"]
+    assert [(r["agent"], r["id"][:8], r["name"]) for r in rows] == [("claude", "11111111", ""),
+                                                                   (key, "22222222", "설계 검토")]   # 꺼진 계정은 뺌
+    assert app.brain.titles.get(key + ":22222222-2222-3333-4444-555555555555") == "설계 검토"
+    assert app.jcall("POST", "/api/web/rename", {"agent": key, "id": "22222222-2222-3333-4444-555555555555",
+                                                 "title": ""}) == (200, {"ok": True})
+    assert app.jcall("GET", "/api/web/sessions")[1]["sessions"][1]["name"] == ""
+
+
+def test_rename_checks(app):
+    ok = {"agent": "claude", "id": "abc-1", "title": "이름"}
+    assert app.call("POST", "/api/web/rename", ok)[0] == 200
+    assert app.call("POST", "/api/web/rename", dict(ok, agent="nope"))[0] == 404
+    for bad in (dict(ok, id="../x"), dict(ok, id="a:b"), dict(ok, id=""), dict(ok, title=3), dict(ok, id="x" * 81)):
+        assert app.call("POST", "/api/web/rename", bad)[0] == 400, bad
+    assert app.call("POST", "/api/web/rename", dict(ok, title="가" * 41))[0] == 400
+    app.brain.titles = None
+    assert app.call("POST", "/api/web/rename", ok)[0] == 404
+
+
+def test_pick_with_agent(app):
+    key = add_work(app)
+    sid = "22222222-2222-3333-4444-555555555555"
+    assert app.jcall("POST", "/api/web/pick", {"agent": key, "id": sid, "on": True}) == (200, {"ok": True})
+    assert app.brain.agents[key].picks == [(sid, True)] and app.claude.picks == []
+    assert app.jcall("POST", "/api/web/pick", {"id": sid, "on": False}) == (200, {"ok": True})   # 옛 화면 = claude
+    assert app.claude.picks == [(sid, False)]
+    assert app.call("POST", "/api/web/pick", {"agent": "gemini", "id": sid, "on": True})[0] == 404
+    assert app.call("POST", "/api/web/pick", {"agent": 3, "id": sid, "on": True})[0] == 400
+
+
+def test_phone_qr_one_time_code(app, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    seen = []
+    real = webapp.qr_svg
+    monkeypatch.setattr(webapp, "qr_svg", lambda text: seen.append(text) or real(text))
+    code, h, raw = app.call("POST", "/api/web/phone", {})
+    assert code == 200
+    d = json.loads(raw)
+    assert set(d) == {"svg", "expires_s", "hint"} and d["expires_s"] == 60 and d["svg"].startswith("<svg")
+    assert d["hint"] and str(app.port) in d["hint"]
+    prefix = "http://127.0.0.1:%d/open?k=" % app.port
+    assert seen[0].startswith(prefix)
+    one = seen[0][len(prefix):]
+    assert len(one) >= 20 and one != WEB_KEY and WEB_KEY not in seen[0]       # 늘 쓰는 웹 키가 아님
+    assert one.encode() not in raw and one not in caplog.text                  # 코드는 QR 그림 안에만
+    code, h, _ = app.call("GET", "/open?k=" + one, cookie=None, xweb=None, origin=None)
+    assert code == 303 and h["Set-Cookie"].startswith("hermes_web_%d=%s;" % (app.port, WEB_KEY))
+    assert app.call("GET", "/open?k=" + one, cookie=None)[0] == 403              # 한 번만
+    t = [1000.0]
+    app.web.clock = lambda: t[0]
+    app.call("POST", "/api/web/phone", {})
+    two = seen[1][len(prefix):]
+    t[0] += 61
+    assert app.call("GET", "/open?k=" + two, cookie=None)[0] == 403              # 60 초 지남
+    assert app.call("GET", "/open?k=" + WEB_KEY, cookie=None)[0] == 303          # 웹 키는 그대로
+
+
+def test_phone_codes_bounded(app):
+    for _ in range(webapp.PHONE_MAX + 3):
+        app.call("POST", "/api/web/phone", {})
+    assert len(app.web._codes) == webapp.PHONE_MAX
+
+
+def test_new_posts_need_cookie_and_origin(app):
+    for what, body in NEW_POSTS:
+        p = "/api/web/" + what
+        assert app.call("POST", p, body, cookie=None)[0] == 401, what
+        assert app.call("POST", p, body, origin="http://evil.example")[0] == 403, what
+        assert app.call("POST", p, body, xweb=None)[0] == 403, what
+        assert app.call("GET", p)[0] == 404, what
+    assert app.call("GET", "/api/web/accounts", cookie=None)[0] == 401
+    assert app.call("POST", "/api/web/accounts", {})[0] == 404
+    assert app.made == [] and app.web._codes == {}
+
+
+def test_accounts_without_manager(tmp_path):
+    # 계정 관리가 없는 웹앱 (옛 조립) = 빈 목록 · 더하기 안 됨, 상태는 그대로
+    w = webapp.Web(FakeBrain([FakeClaude()]), Config(tmp_path / "c.json"), tmp_path / "g", Ctx(), spawn=lambda f: f())
+    assert w.accounts_list() == {"found": [], "busy": False}
+    assert w.account_add({"dir": "x", "name": ""})[0] == 404
+    a = w.state()["agents"][0]
+    assert a["account"] == {"email": None, "plan": None, "expires": None, "auth": "none", "dir": "기본"}
+
+
+def test_recheck_rescans_accounts(app):
+    app.jcall("GET", "/api/web/accounts")
+    calls = []
+    app.web.accts.run = lambda *a: calls.append(1) or fake_status(*a)
+    assert app.jcall("POST", "/api/web/recheck", {}) == (200, {"ok": True})
+    assert len(calls) == 3

@@ -213,3 +213,40 @@ def test_web_key_open_and_allow_all_in_memory(tmp_path, monkeypatch, capsys):
         assert c.path.read_bytes() == before                           # 설정 파일은 그대로
     finally:
         cli.stop(srv)
+
+
+def test_start_wires_added_claude_account(tmp_path, monkeypatch):
+    """웹앱 계정 더하기 → 진짜 클로드 어댑터 (그 폴더 · 그 key 의 허락 도구) 가 뇌에 붙고 웹 상태 · doctor 에 보임."""
+    from pathlib import Path
+    from hermes import accounts
+    monkeypatch.setenv("HERMES_DATA", str(tmp_path / "data"))
+    home = tmp_path / "home"
+    work = home / ".claude-work"
+    work.mkdir(parents=True)
+    (work / ".credentials.json").write_text("{}", encoding="utf-8")         # 가짜 로그인 파일
+    monkeypatch.setattr(accounts.Path, "home", lambda: home)                 # 진짜 홈 · 진짜 claude 안 부름
+    monkeypatch.setattr(cli, "winsetup", None)                               # doctor 가 PowerShell 안 부름
+    monkeypatch.setattr(accounts, "check", lambda d, exe, run=None: {"email": "work@example.com", "plan": "team",
+                                                                      "expires": None})
+    c = Config()
+    for k in ("claude", "gemini"):
+        c.set_agent(k, on=False)
+    c.set("web_port", 0)
+    gate.init(tmp_path / "data" / "gate", "127.0.0.1", 0)
+    brain, srv = cli.start(c, host="127.0.0.1", port=0)
+    web = srv.closers[0].web
+    try:
+        assert wait_until(lambda: web.accounts_list()["found"])[0]["label"] == ".claude-work"   # 뒤 스레드로 찾음
+        code, d = web.account_add({"dir": str(work), "name": "회사"})
+        assert (code, d["key"]) == (200, "claude2")
+        a = brain.agents["claude2"]
+        assert (a.kind, a.name, a.claude_dir(), a.env()["CLAUDE_CONFIG_DIR"]) == ("claude", "회사", work, str(work))
+        p = a.permit("abc")
+        assert json.loads(Path(p).read_text(encoding="utf-8"))["mcpServers"]["hermes"]["env"]["HERMES_SID"] == "claude2:abc"
+        st = web.state()
+        assert [(x["key"], x["account"]["email"] if x["account"] else None) for x in st["agents"]][:2] == \
+            [("claude", None), ("claude2", "work@example.com")]
+        assert any(t.startswith("claude2:") for _, t in srv.closers[0].web._c("doctor"))
+        assert cli.build_agents(Config())[1].key == "claude2"                  # 다시 켜도 설정에서 붙음
+    finally:
+        cli.stop(srv)

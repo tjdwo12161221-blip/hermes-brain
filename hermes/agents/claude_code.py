@@ -19,6 +19,10 @@ on_turn_end(sid) = 차례가 끝날 때마다 (정상 · 오류 · 시간 초과
   답의 session_id 가 sid 와 다르면 (다른 판에서 갈라짐) 오류로 끝내고 native 는 안 바꿈.
   허락 문 · 권한 모드 · 시간 제한 · 멈추기 · on_turn_end 는 뇌 세션과 같음. 차례 기록 · 대기열 = 따로 picked_runs.json.
   덧막이: 뇌 차례가 아닌데 기록이 20 초 안에 바뀌었거나 PC 차례가 열려 있으면 (PC 창에서 쓰는 중) 안 보냄.
+계정 여럿 (1.2): 어댑터 하나 = 클로드 로그인 폴더 하나. key = "claude" (기본 계정) · "claude2" … (더한 계정).
+  더한 계정 = claude_dir 를 줌 → 자식 claude 에 CLAUDE_CONFIG_DIR=<폴더> + 환경 토큰 (CLAUDE_CODE_OAUTH_TOKEN) 지움
+  (안 지우면 환경 토큰이 폴더 로그인을 조용히 이김). 기본 계정 = 로그인 파일 (.credentials.json) 이 있으면 토큰 지움,
+  없으면 그대로 (토큰만 쓰는 사람). 기록 (claude_history) · 고른 목록도 계정 폴더마다 따로.
 """
 import json
 import logging
@@ -36,6 +40,8 @@ from ..update import IN_BRAIN
 
 log = logging.getLogger("hermes.claude")
 DROP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
+TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+LOGIN_FILE = ".credentials.json"
 HELLO = "안녕이라고 한 단어로만 답해"
 PERMIT_TOOL = "mcp__hermes__permit"
 MCP_TIMEOUT_MS = "330000"
@@ -73,15 +79,17 @@ def parse_result(code, out, err, sid):
 
 
 class ClaudeCodeAgent(Agent):
-    key = "claude"
+    key = "claude"                           # 기본값. 어댑터마다 self.key (계정 여럿)
+    kind = "claude"                          # 기기 · 가상 기기가 로고를 고르는 값 (key 와 달리 늘 "claude")
     label = "클로드 코드"
     caps = {"ask": True, "photo": True}      # ask = 2 차 허락 문
 
     def __init__(self, store, work, timeout=1800, which=shutil.which, run=run_cmd, claude_dir=None,
-                 permit=None, mode=None, on_turn_end=None):
+                 permit=None, mode=None, on_turn_end=None, key="claude", name=""):
+        self.key, self.name = key, name                         # name = 계정 표시 이름 (기본 계정은 "")
         self.work, self.timeout, self.which, self.run = Path(work), timeout, which, run
         self.permit, self.mode, self.on_turn_end = permit, mode, on_turn_end
-        self._cdir = Path(claude_dir) if claude_dir else None   # 시험용 (기본 = CLAUDE_CONFIG_DIR 또는 ~/.claude)
+        self._cdir = Path(claude_dir) if claude_dir else None   # 계정 폴더 (없으면 기본 = CLAUDE_CONFIG_DIR 또는 ~/.claude)
         self.runner = Runner(self.key, store, self._run)
         self.pc = Runner(self.key, Path(store).with_name("picked_runs.json"), self._run)   # 고른 PC 세션에 뇌가 넣은 차례
         self.picked_file = Path(store).with_name("picked.json")
@@ -101,8 +109,24 @@ class ClaudeCodeAgent(Agent):
     def exe(self):
         return find_exe("claude", self.which)
 
+    def _login_file(self):
+        return (self.claude_dir() / LOGIN_FILE).is_file()
+
+    def auth(self):
+        """로그인 방식 → "login" (폴더 로그인 파일) · "token" (기본 계정 + 환경 토큰만) · "none". 파일 내용은 안 읽음."""
+        if self._login_file():
+            return "login"
+        if self._cdir is None and os.environ.get(TOKEN_ENV):
+            return "token"
+        return "none"
+
     def env(self):
         env = {k: v for k, v in os.environ.items() if k not in DROP_ENV}
+        if self._cdir is not None:                       # 계정 폴더 = 그 폴더 로그인만
+            env["CLAUDE_CONFIG_DIR"] = str(self._cdir)
+            env.pop(TOKEN_ENV, None)
+        elif self._login_file():                         # 기본 계정도 로그인 파일이 있으면 그것이 이김
+            env.pop(TOKEN_ENV, None)
         env[IN_BRAIN] = "1"                              # 이 세션 안에서 hermes update 를 막는 표시 (update.run)
         return env
 

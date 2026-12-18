@@ -485,3 +485,68 @@ def test_picked_file_unreadable_keeps_last_list(tmp_path):
     assert [r["id"] for r in a.sessions()] == [PC]
     (tmp_path / "picked.json").unlink()
     assert a.sessions() == []
+
+
+# ── 1.2: 클로드 계정 여럿 (계정 폴더 = CLAUDE_CONFIG_DIR) ──
+TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+
+
+def login(d):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / ".credentials.json").write_text("{}", encoding="utf-8")     # 가짜 로그인 파일 (내용 안 읽음)
+    return d
+
+
+def test_account_agent_key_name_and_env(tmp_path, monkeypatch):
+    monkeypatch.setenv(TOKEN_ENV, "tok-test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    acct = login(tmp_path / ".claude-work")
+    run = FakeRun([(0, ok_json("됨", "x"), ""), (0, ok_json("안녕", "x"), "")])
+    a = cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", which=lambda n: EXE, run=run,
+                           claude_dir=acct, key="claude2", name="회사")
+    assert (a.key, a.kind, a.name, a.label) == ("claude2", "claude", "회사", "클로드 코드")
+    assert cc.ClaudeCodeAgent.key == "claude"                     # 다른 어댑터 (기본 계정) 는 그대로
+    assert a.runner.key == "claude2"
+    a.tell(None, "x")
+    wait_until(lambda: run.calls and a.sessions()[0]["state"] == "done")
+    env = run.calls[0]["env"]
+    assert env["CLAUDE_CONFIG_DIR"] == str(acct)
+    assert TOKEN_ENV not in env and "ANTHROPIC_API_KEY" not in env   # 환경 토큰이 폴더 로그인을 이기지 않게
+    assert a.hello() == (True, "안녕")
+    assert run.calls[1]["env"]["CLAUDE_CONFIG_DIR"] == str(acct) and TOKEN_ENV not in run.calls[1]["env"]
+    assert a.auth() == "login"
+    (acct / ".credentials.json").unlink()
+    assert a.auth() == "none"                                     # 계정 폴더는 토큰을 안 씀
+
+
+def test_main_agent_token_only_when_no_login_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(cc.Path, "home", lambda: tmp_path)
+    monkeypatch.setenv(TOKEN_ENV, "tok-test")
+    a = cc.ClaudeCodeAgent(tmp_path / "s.json", tmp_path / "work", which=lambda n: EXE, run=FakeRun([]))
+    assert a.key == "claude" and a.name == ""
+    assert a.env()[TOKEN_ENV] == "tok-test" and "CLAUDE_CONFIG_DIR" not in a.env()   # 토큰만 쓰는 사람
+    assert a.auth() == "token"
+    login(tmp_path / ".claude")
+    assert TOKEN_ENV not in a.env() and "CLAUDE_CONFIG_DIR" not in a.env()           # 로그인 폴더가 이김
+    assert a.auth() == "login"
+    (tmp_path / ".claude" / ".credentials.json").unlink()
+    monkeypatch.delenv(TOKEN_ENV)
+    assert a.auth() == "none"
+
+
+def test_history_reads_each_account_folder(tmp_path):
+    main = cc.ClaudeCodeAgent(tmp_path / "a" / "s.json", tmp_path / "work", which=lambda n: EXE, run=FakeRun([]),
+                              claude_dir=tmp_path / "claude-home")
+    other = cc.ClaudeCodeAgent(tmp_path / "b" / "s.json", tmp_path / "work", which=lambda n: EXE, run=FakeRun([]),
+                               claude_dir=tmp_path / ".claude-work", key="claude2")
+    pc_log(tmp_path, talk(proj(tmp_path), "개인 질문"))
+    p = tmp_path / ".claude-work" / "projects" / "C--pc-proj" / ("bbbbbbbb-1111-2222-3333-444444444444.jsonl")
+    p.parent.mkdir(parents=True)
+    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in talk(proj(tmp_path), "회사 질문")),
+                 encoding="utf-8")
+    assert [r["title"] for r in main.history()] == ["개인 질문"]
+    assert [r["title"] for r in other.history()] == ["회사 질문"]
+    assert other.pick(PC, True) is False                         # 다른 계정의 세션은 못 고름
+    assert other.pick("bbbbbbbb-1111-2222-3333-444444444444", True) is True
+    assert (tmp_path / "b" / "picked.json").is_file() and not (tmp_path / "a" / "picked.json").exists()

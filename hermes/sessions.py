@@ -8,6 +8,10 @@ AI 의 세션은 늘 보입니다 (동의 전 (off) 만 통째로 숨김). 기�
 허락 문 (2 차, permits = permit.Permits): 기다리는 허락이 있는 줄은 state="question" + req.
 기기는 req.id (물음 id = "<세션 id>:<6 자>-<번호>") 로 /api/answer 를 보냄.
 on_turn_end 가 있는 어댑터 (클로드) 는 차례가 끝나면 그 세션의 남은 물음을 모두 거절 (permits.cancel).
+계정 여럿 (1.2): 줄의 agent = 어댑터 종류 (kind, 클로드 계정은 모두 "claude" — 기기가 로고를 이걸로 고름),
+acct = 계정 표시 이름 (기본 계정 · 다른 AI = ""). id 앞붙임은 어댑터 key 그대로 (claude2:<uuid>).
+기기 제목 = 바꾼 이름 (titles) 또는 원래 제목, 16 자 넘으면 15 자 + "…".
+웹앱이 계정을 더하고 빼면 add_agent · drop_agent (목록을 통째로 바꿔 끼움 → 도는 중인 state 와 안 부딪힘).
 """
 import hashlib
 import json
@@ -16,6 +20,8 @@ import re
 import threading
 import time
 
+from .agents.runner import one_line
+
 log = logging.getLogger("hermes.sessions")
 ORDER = {"question": 0, "stalled": 1, "working": 2, "done": 3}
 ID_RE = re.compile(r"^[A-Za-z0-9_\-:.]{1,90}$")
@@ -23,6 +29,7 @@ STATUS_TTL = 60
 SHOW_STATUS = ("logged_out", "limit")
 UNKNOWN = ("ready", "")                                # 첫 확인이 끝나기 전 = 준비됨으로 봄 (목록이 비지 않게)
 MAX_ROWS = 96
+DEV_TITLE_N = 16                                       # 기기 목록 제목 글자 수
 GONE = "이미 끝난 물음이에요"
 SET_KEYS, SET_KEY_N, SET_VAL_B = 64, 40, 2048      # 기기 설정: 모두 합쳐 키 수 · 키 길이 · 값 하나 JSON 바이트
 
@@ -32,17 +39,31 @@ def _thread(f):
 
 
 class Brain:
-    def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None):
+    def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None, titles=None):
         self.agents = {a.key: a for a in agents}
-        self.cfg, self.clock, self.permits = cfg, clock, permits
+        self.cfg, self.clock, self.permits, self.titles = cfg, clock, permits, titles
         self.spawn = spawn or _thread                  # 상태 확인을 띄우는 법 (시험은 그 자리에서 부름)
         for a in agents:
-            if permits and hasattr(a, "on_turn_end") and a.on_turn_end is None:
-                a.on_turn_end = lambda local, k=a.key: permits.cancel("%s:%s" % (k, local))
+            self._hook(a)
         self._st = {}                                  # key -> (시각, (상태, 한 줄))
         self._checking = set()                         # 지금 확인 중인 key (AI 마다 하나만)
         self._lk = threading.Lock()
         self._new_t = -1e9
+
+    def _hook(self, a):
+        if self.permits and hasattr(a, "on_turn_end") and a.on_turn_end is None:
+            a.on_turn_end = lambda local, k=a.key, p=self.permits: p.cancel("%s:%s" % (k, local))
+
+    def add_agent(self, a):
+        """돌던 중 어댑터 더하기 (웹앱 계정 더하기)."""
+        self._hook(a)
+        with self._lk:
+            self.agents = dict(self.agents, **{a.key: a})
+
+    def drop_agent(self, key):
+        with self._lk:
+            self.agents = {k: v for k, v in self.agents.items() if k != key}
+            self._st.pop(key, None)
 
     def _on(self, key):
         return bool(self.cfg.agent(key).get("on"))
@@ -85,6 +106,10 @@ class Brain:
             return None, None
         return a, local
 
+    def _title(self, sid, title):
+        t = self.titles.get(sid) if self.titles else ""
+        return one_line(t or title, DEV_TITLE_N)
+
     def state(self):
         rows = []
         for key, a in self.agents.items():
@@ -93,9 +118,11 @@ class Brain:
             st, fix = self.status(key)
             if st == "off":                            # 사용자가 아직 안 켬 (제미나이 동의 전)
                 continue
+            kind = getattr(a, "kind", "") or key
+            acct = (getattr(a, "name", "") or key) if key != kind else ""
             if st in SHOW_STATUS:
-                rows.append({"id": key + ":_", "agent": key, "title": a.label, "state": "stalled",
-                             "note": fix or st, "text": "", "ask": "", "age": 0, "since": None})
+                rows.append({"id": key + ":_", "agent": kind, "acct": acct, "title": one_line(a.label, DEV_TITLE_N),
+                             "state": "stalled", "note": fix or st, "text": "", "ask": "", "age": 0, "since": None})
             try:
                 got = a.sessions()
             except Exception:
@@ -104,8 +131,9 @@ class Brain:
             for r in got:
                 r = dict(r)
                 r["id"] = "%s:%s" % (key, r.get("id"))
-                r["agent"] = key
+                r["agent"], r["acct"] = kind, acct
                 if ID_RE.match(r["id"]):
+                    r["title"] = self._title(r["id"], r.get("title"))
                     req = self.permits.pending(r["id"]) if self.permits else None
                     if req:
                         r["state"], r["req"] = "question", req
@@ -114,8 +142,8 @@ class Brain:
         rows = rows[:MAX_ROWS]
         # 물음 id 도 넣음: 같은 세션에 다음 물음이 바로 떠도 v 가 바뀌게
         allow_all = bool(self.permits and self.permits.auto and self.permits.auto())   # 기기가 「다 허용 중」 표시
-        sig = json.dumps([allow_all] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"))
-                                        for r in rows], ensure_ascii=False)
+        sig = json.dumps([allow_all] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),
+                                         r.get("title"), r.get("acct")) for r in rows], ensure_ascii=False)
         return {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
                 "allow_all": allow_all, "sessions": rows}
 

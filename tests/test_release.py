@@ -65,6 +65,14 @@ def test_scan_finds_private(tmp_path):
     assert sorted({n for n, _, _ in found}) == sorted(bad)
 
 
+def test_scan_allows_fake_user_me(tmp_path):
+    # 예시 자료의 가짜 사용자 이름 me (C:\Users\me\…) 는 통과, me 로 시작하는 다른 이름은 걸림
+    (tmp_path / "ok.json").write_text('{"dir": "C:' + '\\\\Users\\\\me\\\\.claude-work"}\n/c/Users' + "/me/x\n",
+                                      encoding="utf-8")
+    (tmp_path / "bad.txt").write_text("C:" + "\\Users\\mega\\x", encoding="utf-8")
+    assert release.scan(tmp_path, ["ok.json", "bad.txt"]) == [("bad.txt", 1, "개인 경로 (…\\Users\\이름)")]
+
+
 def test_scan_extra_words(tmp_path):
     (tmp_path / "a.txt").write_text("hello\nby Hong Gildong\n", encoding="utf-8")
     assert release.scan(tmp_path, ["a.txt"], ["hong gildong", ""]) == [("a.txt", 2, "개인 낱말")]

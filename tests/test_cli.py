@@ -86,3 +86,38 @@ def test_kill_children_on_exit_never_raises(monkeypatch):
 
     monkeypatch.setattr(winjob.ctypes, "WinDLL", boom, raising=False)
     assert winjob.kill_children_on_exit() is False
+
+
+# ── 1.2: 클로드 계정 여럿 ──
+import json  # noqa: E402
+
+from hermes import cli  # noqa: E402
+from hermes.config import Config  # noqa: E402
+
+
+def test_build_agents_adds_accounts(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_DATA", str(tmp_path))
+    c = Config()
+    c.set_agent("claude", name="메인")
+    c.set_agent("claude3", on=True, name="부업", dir=str(tmp_path / ".claude-side"))
+    c.set_agent("claude2", on=False, name="회사", dir=str(tmp_path / ".claude-work"))
+    made = []
+    ags = cli.build_agents(c, lambda key: made.append(key) or ("쓰개", key))
+    assert [a.key for a in ags] == ["claude", "claude2", "claude3", "gemini", "echo"]
+    main, work = ags[0], ags[1]
+    assert (main.name, main.permit, main._cdir) == ("메인", ("쓰개", "claude"), None)   # 기본 계정 = 기본 폴더
+    assert (work.kind, work.name, work.claude_dir(), work.permit) == \
+        ("claude", "회사", tmp_path / ".claude-work", ("쓰개", "claude2"))
+    assert work.runner.store == tmp_path / "agents" / "claude2" / "sessions.json"
+    assert made == ["claude", "claude2", "claude3"]
+    assert [a.key for a in cli.build_agents(c)][:3] == ["claude", "claude2", "claude3"]   # doctor · setup (허락 문 없음)
+    assert cli.build_agents(c)[1].permit is None
+
+
+def test_permit_writer_per_account(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_DATA", str(tmp_path))
+    w = cli.permit_writer("http://127.0.0.1:1", "k")
+    p1, p2 = w("claude")("abc"), w("claude2")("abc")
+    assert p1 != p2 and p1.parent == p2.parent == tmp_path / "permit"
+    sid = lambda p: json.loads(p.read_text(encoding="utf-8"))["mcpServers"]["hermes"]["env"]["HERMES_SID"]
+    assert (sid(p1), sid(p2)) == ("claude:abc", "claude2:abc")     # 뇌 전체 id = 그 계정 key 로 (허락 물음이 그 줄에 뜸)

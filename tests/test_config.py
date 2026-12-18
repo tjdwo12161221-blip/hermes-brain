@@ -145,3 +145,17 @@ def test_broken_file_while_running_keeps_last_good(tmp_path):
 def test_no_allow_all_in_defaults():
     # 「다 허용」 은 뇌 메모리에만 (설정 파일로 켜지지 않게)
     assert "allow_all" not in config.DEFAULTS
+
+
+def test_account_agents_and_del_agent(tmp_path):
+    # 더한 클로드 계정 = agents.claude2 … {on, name, dir}. 없는 키 = 기본값 (옛 설정 파일 그대로)
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({"agents": {"claude2": {"on": True, "name": "회사", "dir": "C:\\x\\.claude-work"}}}),
+                 encoding="utf-8")
+    c = config.Config(p)
+    assert c.agent("claude") == {"on": True}
+    assert c.agent("claude2") == {"on": True, "name": "회사", "dir": "C:\\x\\.claude-work"}
+    c.del_agent("claude2")
+    assert config.Config(p).agent("claude2") == {} and "claude2" not in json.loads(p.read_text(encoding="utf-8"))["agents"]
+    c.del_agent("claude9")                                 # 없는 것 = 그대로
+    assert config.Config(p).agent("gemini") == {"on": True, "consent": False}

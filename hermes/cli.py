@@ -26,11 +26,13 @@ import types
 import webbrowser
 from pathlib import Path
 
-from . import __version__, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update, webapp, winjob, winsetup
+from . import (__version__, accounts, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update,
+               webapp, winjob, winsetup)
 from .agents.claude_code import ClaudeCodeAgent
 from .agents.echo import EchoAgent
 from .agents.gemini_agy import GeminiAgyAgent
 from .sessions import Brain
+from .titles import Titles
 
 REPO_PLUGINS = Path(__file__).resolve().parent.parent / "plugins"
 QR_S = 60
@@ -39,11 +41,19 @@ UPDATE_EVERY_S = 6 * 3600               # 웹앱 「새 판 있음」 다시 보
 log = logging.getLogger("hermes.cli")
 
 
+def claude_agent(cfg, key="claude", permit_cfg=None):
+    """클로드 계정 하나의 어댑터. key = "claude" (기본 계정 = 기본 폴더) · "claude2" … (설정의 dir 폴더).
+    permit_cfg = 어댑터 key → 허락 도구 설정 파일 쓰개 (permit_writer), 없으면 허락 문 없음."""
+    a = cfg.agent(key)
+    return ClaudeCodeAgent(config.agent_store(key), config.work_dir(), timeout=int(cfg.get("turn_timeout_s") or 1800),
+                           permit=permit_cfg(key) if permit_cfg else None, mode=cfg.get("claude_mode"), key=key,
+                           claude_dir=None if key == "claude" else a.get("dir"), name=str(a.get("name") or ""))
+
+
 def build_agents(cfg, permit_cfg=None):
     t = int(cfg.get("turn_timeout_s") or 1800)
     work = config.work_dir()
-    return [
-        ClaudeCodeAgent(config.agent_store("claude"), work, timeout=t, permit=permit_cfg, mode=cfg.get("claude_mode")),
+    return [claude_agent(cfg, k, permit_cfg) for k in ["claude"] + accounts.account_keys(cfg)] + [
         GeminiAgyAgent(config.agent_store("gemini"), work, consent=lambda: bool(cfg.agent("gemini").get("consent")), timeout=t),
         EchoAgent(config.agent_store("echo")),
     ]
@@ -57,18 +67,21 @@ def quiet_python():
 
 
 def permit_writer(url, key):
-    """클로드 어댑터 안 id → 그 세션 전용 허락 도구 설정 파일 경로 (클로드 --mcp-config 에 넘김)."""
+    """어댑터 key (claude · claude2 …) → (어댑터 안 id → 그 세션 전용 허락 도구 설정 파일 경로, 클로드 --mcp-config 에 넘김)."""
     d = config.data_dir() / "permit"
     d.mkdir(parents=True, exist_ok=True)
     py = quiet_python()
 
-    def write(sid):
-        p = d / ("%s.json" % sid.replace(":", "_"))
-        config.write_atomic(p, json.dumps({"mcpServers": {"hermes": {
-            "command": py, "args": ["-I", "-m", "hermes.permit_mcp"],   # -I = 작업 폴더 · PYTHONPATH 무시
-            "env": {"HERMES_LOCAL_URL": url, "HERMES_LOCAL_KEY": key, "HERMES_SID": "claude:" + sid}}}}))
-        return p
-    return write
+    def for_agent(agent):
+        def write(sid):
+            name = sid if agent == "claude" else "%s_%s" % (agent, sid)
+            p = d / ("%s.json" % name.replace(":", "_"))
+            config.write_atomic(p, json.dumps({"mcpServers": {"hermes": {
+                "command": py, "args": ["-I", "-m", "hermes.permit_mcp"],   # -I = 작업 폴더 · PYTHONPATH 무시
+                "env": {"HERMES_LOCAL_URL": url, "HERMES_LOCAL_KEY": key, "HERMES_SID": "%s:%s" % (agent, sid)}}}}))
+            return p
+        return write
+    return for_agent
 
 
 def gate_host(cfg):
@@ -100,8 +113,9 @@ def start(cfg, host=None, port=None):
     key = secrets.token_urlsafe(24)
     loc = local.serve(permits, "127.0.0.1", int(cfg.get("web_port")), key)
     url = "http://127.0.0.1:%d" % loc.server_address[1]
-    agents = build_agents(cfg, permit_writer(url, key))
-    brain = Brain(agents, cfg, permits=permits)
+    writer = permit_writer(url, key)
+    agents = build_agents(cfg, writer)
+    brain = Brain(agents, cfg, permits=permits, titles=Titles(config.data_dir() / "titles.json"))
     plugins.load([REPO_PLUGINS, config.data_dir() / "plugins"], brain)
     gdir, data = config.gate_dir(), config.data_dir()
     gate.ensure_keys(gdir)
@@ -120,8 +134,10 @@ def start(cfg, host=None, port=None):
         host=lambda: addr[0], port=lambda: addr[1], mdns=mdns.host_name, fingerprint=lambda: gate.fingerprint(gdir),
         seen=srv.seen_copy, fw=lambda: devfw.fw_summary(data / "fw"), crash_count=lambda: devfw.crash_count(data / "crash"),
         update=update_watch(srv.stop_ev),
-        doctor=lambda: setup.doctor(cfg, agents, gdir=gdir, data=data, ws=winsetup, lan=addr[:2])),
-        key=web_key, mem=mem)
+        doctor=lambda: setup.doctor(cfg, list(brain.agents.values()), gdir=gdir, data=data, ws=winsetup, lan=addr[:2])),
+        key=web_key, mem=mem, accounts=accounts.Accounts(           # 웹앱 계정 더하기 · 빼기
+            make=lambda k: claude_agent(cfg, k, writer), used=lambda k: config.agent_store(k).parent.exists(),
+            extra=lambda: [a.claude_dir() for a in brain.agents.values() if hasattr(a, "claude_dir")]))
     config.write_atomic(data / "web.key", web_key)    # hermes open 이 읽음
     ip = srv.server_address[0]
     if not ip.startswith("127.") and ip != "0.0.0.0":

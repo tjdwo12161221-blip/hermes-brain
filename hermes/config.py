@@ -21,7 +21,7 @@ DEFAULTS = {
     "turn_timeout_s": 1800,         # 차례 하나 최대 30 분
     "claude_mode": None,            # None = PC 클로드 허락 설정 따름. 시험 때만 "default"
     "agents": {
-        "claude": {"on": True},
+        "claude": {"on": True},     # 기본 계정 (기본 폴더). 더한 클로드 계정 = claude2 · claude3 … {on, name, dir}
         "gemini": {"on": True, "consent": False},
         "echo": {"on": False},      # 시험용
     },
@@ -151,3 +151,10 @@ class Config:
             self._fresh(force=True)
             self.data["agents"].setdefault(key, {}).update(kw)
             self._save()
+
+    def del_agent(self, key: str) -> None:
+        """더한 계정 빼기 (없으면 그대로)."""
+        with self._lk:
+            self._fresh(force=True)
+            if self.data["agents"].pop(key, None) is not None:
+                self._save()
