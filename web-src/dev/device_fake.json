@@ -86,16 +86,40 @@
       "kind": "ask",
       "questions": [
         {
-          "header": "어느 안으로 갈까요?",
+          "q": "어느 안으로 갈까요?",
+          "header": "안",
+          "multi": false,
           "options": [
             {
-              "label": "1안"
+              "label": "1안",
+              "desc": "기둥 그대로"
             },
             {
-              "label": "2안"
+              "label": "2안",
+              "desc": "기둥 옮김"
             },
             {
-              "label": "둘 다"
+              "label": "둘 다",
+              "desc": "둘 다 그려 봄"
+            }
+          ]
+        },
+        {
+          "q": "같이 볼 도면은?",
+          "header": "도면",
+          "multi": true,
+          "options": [
+            {
+              "label": "평면",
+              "desc": ""
+            },
+            {
+              "label": "입면",
+              "desc": ""
+            },
+            {
+              "label": "단면",
+              "desc": ""
             }
           ]
         }
@@ -171,5 +195,36 @@
         "slots": []
       }
     ]
+  },
+  "doc": {
+    "_설명": "답 속 파일 장면: 세션 claude:aaa 의 끝난 답 (경로 두 개, 원문 글자 그대로)",
+    "sid": "claude:aaa",
+    "answer": "보고서 정리했어요.\n\n- `C:\\Work\\1218\\외벽 검토 (최종).pdf`\n- [배치도](C:/Work/1218/site.html)\n\n둘 다 봐 줘요."
+  },
+  "GET /api/view": {
+    "_설명": "path 별 응답 (?path=...). status 가 있으면 그 코드 + {error}. 쪽 그림 (/api/view/page) 은 가짜 뇌가 pages 크기대로 그림",
+    "C:\\Work\\1218\\외벽 검토 (최종).pdf": {
+      "id": "v1",
+      "name": "외벽 검토 (최종).pdf",
+      "kind": "pdf",
+      "pages": [
+        {
+          "w": 595,
+          "h": 842
+        },
+        {
+          "w": 595,
+          "h": 842
+        },
+        {
+          "w": 842,
+          "h": 595
+        }
+      ]
+    },
+    "C:/Work/1218/site.html": {
+      "status": 503,
+      "error": "엣지가 없어 HTML 을 못 그림"
+    }
   }
 }

@@ -240,7 +240,7 @@ def test_committed_device_js_only_brain_api():
     # 1.3 약속: 새 세션 (/api/new) 없음 · 녹음 · 사진 · 말 · 게임 경로 · 옛 X-Hermes 머리말은 감싸기에서 지움 (다른 곳에서 안 붙임)
     assert set(bd.BRAIN_API) == {"/api/state", "/api/session", "/api/settings", "/api/tell", "/api/stop", "/api/answer",
                                  "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
-                                 "/api/rec", "/api/games", "/api/games/rom", "/api/games/file"}
+                                 "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page"}
     assert "/api/new" not in js and 'h.delete("X-Hermes")' in js
     assert not re.search(r'"X-Hermes"\s*[:\]]', js) and js.count('"X-Hermes"') == 1
     # 이진 본문 (말 · 사진 · 녹음 조각 · 세이브) 은 제 Content-Type 그대로: json 은 본문이 있고 Content-Type 이 없을 때만
@@ -316,7 +316,8 @@ def test_committed_device_bridge():
     # React 와 기기 사이 다리 하나: window.HermesDevice (HV · HV_* 와 안 겹침)
     js = _files()["device.js"]
     assert js.count("window.HermesDevice = Object.freeze({") == 1
-    for k in ("snapshot()", "subscribe(fn)", "select(id)", "send: hdSend", "answer: hdAnswer", "cancel()", "logo(kind)"):
+    for k in ("snapshot()", "subscribe(fn)", "select(id)", "send: hdSend", "answer: hdAnswer", "cancel()", "logo(kind)",
+              "files(text)", "open: hdOpen", "view: hdView()"):
         assert k in js, k
     # tabs = 세션만 (select("") = 새 세션 없음) · 세션이 없으면 보내기 = nosession · 앱 칸이면 옆 칸 = 마지막 세션
     assert "select(id) { if (id) hvGo(hdStr(id)) }" in js
@@ -324,7 +325,7 @@ def test_committed_device_bridge():
     assert 'window.dispatchEvent(new Event("hermesdevice"))' in js
     assert not re.search(r"\b(HV|HV_\w+)\s*=\s*window\.HermesDevice", js)
     src = (WEB.parent.parent / "web-src" / "src" / "device-ui" / "bridge.ts").read_text(encoding="utf-8")
-    for k in ("snapshot", "subscribe", "select", "send", "answer", "cancel", "logo"):
+    for k in ("snapshot", "subscribe", "select", "send", "answer", "cancel", "logo", "files", "open"):
         assert re.search(r"\b%s\(" % k, src), k
     ui = WEB.parent.parent / "web-src" / "src" / "device-ui"
     tabs = (ui / "session-tabs.tsx").read_text(encoding="utf-8")
@@ -360,3 +361,31 @@ def test_committed_device_css_no_clash_with_ui():
     # 기기 CSS 의 클래스 중 Tailwind 와 겹치는 건 "group" 하나 (Tailwind 는 :where(.group) 안 꼴로만 씀 → 모양 없음)
     assert dcls & ucls <= {"group"}
     assert not re.search(r"(^|[},])\s*\.group\s*\{", ui.read_text(encoding="utf-8"))
+
+
+def test_committed_device_doc_viewer():
+    # 1.4 답 속 파일 뷰어: 기기 화면은 뇌가 그린 쪽 그림 (JPEG) 만 받아 보여 줌 (iframe · 브라우저 PDF 뷰어 금지 = 실물과 같음)
+    js = _files()["device.js"]
+    for k in ("const DOC_RX = ", "function docFiles(text)", "function docOpen(sid, f)", "async function docLoad(c)",
+              "function pdfDraw(c, view)", "function pdfMove(c, dx, dy)", "function pdfZoom(c, ax, ay)"):
+        assert k in js, k
+    assert "/api/view?sid=" in js and "/api/view/page?id=" in js
+    assert "<iframe" not in js and "<embed" not in js and "application/pdf" not in js
+    assert re.search(r"\[360, 720, 1080\]", js)
+    # 경로 찾기: 백틱 · 링크 · 슬래시 · UNC 를 원문 글자 그대로, 겹친 것 하나로
+    rx = re.compile(re.search(r"const DOC_RX = /(.+?)/gi;", js).group(1), re.I)
+    text = "봐요 `C:\\Work\\a b (1).pdf` · [안](C:/Work/site.HTML) · \\\\nas\\공유\\x.png · C:\\Work\\a b (1).pdf · C:\\x.docx"
+    assert [m.group(0) for m in rx.finditer(text)] == ["C:\\Work\\a b (1).pdf", "C:/Work/site.HTML", "\\\\nas\\공유\\x.png", "C:\\Work\\a b (1).pdf"]
+    ui = WEB.parent.parent / "web-src" / "src" / "device-ui" / "chat" / "file-list.tsx"
+    src = ui.read_text(encoding="utf-8")
+    assert '@/components/ui/item"' in src and '@/components/ui/spinner"' in src and '@/components/ui/alert"' in src
+    assert "device()?.open(sid, f.path)" in src
+
+
+def test_committed_device_ask_answers():
+    # 1.4 객관식 (AskUserQuestion): 세션 칸 · 옆 칸 모두 질문을 하나씩 받아 다 답하면 /api/answer {id, answers: {질문 글: 보기}} 한 번
+    # (뇌는 모든 질문의 답을 한꺼번에 받음 · /api/tell 로 보내면 물음이 안 풀림). 여러 고르기 = 「, 」 로 이음
+    js = _files()["device.js"]
+    assert "queueSend({ r, body: { id: r.id, answers: Object.assign({}, A.ans) }" in js
+    assert 'A.ans[q.q] = ' in js and '.join(", ")' in js
+    assert 'toast("질문에 먼저 답해 줘 (선택지)")' in js

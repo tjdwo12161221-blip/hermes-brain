@@ -3,10 +3,12 @@ import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Message, MessageContent, MessageGroup } from "@/components/ui/message"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
+import { device, type DeviceView } from "../bridge"
 import type { Turn } from "../feed"
+import { FileList } from "./file-list"
 
 // 대화 목록 = shadcn.io Message (내 말 align="end" · AI 말 start). 말풍선은 작은 Bubble 하나 (shadcn.io bubble 부품 자리).
-// 받는 것: 차례 · 일하는 중 · 멈춤 글.
+// 받는 것: 차례 · 일하는 중 · 멈춤 글 · 기기 뷰어 상태 (답 속 파일 줄 = FileList).
 
 function Bubble({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: boolean; children: string }) {
   return (
@@ -42,12 +44,14 @@ export function MessageList({
   working,
   stalled,
   loading,
+  view,
 }: {
   sid: string
   turns: Turn[]
   working: boolean
   stalled: string | null
   loading: boolean
+  view: DeviceView | null
 }) {
   const box = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
@@ -100,6 +104,7 @@ export function MessageList({
             <MessageGroup key={i}>
               {t.me ? <Say me>{t.me}</Say> : null}
               {t.answer ? <Say>{t.answer}</Say> : t.mid ? <Say wait>{t.mid}</Say> : null}
+              {t.raw ? <FileList sid={sid} files={device()?.files(t.raw) ?? []} view={view} /> : null}
             </MessageGroup>
           ))}
           {working ? (
