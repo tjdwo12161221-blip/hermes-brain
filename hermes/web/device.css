@@ -698,7 +698,7 @@ html, body { background: #f5f5f7 }
 #scr .mu.v2 .muhd { flex-direction: row; align-items: center; gap: 12px; padding: 16px 18px 10px; border-bottom: 0 }
 #scr .mu.v2 .muav { display: none }
 #scr .mu.v2 .mun { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.5px }
-#scr .mu.v2 .must { margin: 0 0 0 auto; padding: 5px 11px; border-radius: 14px; background: var(--cell); font-size: 15px; font-weight: 600; color: var(--tx2); max-width: 190px; white-space: nowrap; overflow: hidden }
+#scr .mu.v2 .must { flex: none; margin: 0 0 0 auto; padding: 5px 11px; border-radius: 14px; background: var(--cell); font-size: 15px; font-weight: 600; color: var(--tx2); max-width: 190px; white-space: nowrap; overflow: hidden }
 #scr .mu.v2 .must i { flex: none; width: 8px; height: 8px }
 #scr .mu.v2 .mufeed { padding: 16px 14px 4px; -webkit-mask-image: linear-gradient(transparent 0, #000 18px); mask-image: linear-gradient(transparent 0, #000 18px) }
 #scr .mu.v2 .muempty { padding-top: 70px; font-size: 19px; line-height: 1.6 }
