@@ -207,6 +207,20 @@
     "expires_s": 60,
     "name": "새 기기"
   },
+  "POST /api/web/stt_key": {
+    "ok": true,
+    "stt": {
+      "key": "set",
+      "model": "gemini-flash-latest"
+    }
+  },
+  "POST /api/web/stt_check": {
+    "ok": true,
+    "error": ""
+  },
+  "POST /api/web/games_open": {
+    "ok": true
+  },
   "GET /api/state": {
     "v": "fake0001",
     "now": 1765500000.0,
