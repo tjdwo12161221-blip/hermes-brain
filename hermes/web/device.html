@@ -1,11 +1,11 @@
 <!doctype html>
-<!-- tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 정본 sha256 9369f1d5ae7e -->
+<!-- tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 시안 sha256 8248d4a56e56 -->
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
 <title>Hermes 가상 기기</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/web/device.css">
@@ -13,18 +13,22 @@
 </head>
 <body>
 <p id="locked" hidden>터미널에서 hermes open 으로 여세요</p>
+  <header><h1>Hermes</h1><span class="p2-tag">가상 기기</span><span id="p2-conn" class="p2-pill">…</span></header>
+  <div class="p2-wrap">
+    <div class="p2-stage">
+      <div class="p2-devbox" id="p2-devbox">
 <div id="dev">
-  <div id="win" class="abs"><div id="scrwrap" class="abs"><div id="camLayer"></div><div id="scr"></div><div id="txtLayer" hidden><div class="txbar"><div class="txto" id="txtTo"></div><div class="txrow"><input id="txtIn" type="text" maxlength="2000" autocomplete="off" enterkeyhint="send" aria-label="보낼 글"><button id="txtGo" type="button">보내기</button></div><div class="txhint">Enter 보내기 · Esc 닫기</div></div></div></div></div>
+  <div id="win" class="abs"><div id="scrwrap" class="abs"><div id="camLayer"></div><div id="scr"></div></div></div>
   <div id="padwell" class="abs"></div><div id="pad" class="abs"><div id="padHi" class="abs"></div><div id="padc" class="abs"></div></div>
   <div id="holes"></div>
   <div id="well" class="abs"></div>
-  <div id="kEsc" class="abs cap"><i></i><b>바로</b></div>
-  <div id="kVoice" class="abs cap"><i></i><b>Esc</b></div>
+  <div id="kEsc" class="abs cap"><i></i><b>화면</b></div>
+  <div id="kVoice" class="abs cap"><i></i><b>전환</b></div>
   <div id="kL1" class="abs"><i></i></div>
   <div id="l1a" class="abs l1hit"></div><div id="l1b" class="abs l1hit"></div>
 </div>
 <div id="below"><span></span><br><a href="#" id="calopen">크기 맞추기</a></div>
-<div id="start"><b>Hermes</b><span>한 번 눌러서 시작<br>(소리 · 화면 켜 두기 · L1 = 글로 말하기)</span></div>
+<div id="start"><b>Hermes</b><span>한 번 눌러서 시작<br>(소리 · 화면 켜 두기)</span></div>
 <div id="cal">
   <p>신용카드 (보통 크기) 를 화면에 세로로 대고<br>파란 칸이 카드와 딱 맞을 때까지 조절</p>
   <div id="card">카드</div>
@@ -32,5 +36,25 @@
   <p id="cv"></p>
   <div class="row2"><button id="cc">취소</button><button id="co" class="ok">맞음</button></div>
 </div>
+</div>
+      <button type="button" class="p2-talk" id="p2-talk"><i></i><span>글로 말하기</span></button>
+      <div class="p2-note" id="p2-note"></div>
+      <div class="p2-card p2-legend p2-fold"><div class="p2-cap p2-fh">키<i class="p2-chev"></i></div><ul>
+        <li><b>화면 (위 키)</b><span>화면 끄기 · 켜기</span><em><kbd>Esc</kbd></em></li>
+        <li><b>전환 (아래 키)</b><span>세션 칸 ↔ 설정 · 보내기 취소</span><em><kbd>Tab</kbd></em></li>
+        <li><b>좌우</b><span>세션 칸 넘기기 (맨 앞 = 새 세션)</span><em><kbd>←</kbd><kbd>→</kbd></em></li>
+        <li><b>위아래 · 가운데</b><span>허락 · 선택지 고르기 · 보내기</span><em><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd></em></li>
+        <li><b>가운데 길게</b><span>일하는 세션 멈추기</span><em><kbd>H</kbd></em></li>
+        <li><b>L1</b><span>글로 말하기 (위의 큰 단추와 같음)</span><em><kbd>L</kbd></em></li>
+      </ul></div>
+    </div>
+    <div class="p2-side">
+      <div class="p2-card p2-panel">
+        <div class="p2-phead"><h2 id="p2-ph">새 세션</h2><div class="p2-seg" id="p2-seg"></div></div>
+        <div class="p2-chat" id="p2-chat"></div>
+        <form class="p2-send" id="p2-f"><textarea id="p2-t" placeholder="새 세션에 맡길 일" maxlength="2000"></textarea><button id="p2-sb" aria-label="보내기">↑</button></form>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

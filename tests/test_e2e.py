@@ -198,6 +198,9 @@ def test_web_key_open_and_allow_all_in_memory(tmp_path, monkeypatch, capsys):
         assert cli.main(["open"]) == 0
         assert opened == ["http://127.0.0.1:%d/open?k=%s" % (wport, key)]
         assert key not in capsys.readouterr().out                     # 키 든 주소는 화면에 안 찍음
+        assert cli.main(["open", "--url"]) == 0                       # 폰용: 달라고 할 때만 찍고 브라우저는 안 엶
+        assert len(opened) == 1
+        assert ("http://127.0.0.1:%d/open?k=%s" % (wport, key)) in capsys.readouterr().out
         code, setc = web("GET", "/open?k=" + key)
         assert code == 303
         cookie = setc.split(";")[0]

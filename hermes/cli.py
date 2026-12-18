@@ -7,7 +7,8 @@
   hermes devices            짝 맞춘 기기
   hermes run                뇌 켜기. 끄기 = Ctrl+C
   hermes open               PC 웹앱 열기 (상태 · 기기 더하기 · 세션 고르기 · 허락)
-  hermes update             새 판으로 (태그 단위 · 기기 펌웨어도 같이)
+  hermes open --url         웹앱 키 든 주소만 찍기 (SSH 포트 전달로 폰에서 열 때, 남에게 보이지 않게)
+  hermes update            새 판으로 (태그 단위 · 기기 펌웨어도 같이)
   hermes fw-fetch           기기 펌웨어 새 판만 받기
   hermes gemini on|off      제미나이 「묻지 않고 실행」 동의
   hermes echo on|off        시험용 따라 말하기 AI 켜고 끄기
@@ -232,7 +233,12 @@ def main(argv=None):
         except OSError:
             print("웹 키가 없어요 → 뇌를 다시 켜세요 (hermes run)")
             return 1
-        webbrowser.open("http://127.0.0.1:%d/open?k=%s" % (port, k))    # 키 든 주소는 화면 · 로그에 안 찍음
+        url = "http://127.0.0.1:%d/open?k=%s" % (port, k)
+        if "--url" in argv[1:]:                                       # 폰 (SSH 포트 전달) 용: 본인이 달라고 할 때만 찍음
+            print("이 주소를 폰 브라우저에 붙여 넣으세요 (남에게 보이지 않게 · 뇌를 다시 켜면 바뀜):")
+            print(url)
+            return 0
+        webbrowser.open(url)                                          # 키 든 주소는 화면 · 로그에 안 찍음
         print("웹앱: http://127.0.0.1:%d/" % port)
         return 0
     if cmd == "pair":
