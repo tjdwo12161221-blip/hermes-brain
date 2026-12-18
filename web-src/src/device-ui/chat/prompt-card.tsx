@@ -6,7 +6,7 @@ import { Suggestion, Suggestions } from "./suggestions"
 
 // 세션이 묻는 것. 누르면 기기와 같은 길 (3 초 보내기 막대 → 전환 키 · 취소 단추로 되돌림).
 //  perm = shadcn.io confirmation 꼴 (Item + 단추): 도구 · 까닭 · 할 일 + 거부 · 항상 허용 · 허용
-//  ask  = 질문 Item + suggestion 칩 (선택지)
+//  ask  = 질문 Item + suggestion 칩 (선택지). 질문이 여럿이면 기기가 하나씩 (head 「· 1/2」), 여럿 고르기 = ☐ 칩 + 「다 골랐어」
 //  next = suggestion 칩만 (세션 답 끝 「▸ 다음:」 후보), 글 칸 바로 위
 
 function pick(p: DevicePrompt, i: number) {
@@ -67,6 +67,7 @@ function Question({ prompt }: { prompt: DevicePrompt }) {
       </ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle>{prompt.head || "질문"}</ItemTitle>
+        {prompt.desc ? <ItemDescription>{prompt.desc}</ItemDescription> : null}
       </ItemContent>
       <div className="basis-full min-w-0">
         <Choices prompt={prompt} label={prompt.head || "선택지"} />

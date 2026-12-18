@@ -30,6 +30,20 @@ export type DevicePrompt = {
   options: string[]
 }
 
+/** 답 속 파일 (AI 답의 Windows 경로 중 PDF · HTML · 그림). path = 답 원문 글자 그대로. */
+export type DocFile = { path: string; name: string; kind: "pdf" | "html" | "img" }
+
+/** 기기 화면에 열린 파일 뷰어 (뇌가 그린 쪽 그림을 받아 보여 줌). state: load = 그리는 중 · ok · err */
+export type DeviceView = {
+  sid: string
+  path: string
+  name: string
+  state: "load" | "ok" | "err"
+  error: string
+  page: number
+  pages: number
+}
+
 /** 기기의 3 초 보내기 막대 (전환 키 · cancel() 로 취소). until = 보내는 시각 (ms). */
 export type DevicePending = { sid: string; label: string; until: number }
 
@@ -40,6 +54,7 @@ export type DeviceSnap = {
   prompt: DevicePrompt | null
   pending: DevicePending | null
   talk: number // L1 · 키보드 L 을 짧게 누를 때마다 +1 (글 입력칸으로)
+  view: DeviceView | null
 }
 
 export type SendResult = { ok: boolean; error?: string } // error: empty · nosession · gone · perm
@@ -53,6 +68,8 @@ export interface HermesDevice {
   answer(sid: string, rid: string, index: number): boolean
   cancel(): boolean
   logo(kind: string): string
+  files(text: string): DocFile[] // 답 원문 → 파일 (기기 세션 칸과 같은 규칙)
+  open(sid: string, path: string): boolean // 기기 화면에 뷰어 열기 (그 세션 칸으로 가서)
 }
 
 declare global {
@@ -61,7 +78,7 @@ declare global {
   }
 }
 
-const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0 }
+const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0, view: null }
 
 export function device(): HermesDevice | null {
   return window.HermesDevice ?? null

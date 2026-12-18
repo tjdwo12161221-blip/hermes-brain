@@ -38,6 +38,7 @@ export function SidePanel() {
             working={tab?.state === "working"}
             stalled={tab?.state === "stalled" ? tab.note || "멈춤" : null}
             loading={loading}
+            view={snap.view}
           />
         </div>
         {prompt ? <PromptCard prompt={prompt} /> : null}

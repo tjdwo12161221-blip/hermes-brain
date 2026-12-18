@@ -37,7 +37,7 @@ OUT = ROOT / "hermes" / "web"
 MADE = "tools/build_device.py 로 만든 파일, 손으로 고치지 말 것"
 BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/stop", "/api/answer",
              "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec",
-             "/api/games", "/api/games/rom", "/api/games/file")
+             "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page")
 LOCKED = "터미널에서 hermes open 으로 여세요"
 LOGOS = ("claude", "gemini")
 # 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패. 뇌와의 연결 = 「뇌」, 그 밖 = PC
@@ -425,7 +425,7 @@ const recItem = blank, fileBox = blank, musRowText = () => "", recLeave = none, 
 const SKIN = { rec: "vm", game: "star", cam: "star", gal: "star" }, DRAFT_APP = {}, ACCT_T = {}, USAGE_OLD = 600;
 const demoData = none, demoKaRead = none, usageWant = none, lstSpec = () => ({ title: "", rows: [] });
 const musOpen = none, musView = none, musRoll = none, musClick = none, musLong = none, musPad = none;
-const qrLoop = none, multiSend = none, qrSendSess = none, panelAct = none, pdfMove = none, pdfZoom = none;
+const qrLoop = none, multiSend = none, qrSendSess = none, panelAct = none;
 const qrItems = nothing, multiItems = nothing, panelOps = nothing;
 const ugColor = () => "", ugNow = none, resetText = () => "", ringSvg = () => "";
 const imgEl = blank, avatar = blank, chatFeed = blank, mailHead = blank, qrMock = blank;
@@ -498,8 +498,9 @@ function hvTell(sid, text, spoken) {
   const s = find(sid);
   if (!s) { edge(); toast("세션이 목록에서 빠짐"); return { ok: false, error: "gone" } }
   const O = spoken ? MUSE.opts(s) : null, no = O ? matchNo(text) : null, o = no ? O.list[no - 1] : null;
-  if (o && o.act === "text") { MUSE.pick(s, o); return { ok: true } }
+  if (o && (o.act === "text" || (o.act === "opt" && !/^[☐☑]/.test(o.t)))) { MUSE.pick(s, o); return { ok: true } }
   if (s.req && s.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); return { ok: false, error: "perm" } }
+  if (s.req && s.req.kind === "ask" && MUSE.opts(s)) { edge(); toast("질문에 먼저 답해 줘 (선택지)"); return { ok: false, error: "perm" } }
   MUSE.sent(); queueSend({ tell: true, sid: s.id, text, stay: true, msg: "보냄 · " + text });
   return { ok: true };
 }
@@ -553,9 +554,88 @@ function recAct(c, it) {
   if (it.act === "retry") return queueSend({ rec: c.id, act: "retry", now: true, home: true, msg: "다시 받아 적는 중" });
   queueSend({ rec: c.id, act: "done", home: true, msg: "녹음 카드 치움" });
 }
+// 답 속 파일 (1.4): AI 답 (끝난 글) 의 Windows 경로 (드라이브 · \\서버) 중 PDF · HTML · 그림. 경로는 원문 글자 그대로 뇌에 보냄.
+// 뷰어 = 뇌가 그린 쪽 그림 (JPEG) 만 받아 보여 줌 — 실물 기기와 같음 (브라우저 PDF 뷰어 · iframe 안 씀)
+const DOC_RX = /(?<![A-Za-z0-9_])(?:[A-Za-z]:[\\/]|\\\\)[^\n\r\t"`<>|*?:]*?\.(?:pdf|html|htm|png|jpeg|jpg)(?![A-Za-z0-9_])/gi;
+const DOC_ERR = { 404: "답에 나온 파일이 아니거나 없음", 413: "파일이 너무 큼", 415: "볼 수 없는 종류", 503: "그리기 실패" };
+const DOCI = new Map();
+function docKind(p) { const e = (String(p).match(/\.(\w+)$/) || ["", ""])[1].toLowerCase(); return e === "pdf" ? "pdf" : e === "html" || e === "htm" ? "html" : "img" }
+function docFiles(text) {
+  const out = [];
+  for (const m of String(text || "").matchAll(DOC_RX)) {
+    const p = m[0]; if (!out.some(f => f.path === p)) out.push({ path: p, name: p.split(/[\\/]/).pop(), kind: docKind(p) });
+  }
+  return out;
+}
+function docFree(keep) { DOCI.forEach((e, k) => { if (!keep || !k.startsWith(keep + "#")) { if (e.url) URL.revokeObjectURL(e.url); DOCI.delete(k) } }) }
+function docOpen(sid, f) {
+  const c = { v: "pdf", sid, path: f.path, name: f.name, kind: f.kind, st: "load", err: "", why: "", id: "", pages: [], p: 0, z: 1, x: 0, y: 0 };
+  docFree(); stack.push(c); tick(); draw(); hdNotify(); docLoad(c); return c;
+}
+async function docLoad(c) {
+  let j = null, code = -1;
+  try {
+    const r = await fetch("/api/view?sid=" + encodeURIComponent(c.sid) + "&path=" + encodeURIComponent(c.path), { cache: "no-store" });
+    code = r.status; j = await r.json().catch(() => null);
+  } catch (e) {}
+  if (code === 200 && j && j.id && Array.isArray(j.pages) && j.pages.length) Object.assign(c, { st: "ok", id: String(j.id), pages: j.pages, name: j.name || c.name, kind: j.kind || c.kind });
+  else Object.assign(c, { st: "err", err: DOC_ERR[code] || (code < 0 ? "뇌에 못 붙음" : "못 열었어요"), why: String((j && j.error) || "") });
+  if (cur() === c) draw(); hdNotify();
+}
+function docW(c) { const n = (c.vw || 360) * c.z; return n <= 360 ? 360 : n <= 720 ? 720 : 1080 }
+function docImg(c, p, w) {
+  const k = c.id + "#" + (p + 1) + "#" + w; let e = DOCI.get(k); if (e) return e;
+  e = { img: new Image(), ok: false, bad: false, url: "" }; e.img.alt = ""; e.img.draggable = false; DOCI.set(k, e);
+  fetch("/api/view/page?id=" + encodeURIComponent(c.id) + "&n=" + (p + 1) + "&w=" + w)
+    .then(r => r.ok ? r.blob() : Promise.reject(r.status))
+    .then(b => { if (DOCI.get(k) !== e) return; e.url = URL.createObjectURL(b); e.img.src = e.url; return e.img.decode().catch(() => {}) })
+    .then(() => { if (DOCI.get(k) !== e) return; e.ok = true; const x = cur(); if (x.v === "pdf" && x.id === c.id && x.p === p) draw() })
+    .catch(() => { e.bad = true; const x = cur(); if (x.v === "pdf" && x.id === c.id && x.p === p) draw() });
+  return e;
+}
+function pdfDraw(c, view) {
+  const hd = el("div", "mh"); hd.appendChild(el("span", "dot app doc " + c.kind)); hd.appendChild(el("span", "mt", c.name));
+  if (c.z > 1) hd.appendChild(el("span", "mw", c.z + "×")); view.appendChild(hd);
+  const box = el("div", "pdfv"); box.style.top = hd.offsetHeight + "px"; view.appendChild(box);
+  if (c.st !== "ok") {
+    const m = el("div", "calm");
+    if (c.st === "load") { m.appendChild(el("b", null, "그리는 중…")); m.appendChild(el("span", null, c.kind === "html" ? "HTML 은 몇 초 걸려요" : "PC 에서 쪽 그림을 만드는 중")) }
+    else { m.appendChild(el("b", null, c.err)); if (c.why) m.appendChild(el("span", null, c.why)) }
+    box.appendChild(m); return [["Esc", "닫기"]];
+  }
+  const n = c.pages.length; c.p = Math.max(0, Math.min(n - 1, c.p));
+  const pg = c.pages[c.p] || {}, vw = box.clientWidth, vh = box.clientHeight, PW = vw * c.z, PH = PW * (+pg.h || 1.414) / (+pg.w || 1);
+  Object.assign(c, { vw, vh, PW, PH }); c.x = Math.max(0, Math.min(c.x || 0, PW - vw)); c.y = Math.max(0, Math.min(c.y || 0, Math.max(0, PH - vh)));
+  const oy = PH < vh ? (vh - PH) / 2 : 0, w = docW(c), e = docImg(c, c.p, w);
+  const shown = e.ok ? e : [360, 720, 1080].map(x => DOCI.get(c.id + "#" + (c.p + 1) + "#" + x)).find(x => x && x.ok);
+  const sheet = shown ? shown.img : el("div", "pgwait", e.bad ? "쪽 그림을 못 받음" : "받는 중…");
+  sheet.classList.add("pg"); sheet.style.width = PW + "px"; sheet.style.height = PH + "px"; sheet.style.transform = "translate(" + (-c.x) + "px," + (oy - c.y) + "px)"; box.appendChild(sheet);
+  box.appendChild(el("div", "pgno", (c.p + 1) + " / " + n + " 쪽"));
+  [c.p + 1, c.p - 1].forEach(q => { if (q >= 0 && q < n) docImg(c, q, w) });                 // 앞뒤 쪽 미리
+  return c.z > 1 ? [["방향", "이동"], ["가운데", "원래 크기"], ["Esc", "닫기"]] : [["좌우", "쪽"], ["가운데", "2 배"], ["Esc", "닫기"]];
+}
+function pdfMove(c, dx, dy) {
+  if (c.st !== "ok") { edge(); return }
+  const n = c.pages.length, st = 90, maxY = Math.max(0, (c.PH || 0) - (c.vh || 0));
+  const flip = d => { const p = c.p + d; if (p < 0 || p >= n) { edge(); return } c.p = p; c.x = 0; c.y = d < 0 ? 1e9 : 0; tick(); draw() };
+  if (c.z === 1) {
+    if (dx) return flip(dx);
+    if ((dy < 0 && c.y <= 0) || (dy > 0 && c.y >= maxY)) return flip(dy);
+    c.y = Math.max(0, Math.min(maxY, c.y + dy * st)); tick(); draw(); return;
+  }
+  const nx = Math.max(0, Math.min(c.PW - c.vw, c.x + dx * st)), ny = Math.max(0, Math.min(maxY, c.y + dy * st));
+  if (nx === c.x && ny === c.y) { c.nb = (c.nb || 0) + 1; edge(); return }      // 확대 중 끝 = 닫지 않음 (왼쪽 끝 → 뒤로 가지 않게)
+  c.x = nx; c.y = ny; tick(); draw();
+}
+function pdfZoom(c, ax, ay) {
+  if (c.st !== "ok") { edge(); return }
+  const z2 = c.z === 1 ? 2 : 1, r = z2 / c.z, vw = c.vw || 360, vh = c.vh || 500, oy = c.PH < vh ? (vh - c.PH) / 2 : 0;
+  const px = ax == null ? vw / 2 : ax, py = ay == null ? vh / 2 : ay;
+  c.x = z2 === 1 ? 0 : (c.x + px) * r - px; c.y = (c.y - oy + py) * r - py; c.z = z2; tick(); draw();
+}
 const MUSE = (() => {
   const PURPLE = "#af52de", GREEN = "#34c759", ORANGE = "#ff9f0a", RED = "#ff3b30", BLUE = "#0a84ff", FEED_N = 3;
-  const M = { off: 0, osid: undefined, osel: 0, open: {}, sig: {}, at: {}, busy: {}, sent: {} };
+  const M = { off: 0, osid: undefined, osel: 0, fsel: -1, fkey: "", open: {}, sig: {}, at: {}, busy: {}, sent: {}, ask: null };
   const here = () => !game && stack.length === 1 && stack[0].v === "home" && tabNow().k === "muse";
   const sess = () => { const T = tabNow(); return T && T.k === "muse" && T.sid ? find(T.sid) || null : null };
   const isLong = a => a.length > 90 || a.split("\n").length > 3;
@@ -589,25 +669,57 @@ const MUSE = (() => {
     const f = feeds[s.id], F = f && f.feed && f.feed.length ? f.feed : (s.ask || s.text ? [{ me: s.ask || "", items: s.text ? [{ t: s.text, final: s.state !== "working" }] : [] }] : []);
     return F.slice().reverse().map(t => {
       const its = (t.items || []).filter(x => x && x.t), fin = its.filter(x => x.final), mid = its.filter(x => !x.final);
-      return { me: plain(t.me), a: plain(fin.map(x => x.t).join("\n\n")), mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
+      const raw = fin.map(x => x.t).join("\n\n");
+      return { me: plain(t.me), a: plain(raw), raw, mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
     });
+  }
+  // 마지막 답의 파일 (고른 줄은 목록이 바뀌면 풀림)
+  function files(s) {
+    const L = turns(s), e = L[L.length - 1], F = e && e.raw ? docFiles(e.raw) : [], k = (s ? s.id : "") + "|" + F.map(f => f.path).join("|");
+    if (M.fkey !== k) { M.fkey = k; M.fsel = -1 }
+    if (M.fsel >= F.length) M.fsel = F.length - 1;
+    return F;
   }
   function opts(s) {
     const r = s && s.req; if (!r || M.sent[r.id]) return null;
     if (r.kind === "perm") return { head: "해도 돼?", list: [{ t: "허용", act: "allow" }].concat(r.always ? [{ t: "항상 허용 · " + r.always, act: "always" }] : [], [{ t: "거부", act: "deny" }]) };
-    const q = r.kind === "ask" && r.questions ? r.questions[0] : null, L = q ? (q.options || []).map(o => o.label) : (r.options || []);
-    return L.length ? { head: q ? q.header || q.q || "질문" : "▸ 다음", list: L.map(t => ({ t: String(t), act: "text" })) } : null;
+    if (r.kind === "ask") {                      // 객관식: 질문을 하나씩 → 다 답하면 /api/answer {id, answers: {질문 글: 보기}} 한 번
+      const A = askOf(r), q = A && r.questions[A.qi]; if (!q || !(q.options || []).length) return null;
+      const n = r.questions.length, last = A.qi + 1 >= n;
+      const list = q.options.map((o, i) => ({ t: (q.multi ? (A.multi.has(i) ? "☑ " : "☐ ") : "") + String(o.label), act: "opt", i }));
+      if (q.multi) list.push({ t: "다 골랐어" + (A.multi.size ? " (" + A.multi.size + ")" : ""), act: "multiDone" });
+      return { head: (q.header || q.q || "질문") + (n > 1 ? " · " + (A.qi + 1) + "/" + n : ""), desc: q.header && q.q !== q.header ? String(q.q || "") : "",
+               list, go: q.multi ? "고르기" : last ? "보내기" : "다음" };
+    }
+    const L = r.options || [];
+    return L.length ? { head: "▸ 다음", list: L.map(t => ({ t: String(t), act: "text" })) } : null;
+  }
+  function askOf(r) {
+    if (!Array.isArray(r.questions) || !r.questions.length) return null;
+    if (!M.ask || M.ask.rid !== r.id) M.ask = { rid: r.id, qi: 0, ans: {}, multi: new Set() };
+    return M.ask;
   }
   function pick(s, it) {
-    const r = s.req; M.sent[r.id] = 1; M.osel = 0; M.off = 0;
+    const r = s.req;
+    if (it.act === "opt" || it.act === "multiDone") {
+      const A = askOf(r), q = A && r.questions[A.qi]; if (!q) return;
+      if (it.act === "opt" && q.multi) { A.multi.has(it.i) ? A.multi.delete(it.i) : A.multi.add(it.i); tick(); draw(); hdNotify(); return }
+      if (it.act === "multiDone" && !A.multi.size) { edge(); return }
+      A.ans[q.q] = it.act === "opt" ? String(q.options[it.i].label) : [...A.multi].sort((a, b) => a - b).map(i => String(q.options[i].label)).join(", ");
+      if (A.qi + 1 < r.questions.length) { A.qi++; A.multi = new Set(); M.osel = 0; tick(); draw(); hdNotify(); return }
+      M.sent[r.id] = 1; M.osel = 0; M.off = 0;
+      queueSend({ r, body: { id: r.id, answers: Object.assign({}, A.ans) }, sid: s.id, stay: true, msg: "보냄 · " + Object.values(A.ans).join(" / ") });
+      return;
+    }
+    M.sent[r.id] = 1; M.osel = 0; M.off = 0;
     if (it.act === "text") { queueSend({ tell: true, sid: s.id, text: it.t, rid: r.id, stay: true, msg: "보냄 · " + it.t }); return }
     queueSend({ r, body: { id: r.id, behavior: it.act === "deny" ? "deny" : "allow", always: it.act === "always" }, sid: s.id, stay: true,
                 msg: it.act === "deny" ? "거부함" : it.act === "always" ? "항상 허용함" : "허용함" });
   }
-  function unsent(p) { const id = p && (p.rid || (p.body && p.body.id)); if (id) delete M.sent[id] }
+  function unsent(p) { const id = p && (p.rid || (p.body && p.body.id)); if (id) { delete M.sent[id]; if (M.ask && M.ask.rid === id) M.ask = null } }
   function view(v, hint) {
     const T = tabNow(), s = sess(), [txt, col] = stateText(s);
-    if (M.osid !== T.sid) { M.osid = T.sid; M.off = 0; M.osel = 0 }
+    if (M.osid !== T.sid) { M.osid = T.sid; M.off = 0; M.osel = 0; M.fsel = -1 }
     const box = el("div", "mu v2"), hd = el("div", "muhd"), av = el("div", "muav hvai ai-" + T.ai);
     av.appendChild(hvLogoEl(T)); hd.appendChild(av); hd.appendChild(el("div", "mun", T.n));
     const st = el("div", "must"); st.appendChild(el("i")); st.appendChild(document.createTextNode(txt)); hd.appendChild(st);
@@ -615,13 +727,17 @@ const MUSE = (() => {
     const b2 = el("div", "mu2"); box.appendChild(b2);
     const fd = el("div", "mufeed feed"); b2.appendChild(fd);
     if (s) want(s);
-    const L = turns(s), O = opts(s), working = !!s && s.state === "working";
+    const L = turns(s), O = opts(s), F = files(s), working = !!s && s.state === "working";
     if (!L.length && !O && !working) box.classList.add("hvempty");
     L.forEach((t, i) => {
       const last = i === L.length - 1, key = s.id + ":" + L.length;
       if (t.me) fd.appendChild(el("div", "me", t.me));
       if (t.a) { const fold = isLong(t.a) && !(last && M.open[key]); const b = el("div", "md" + (fold ? (last ? " fold" : " fold old") : ""), t.a); if (last) b.id = "muLast"; fd.appendChild(b) }
       else if (t.mid) fd.appendChild(el("div", "md", t.mid));
+    });
+    F.forEach((f, i) => {
+      const r = el("div", "hvfile" + (i === M.fsel ? " sel" : "")); r.appendChild(el("b", "fk " + f.kind, f.kind === "img" ? "IMG" : f.kind.toUpperCase()));
+      r.appendChild(el("span", null, f.name)); fd.appendChild(r);
     });
     if (working) { const b = el("div", "md hvtyping"), ph = -(Date.now() % 1200); for (let k = 0; k < 3; k++) { const d = el("i"); d.style.animationDelay = (ph + k * 160) + "ms"; b.appendChild(d) } fd.appendChild(b) }
     if (s && s.state === "stalled") fd.appendChild(el("div", "md err", s.note || "멈춤"));
@@ -631,21 +747,32 @@ const MUSE = (() => {
       if (r.kind === "perm") { const c = el("div", "hvcard"); c.appendChild(el("div", "ct", (r.tool || "도구") + " 허락 요청")); c.appendChild(el("div", "cx", r.desc || r.tool || "")); if (r.why) c.appendChild(el("div", "ca", r.why)); b2.appendChild(c) }
       M.osel = Math.max(0, Math.min(O.list.length - 1, M.osel));
       const ob = el("div", "hvopts"); ob.appendChild(el("div", "hvoh", O.head));
-      O.list.forEach((o, i) => { const x = el("div", "hvopt" + (i === M.osel ? " sel" : "")); x.appendChild(el("b", null, String(i + 1))); x.appendChild(el("span", null, o.t)); ob.appendChild(x) });
+      O.list.forEach((o, i) => { const x = el("div", "hvopt" + (i === M.osel && M.fsel < 0 ? " sel" : "")); x.appendChild(el("b", null, String(i + 1))); x.appendChild(el("span", null, o.t)); ob.appendChild(x) });
       b2.appendChild(ob); fd.scrollTop = fd.scrollHeight;
-      hint(["위아래", "고르기"], ["가운데", "보내기"]);
-    } else hint(["L1", "누른 채 말하기"], ["좌우", "칸"]);
+      hint(["위아래", "고르기"], ["가운데", M.fsel >= 0 ? "열기" : O.go || "보내기"]);
+    } else if (M.fsel >= 0) hint(["위아래", "고르기"], ["가운데", "열기"]);
+    else hint(["L1", "누른 채 말하기"], ["좌우", "칸"]);
   }
   function roll(d) {
-    const s = sess(), O = opts(s);
-    if (O) { const n = M.osel + d; if (n < 0 || n >= O.list.length) { edge(); return true } M.osel = n; tick(); draw(); return true }
+    const s = sess(), O = opts(s), F = files(s), nf = F.length;
+    // 파일 줄은 선택지 위: 위로 가면 선택지 → 파일 줄, 아래로 가면 파일 줄 → 선택지
+    if (O) {
+      if (M.fsel >= 0) { const n = M.fsel + d; if (n < 0) { edge(); return true } if (n >= nf) { M.fsel = -1; M.osel = 0 } else M.fsel = n; tick(); draw(); return true }
+      const n = M.osel + d; if (n < 0 && nf) { M.fsel = nf - 1; tick(); draw(); return true }
+      if (n < 0 || n >= O.list.length) { edge(); return true } M.osel = n; tick(); draw(); return true;
+    }
+    if (nf && (M.fsel >= 0 || (d > 0 && !M.off))) {
+      const n = M.fsel + d; if (n >= nf) { edge(); return true }
+      M.fsel = n; tick(); draw(); return true;                  // 맨 위 줄에서 더 위 = 고르기 풀림 (그다음부터 대화 올려 보기)
+    }
     const fd = document.querySelector("#scr .mufeed"); if (!fd) { edge(); return true }
     const max = Math.max(0, fd.scrollHeight - fd.clientHeight), off = Math.max(0, Math.min(max, M.off - d * 90));
     if (off === M.off) { edge(); return true }
     M.off = off; fd.scrollTop = max - off; tick(); return true;
   }
   function click() {
-    const s = sess(), O = opts(s);
+    const s = sess(), O = opts(s), F = files(s);
+    if (s && M.fsel >= 0 && F[M.fsel]) { tick(); docOpen(s.id, F[M.fsel]); return true }
     if (O) { tick(); pick(s, O.list[Math.max(0, Math.min(O.list.length - 1, M.osel))]); return true }
     const L = turns(s), e = L[L.length - 1], key = s ? s.id + ":" + L.length : "";
     if (e && e.a && isLong(e.a)) { M.open[key] = !M.open[key]; M.off = 0; tick(); draw(); return true }
@@ -657,7 +784,7 @@ const MUSE = (() => {
     edge(); return true;
   }
   function sent() { M.off = 0 }
-  return { here, view, roll, click, hold, talk: () => false, led: () => null, turns, opts, pick, unsent, sent, stateText };
+  return { here, view, roll, click, hold, talk: () => false, led: () => null, turns, opts, files, pick, unsent, sent, stateText };
 })();
 '''
 
@@ -703,6 +830,9 @@ layout = function () {
   box.style.height = Math.round(BODY.h * k + 64) + "px";
   dev.style.left = ((W - CONTENT_W * k) / 2 - CONTENT_X0 * k) + "px"; dev.style.top = "52px";
 };
+// 뷰어가 열려 있으면 화면 키 = 닫기 (전환 키도 닫기 = 다른 쌓인 화면과 같음). 화면 끄기는 닫은 뒤
+const hvScreen1 = hvScreen;
+hvScreen = function (off) { if (!off && !sleeping && !game && cur().v === "pdf") { esc(); return } hvScreen1(off) };
 const hvCancel0 = cancelSend;
 cancelSend = function () { const p = pendingSend; hvCancel0(); MUSE.unsent(p) };
 function hvSeenTick() {
@@ -727,11 +857,21 @@ function hdSnap() {
                note: hdStr(x.note), text: hdStr(x.text), ask: hdStr(x.ask), unseen: !!hvUnseen(t.sid) };
     }),
     current: sid,
-    prompt: O && r ? { sid, rid: hdStr(r.id), kind: hdStr(r.kind), head: hdStr(O.head), tool: hdStr(r.tool), desc: hdStr(r.desc), why: hdStr(r.why),
+    prompt: O && r ? { sid, rid: hdStr(r.id), kind: hdStr(r.kind), head: hdStr(O.head), tool: hdStr(r.tool), desc: hdStr(O.desc || r.desc), why: hdStr(r.why),
                        options: O.list.map(o => hdStr(o.t)) } : null,
     pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0 } : null,
     talk: HD.talk,
+    view: hdView(),
   };
+}
+function hdView() {
+  const c = stack.find(x => x.v === "pdf");
+  return c ? { sid: hdStr(c.sid), path: hdStr(c.path), name: hdStr(c.name), state: c.st, error: hdStr(c.err), page: c.p + 1, pages: c.pages.length } : null;
+}
+function hdOpen(sid, path) {
+  const s = find(hdStr(sid)), p = hdStr(path), f = docFiles(p)[0];
+  if (!s || game || !f || f.path !== p) { edge(); return false }
+  input(); if (tabNow().sid !== s.id) hvGo(s.id); stack = [stack[0]]; docOpen(s.id, f); return true;
 }
 function hdNotify() {
   const s = hdSnap(), k = JSON.stringify(s);
@@ -760,7 +900,37 @@ window.HermesDevice = Object.freeze({
   answer: hdAnswer,
   cancel() { if (!pendingSend) return false; cancelSend(); return true },
   logo(kind) { return HV_LOGO[kind] || "" },
+  files(text) { return docFiles(text).map(f => Object.assign({}, f)) },
+  open: hdOpen,
 });
+// 뷰어 손가락: 끌어서 이동 · 옆으로 밀면 쪽 넘김 (원래 크기) · 두 번 탭 = 2 배. 화면 배율 (기기 크기 · 글자 크기) 을 나눠 화면 px 로
+(() => {
+  const scr = $("scr"); let g = null, tap = { t: 0, x: 0, y: 0 }, raf = 0;
+  const pdf = () => { const c = cur(); return c.v === "pdf" && c.st === "ok" && !game ? c : null };
+  const kOf = () => (scr.getBoundingClientRect().width / scr.offsetWidth) || 1;
+  scr.addEventListener("pointerdown", e => {
+    const c = pdf(), box = e.target.closest && e.target.closest(".pdfv"); if (!c || !box) return;
+    const k = kOf(), r = box.getBoundingClientRect();
+    g = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: c.x, cy: c.y, k, bx: (e.clientX - r.left) / k, by: (e.clientY - r.top) / k, moved: false };
+    try { scr.setPointerCapture(e.pointerId) } catch (x) {}
+  });
+  scr.addEventListener("pointermove", e => {
+    if (!g || e.pointerId !== g.id) return; const c = pdf(); if (!c) { g = null; return }
+    const dx = (e.clientX - g.x) / g.k, dy = (e.clientY - g.y) / g.k;
+    if (!g.moved && Math.hypot(dx, dy) < 8) return; g.moved = true;
+    c.x = g.cx - dx; c.y = g.cy - dy;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pdf()) draw() });
+  });
+  const end = e => {
+    if (!g || e.pointerId !== g.id) return; const c = pdf(), a = g; g = null; if (!c) return;
+    const dx = (e.clientX - a.x) / a.k, dy = (e.clientY - a.y) / a.k;
+    if (a.moved) { if (c.z === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { c.x = a.cx; c.y = a.cy; pdfMove(c, dx < 0 ? 1 : -1, 0) } return }
+    const now = Date.now();
+    if (now - tap.t < 320 && Math.hypot(a.bx - tap.x, a.by - tap.y) < 30) { tap.t = 0; pdfZoom(c, a.bx, a.by); return }
+    tap = { t: now, x: a.bx, y: a.by };
+  };
+  scr.addEventListener("pointerup", end); scr.addEventListener("pointercancel", e => { if (g && e.pointerId === g.id) g = null });
+})();
 S.theme = "light";
 addEventListener("resize", () => { layout(); draw() });
 addEventListener("keydown", () => { if (!audio) try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume() } catch (e) {} }, true);
@@ -796,6 +966,9 @@ JS_EDITS = (
     ("else if (p && p.sid && find(p.sid)) { stack = [stack[0]]; openSession(p.sid) }",
      "else if (p && p.sid && find(p.sid)) { stack = [stack[0]]; hvGo(p.sid) }"),
     ('"Esc 누르면 취소"', '"전환 키 = 취소"'),
+    # 답 속 파일 뷰어 (1.4): 화면 키 = 닫기 (확대 중이어도) · 받은 쪽 그림 풀어 줌
+    ('if (c.v === "pdf" && c.z > 1) { c.z = 1; c.x = 0; c.y = 0; beep([392], 0.06, 0.1); draw(); return }',
+     'if (c.v === "pdf") { stack.pop(); docFree(); beep([392], 0.06, 0.1); draw(); hdNotify(); return }'),
     # 손가락 (12/18): 휠 가운데 누름 자리 지름 44px 이상
     ('dir = Math.hypot(dx, dy) < r.width / 2 * 0.4 ? "C"', 'dir = Math.hypot(dx, dy) < Math.max(r.width / 2 * 0.4, 22) ? "C"'),
     # 앱 칸 (1.3): 녹음 칸 = 녹음 카드 줄만 · 카메라 = 사진만 · 갤러리 여러 장 고르기 없음
@@ -839,7 +1012,8 @@ DOSEND = (("  if (DEMO) {\n    ok = true; const s = find(p.sid);", "  } else try
 RX_EDITS = ((r' \+ \(s\.acct === "\w+" \? " · 둘째" : ""\)', "", 1),
             (r'  if \(dup && s\.acct === "\w+" && twins\.some\(x => x\.acct !== "\w+"\)\) tt\.appendChild\(el\("span", "tag acct", "둘째"\)\);\n', "", 1))
 HELP_A, HELP_B = '[["위 · 아래", ', '["불빛", "1 · 2 · 3 = 고정 세션 · L1 = 다른 앱 새 소식"]]'
-HELP = ('[["위 · 아래", "선택지 고르기 · 지난 대화 올려 보기"], ["가운데", "고른 것 보내기 · 긴 답 펼치기 · 글 입력칸"], '
+HELP = ('[["위 · 아래", "선택지 · 답 속 파일 고르기 · 지난 대화 올려 보기"], ["가운데", "고른 것 보내기 · 파일 열기 · 긴 답 펼치기 · 글 입력칸"], '
+        '["파일 뷰어", "좌우 = 쪽 · 위아래 = 이동 · 가운데 = 2 배 · 화면 키 = 닫기"], '
         '["가운데 길게", "일하는 세션 멈추기"], ["왼 · 오", "칸 넘기기 (세션 칸끼리 · 앱 칸끼리)"], '
         '["화면 (위 키)", "화면 끄기 · 켜기"], ["전환 (아래 키)", "세션 칸 ↔ 앱 칸 (녹음 · 게임 · 카메라 · 갤러리 · 설정) · 보내기 취소"], '
         '["L1 · 키보드 L", "누른 채 말하기: 세션 칸 = 그 세션에 · 녹음 카드 = 말한 세션으로 · 사진 = 메모 · 짧게 = 글 입력칸"], '
@@ -897,6 +1071,16 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 #pad::after { content: ""; position: absolute; inset: -14px; border-radius: 50% }
 .l1hit::after { content: ""; position: absolute; left: -14px; top: -14px; right: 0; bottom: 0 }
 #scr .hvdots i.q { background: #ff9f0a }
+#scr .mu .mufeed .hvfile { display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; padding: 9px 12px; border-radius: 14px; background: var(--cell); font-size: 17px; font-weight: 600; line-height: 1.3; color: var(--tx) }
+#scr .mu .mufeed .hvfile span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#scr .mu .mufeed .hvfile.sel { box-shadow: inset 0 0 0 2.5px var(--blue) }
+#scr .mu .hvfile .fk, #scr .mh .dot.doc { flex: none; background: #e5484d }
+#scr .mu .hvfile .fk { width: 40px; padding: 4px 0; border-radius: 6px; font-size: 11px; font-weight: 800; color: #fff; text-align: center; letter-spacing: .3px }
+#scr .mu .hvfile .fk.html, #scr .mh .dot.doc.html { background: #0a84ff }
+#scr .mu .hvfile .fk.img, #scr .mh .dot.doc.img { background: #30a46c }
+#scr .view .pdfv .pg { position: absolute; left: 0; top: 0; display: block; max-width: none; transform-origin: 0 0; box-shadow: 0 2px 10px rgba(0,0,0,.22); background: #fff }
+#scr .view .pdfv .pgwait { display: flex; align-items: center; justify-content: center; font-size: 17px; color: #85858b }
+#scr .view .pdfv .pgno { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 12px; background: rgba(0,0,0,.62); color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; pointer-events: none }
 #locked { position: fixed; left: 0; right: 0; top: 45%; z-index: 9; margin: 0; padding: 0 16px; text-align: center; font-size: 17px; color: var(--foreground, #1d1d1f) }
 #locked[hidden] { display: none }
 body.locked > :not(#locked) { display: none !important }

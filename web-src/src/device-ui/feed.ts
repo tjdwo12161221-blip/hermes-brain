@@ -11,8 +11,8 @@ type FeedItem = { t?: string; final?: boolean }
 type FeedTurn = { me?: string; items?: FeedItem[] }
 type Feed = { id?: string; feed?: FeedTurn[]; more?: boolean }
 
-/** 화면에 그릴 차례 하나: 내 말 · 끝난 답 · 일하는 중 마지막 글 */
-export type Turn = { me: string; answer: string; mid: string }
+/** 화면에 그릴 차례 하나: 내 말 · 끝난 답 · 답 원문 (파일 경로 찾기용) · 일하는 중 마지막 글 */
+export type Turn = { me: string; answer: string; raw: string; mid: string }
 
 const plain = (t: unknown) =>
   String(t ?? "")
@@ -34,9 +34,11 @@ export function turnsOf(feed: Feed | null, tab: DeviceTab | null): Turn[] {
       const its = (t.items ?? []).filter((x) => x && x.t)
       const fin = its.filter((x) => x.final)
       const mid = its.filter((x) => !x.final)
+      const raw = fin.map((x) => x.t).join("\n\n")
       return {
         me: plain(t.me),
-        answer: plain(fin.map((x) => x.t).join("\n\n")),
+        answer: plain(raw),
+        raw,
         mid: mid.length ? plain(mid[mid.length - 1].t) : "",
       }
     })

@@ -798,6 +798,16 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 #pad::after { content: ""; position: absolute; inset: -14px; border-radius: 50% }
 .l1hit::after { content: ""; position: absolute; left: -14px; top: -14px; right: 0; bottom: 0 }
 #scr .hvdots i.q { background: #ff9f0a }
+#scr .mu .mufeed .hvfile { display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; padding: 9px 12px; border-radius: 14px; background: var(--cell); font-size: 17px; font-weight: 600; line-height: 1.3; color: var(--tx) }
+#scr .mu .mufeed .hvfile span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#scr .mu .mufeed .hvfile.sel { box-shadow: inset 0 0 0 2.5px var(--blue) }
+#scr .mu .hvfile .fk, #scr .mh .dot.doc { flex: none; background: #e5484d }
+#scr .mu .hvfile .fk { width: 40px; padding: 4px 0; border-radius: 6px; font-size: 11px; font-weight: 800; color: #fff; text-align: center; letter-spacing: .3px }
+#scr .mu .hvfile .fk.html, #scr .mh .dot.doc.html { background: #0a84ff }
+#scr .mu .hvfile .fk.img, #scr .mh .dot.doc.img { background: #30a46c }
+#scr .view .pdfv .pg { position: absolute; left: 0; top: 0; display: block; max-width: none; transform-origin: 0 0; box-shadow: 0 2px 10px rgba(0,0,0,.22); background: #fff }
+#scr .view .pdfv .pgwait { display: flex; align-items: center; justify-content: center; font-size: 17px; color: #85858b }
+#scr .view .pdfv .pgno { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 4px 12px; border-radius: 12px; background: rgba(0,0,0,.62); color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; pointer-events: none }
 #locked { position: fixed; left: 0; right: 0; top: 45%; z-index: 9; margin: 0; padding: 0 16px; text-align: center; font-size: 17px; color: var(--foreground, #1d1d1f) }
 #locked[hidden] { display: none }
 body.locked > :not(#locked) { display: none !important }

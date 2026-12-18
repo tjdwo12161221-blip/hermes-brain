@@ -45,6 +45,11 @@ MEDIA_ARGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-str
 KNOWN_WARN = ("The ScriptProcessorNode is deprecated.",)
 
 
+def known_fail(m):
+    """일부러 낸 뇌 오류 (파일 그리기 실패 503) 를 크롬이 「Failed to load resource」 로 찍는 것"""
+    return m.text.startswith("Failed to load resource") and urllib.parse.urlsplit((m.location or {}).get("url", "")).path == "/api/view"
+
+
 def fixtures(base_path, extra_path):
     fx = json.loads(Path(base_path).read_text(encoding="utf-8"))
     ex = json.loads(Path(extra_path).read_text(encoding="utf-8"))
@@ -89,9 +94,37 @@ def serve(fx, web_dir):
                 return self._json(200, v) if v else self._json(404, {})
             if u.path in ("/api/games/rom", "/api/games/file") and method == "GET":
                 return self._json(404, {})
+            if u.path == "/api/view" and method == "GET":         # 답 속 파일 (1.4): path 별 응답 · status = 오류 꼴
+                v = (v or {}).get(urllib.parse.parse_qs(u.query).get("path", [""])[0])
+                if not isinstance(v, dict):
+                    return self._json(404, {"error": "답에 없는 경로"})
+                return self._json(v["status"], {"error": v.get("error", "")}) if "status" in v else self._json(200, v)
+            if u.path == "/api/view/page" and method == "GET":
+                return self._page(urllib.parse.parse_qs(u.query))
             if v is None:
                 v = {"ok": True} if method == "POST" else {}
             self._json(200, v)
+
+        def _page(self, q):
+            """쪽 그림 (JPEG): 그 보기의 pages[n-1] 비율대로, 가로 = w. 큰 쪽 번호 · 줄 몇 개."""
+            from PIL import Image, ImageDraw
+            views = [v for v in (fx.get("GET /api/view") or {}).values() if isinstance(v, dict) and v.get("id") == q.get("id", [""])[0]]
+            n, w = int(q.get("n", ["0"])[0] or 0), int(q.get("w", ["0"])[0] or 0)
+            if not views or not 1 <= n <= len(views[0]["pages"]) or w not in (360, 720, 1080):
+                return self._json(404, {"error": "쪽 없음"})
+            pg = views[0]["pages"][n - 1]
+            h = round(pg["h"] * w / pg["w"])
+            im = Image.new("RGB", (w, h), "white")
+            d = ImageDraw.Draw(im)
+            u = w / 360
+            d.rectangle([12 * u, 12 * u, w - 12 * u, 40 * u], fill="#2c2c2e")
+            for i in range(int((h - 80 * u) / (18 * u))):
+                d.rectangle([12 * u, (60 + i * 18) * u, (w - 12 * u) * (0.6 if i % 4 == 3 else 1), (68 + i * 18) * u], fill="#d8d8dc")
+            d.text((w / 2, h / 2), "%d" % n, fill="#af2748", anchor="mm", font_size=int(120 * u))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=80)
+            log.append({"path": "GET /api/view/page", "query": q, "ctype": None, "web": self.headers.get("X-Hermes-Web"), "old": None, "body": b""})
+            self._send(200, buf.getvalue(), "image/jpeg", cw.webapp.HEADERS)
 
         def do_GET(self):
             p = urllib.parse.urlsplit(self.path).path
@@ -384,9 +417,25 @@ def check_page(pg, fx, run, size, shot):
     # 질문 (ask) = Item + 선택지 칩
     q = brain_asks(fx, "ask")
     run.wait("document.querySelector('[data-slot=prompt-card][data-kind=ask]')", "질문 카드")
-    chips = [c.inner_text().strip() for c in pg.locator("[data-slot=prompt-card][data-kind=ask] [data-slot=suggestion]").all()]
-    run.need(chips == [o["label"] for o in q["req"]["questions"][0]["options"]], "질문 칩 %r" % chips)
+    ask_chip = "[data-slot=prompt-card][data-kind=ask] [data-slot=suggestion]"
+    chips = lambda: [c.inner_text().strip() for c in pg.locator(ask_chip).all()]
+    q0, q1 = q["req"]["questions"]
+    run.need(chips() == [o["label"] for o in q0["options"]], "질문 칩 %r" % chips())
+    run.need(q0["q"] in pg.locator("[data-slot=prompt-card][data-kind=ask]").inner_text(), "질문 글")
     shot("12_ask")
+    # 질문 둘 (1.4 뇌 꼴): 하나 고르면 다음 질문 · 여러 고르기 = ☐ 칩 + 「다 골랐어」 → 다 답하면 /api/answer {id, answers} 한 번
+    pg.locator(ask_chip, has_text=q0["options"][1]["label"]).click()
+    run.wait("document.querySelector('[data-slot=prompt-card][data-kind=ask]').innerText.includes('2/2')", "다음 질문 (2/2)")
+    run.need(chips() == ["☐ " + o["label"] for o in q1["options"]] + ["다 골랐어"], "여러 고르기 칩 %r" % chips())
+    run.need(not run.posts("/api/answer")[1:], "질문 하나 남았는데 보냄")
+    pg.locator(ask_chip, has_text="☐ " + q1["options"][0]["label"]).click()
+    pg.locator(ask_chip, has_text="☐ " + q1["options"][2]["label"]).click()
+    run.wait("[...document.querySelectorAll('%s')].some(c => c.innerText.includes('다 골랐어 (2)'))" % ask_chip, "☑ 둘")
+    pg.locator(ask_chip, has_text="다 골랐어").click()
+    pg.wait_for_timeout(UNDO_S * 1000)
+    ans = run.posts("/api/answer")
+    want = {"id": q["req"]["id"], "answers": {q0["q"]: q0["options"][1]["label"], q1["q"]: "%s, %s" % (q1["options"][0]["label"], q1["options"][2]["label"])}}
+    run.need(len(ans) == 2 and json.loads(ans[1]["body"]) == want, "객관식 → POST /api/answer %r" % ans[1:])
 
     # 다음 후보 (next) = 글 칸 위 suggestion 칩 → 고르면 그 글을 보냄 (/api/tell)
     n = brain_asks(fx, "next", state="done")
@@ -400,6 +449,61 @@ def check_page(pg, fx, run, size, shot):
     pg.wait_for_timeout(UNDO_S * 1000)
     tell = [json.loads(r["body"]) for r in run.posts("/api/tell")]
     run.need(len(tell) == 3 and tell[2].get("sid") == n["sid"] and tell[2].get("text") == pick, "다음 후보 → POST /api/tell %r" % tell)
+
+    # 답 속 파일 (1.4): 가짜 뇌 답에 경로 둘 → 기기 화면 파일 줄 · 옆 칸 파일 줄 (shadcn Item)
+    doc = fx["doc"]
+    views = {k: v for k, v in fx["GET /api/view"].items() if isinstance(v, dict)}
+    pdf_path, html_path = list(views)
+    st = fx["GET /api/state"]
+    for x in st["sessions"]:
+        if x["id"] == doc["sid"]:
+            x.update(state="done", text=doc["answer"], note="", ask="보고서 만들어 줘")
+            x.pop("req", None)
+    fx["GET /api/session"][doc["sid"]]["feed"] = [{"me": "보고서 만들어 줘", "items": [{"t": doc["answer"], "final": True}]}]
+    st["v"] = "fake-doc"
+    run.wait("document.querySelectorAll('#scr .hvfile').length === 2 && document.querySelectorAll('[data-slot=file-item]').length === 2",
+             "파일 줄 둘 (기기 · 옆 칸)", 8000)
+    names = pg.evaluate("[...document.querySelectorAll('#scr .hvfile span')].map(e => e.innerText)")
+    run.need(names == ["외벽 검토 (최종).pdf", "site.html"], "기기 파일 줄 이름 %r" % names)
+    # 기기 키: ↓ = 파일 고르기 → 가운데 = 뷰어 (그리는 중 → 쪽 그림 360) → → = 다음 쪽 → 가운데 = 2 배 (720) → 끌기 → 화면 키 = 닫기
+    run.key("ArrowDown", 300)
+    run.wait("!!document.querySelector('#scr .hvfile.sel')", "파일 줄 고름")
+    shot("14_doc_rows")
+    run.key("Enter", 300)
+    run.wait("!!document.querySelector('#scr .pdfv img.pg') && " + scr_has("1 / 3 쪽"), "뷰어 · 1 / 3 쪽", 8000)
+    vq = [urllib.parse.parse_qs(urllib.parse.urlsplit(r["url"]).query) for r in run.reqs if urllib.parse.urlsplit(r["url"]).path == "/api/view"]
+    run.need(vq and vq[-1].get("sid") == [doc["sid"]] and vq[-1].get("path") == [pdf_path], "GET /api/view?sid=&path= (원문 그대로) %r" % vq)
+    pages = lambda: sorted((r["query"]["n"][0], r["query"]["w"][0]) for r in run.log if r["path"] == "GET /api/view/page")
+    run.wait("document.querySelector('[data-slot=file-item][data-kind=pdf]').innerText.includes('1 / 3')", "옆 칸 파일 줄 = 기기 쪽")
+    pg.wait_for_timeout(400)
+    run.need({("1", "360"), ("2", "360")} <= set(pages()) and pg.evaluate("document.querySelector('#scr .pdfv img.pg').naturalWidth") == 360,
+             "쪽 그림 360 · 다음 쪽 미리 %r" % pages())
+    shot("15_doc")
+    run.key("ArrowRight", 400)
+    run.wait(scr_has("2 / 3 쪽"), "→ = 다음 쪽")
+    run.key("Enter", 600)
+    run.wait("document.querySelector('#scr .pdfv img.pg') && document.querySelector('#scr .pdfv img.pg').naturalWidth === 720 && " + scr_has("2×"),
+             "가운데 = 2 배 (쪽 그림 720)", 8000)
+    tf = lambda: pg.evaluate("document.querySelector('#scr .pdfv img.pg').style.transform")
+    a = tf()
+    r = pg.locator("#scr .pdfv").bounding_box()
+    pg.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+    pg.mouse.down()
+    pg.mouse.move(r["x"] + r["width"] / 2 - 60, r["y"] + r["height"] / 2 - 40, steps=6)
+    pg.mouse.up()
+    pg.wait_for_timeout(200)
+    run.need(tf() != a, "끌어서 이동 (%s → %s)" % (a, tf()))
+    shot("16_doc_zoom")
+    run.key("Escape", 400)
+    run.wait("!document.querySelector('#scr .pdfv') && document.querySelectorAll('#scr .hvfile').length === 2 && !%s.view" % SNAP, "화면 키 = 닫기 → 세션 칸")
+    # 옆 칸 파일 줄 누름 → 기기 뷰어 · 그리기 실패 (503) = 기기 글 + 옆 칸 Alert
+    pg.locator("[data-slot=file-item][data-kind=html]").click()
+    run.wait("!!document.querySelector('[data-slot=file-error]') && " + scr_has("그리기 실패"), "옆 칸 누름 → 뷰어 · 오류 Alert", 8000)
+    run.need(views[html_path]["error"] in pg.locator("#scr .pdfv").inner_text(), "기기 화면에 뇌 오류 글")
+    shot("17_doc_err")
+    pg.evaluate("document.activeElement && document.activeElement.blur()")
+    run.key("Escape", 400)
+    run.wait("!document.querySelector('#scr .pdfv') && !document.querySelector('[data-slot=file-error]')", "닫기 → Alert 사라짐")
 
     # 자리 · 손가락
     box = pg.evaluate("""() => { const r = id => document.getElementById(id).getBoundingClientRect();
@@ -492,7 +596,7 @@ def main(argv=None):
                     pg = ctx.new_page()
                     errs = []
                     pg.on("console", lambda m, e=errs: e.append("console %s: %s" % (m.type, m.text))
-                          if m.type in ("error", "warning") and not m.text.startswith(KNOWN_WARN) else None)
+                          if m.type in ("error", "warning") and not m.text.startswith(KNOWN_WARN) and not known_fail(m) else None)
                     pg.on("pageerror", lambda x, e=errs: e.append("pageerror: %s" % x))
                     run = Run(pg, "%s_%s" % (scheme, size))
                     run.base, run.log = base, srv.log
