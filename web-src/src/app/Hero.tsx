@@ -2,7 +2,7 @@ import { useState } from "react"
 import { MonitorIcon, SmartphoneIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
@@ -22,13 +22,13 @@ export function Header() {
     <header className="flex items-center gap-2.5">
       <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Hermes</h1>
       <Badge variant="outline" className="h-7 gap-1.5 px-2.5 text-sm">
-        <span className={cn("size-2 rounded-full", !S && !down ? "bg-muted-foreground/50" : down ? "bg-destructive" : "bg-green-500")} aria-hidden="true" />
+        <span className={cn("size-2 rounded-full", !S && !down ? "bg-muted-foreground/50" : down ? "bg-destructive" : "bg-success")} aria-hidden="true" />
         {down ? "연결 안 됨" : S ? "뇌 켜짐" : "확인 중"}
       </Badge>
       {ver && (
         <span className="ml-auto truncate text-sm text-muted-foreground">
           {ver}
-          {u.newer && u.latest ? <span className="text-blue-600 dark:text-blue-400"> · 새 판 {u.latest}</span> : u.latest ? " · 최신" : ""}
+          {u.newer && u.latest ? <span className="text-info-foreground"> · 새 판 {u.latest}</span> : u.latest ? " · 최신" : ""}
         </span>
       )}
     </header>
@@ -51,17 +51,17 @@ function useCounts() {
 const NO_DEVICE = "이 판엔 가상 기기 화면이 없어요"
 
 function OpenHere({ can, className, children }: { can: boolean; className?: string; children: React.ReactNode }) {
-  const cls = cn(buttonVariants({ size: "lg" }), "h-11 gap-2 px-4 text-sm", className)
+  const cls = cn("h-11 gap-2 px-4", className)
   if (!can)
     return (
-      <Button size="lg" className={cn("h-11 gap-2 px-4", className)} disabled>
+      <Button size="lg" className={cls} disabled>
         {children}
       </Button>
     )
   return (
-    <a className={cls} href="/device" target="_blank" rel="noopener">
+    <Button size="lg" className={cls} nativeButton={false} render={<a href="/device" target="_blank" rel="noopener" />}>
       {children}
-    </a>
+    </Button>
   )
 }
 
@@ -79,7 +79,7 @@ export function Hero() {
         <img src={deviceImg} alt="" className="h-24 w-auto shrink-0 rounded-lg ring-1 ring-foreground/10" />
         <div className="min-w-0 flex-1">
           <div className="text-lg font-semibold">가상 기기</div>
-          <div className={cn("truncate text-sm text-muted-foreground", c.asking > 0 && "text-orange-600 dark:text-orange-400")}>{note || sub}</div>
+          <div className={cn("truncate text-sm text-muted-foreground", c.asking > 0 && "text-warning-foreground")}>{note || sub}</div>
           <OpenHere can={can} className="mt-2">
             열기
           </OpenHere>
@@ -120,7 +120,7 @@ function Num({ n, have, label, warn }: { n: number; have: boolean; label: string
   return (
     <div className="flex flex-col-reverse">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn("text-2xl font-semibold tabular-nums", warn && n > 0 && "text-orange-500")}>{have ? n : "–"}</dd>
+      <dd className={cn("text-2xl font-semibold tabular-nums", warn && n > 0 && "text-warning")}>{have ? n : "–"}</dd>
     </div>
   )
 }

@@ -189,7 +189,7 @@ TOUCH_JS = r"""(root) => {
     const r0 = el.getBoundingClientRect();
     if (r0.width <= 2 || r0.height <= 2 || getComputedStyle(el).visibility === 'hidden') continue;
     if (el.closest('[inert], [aria-hidden=true]')) continue;
-    el.scrollIntoView({block: 'center', inline: 'center'});
+    el.scrollIntoView({block: 'center', inline: 'nearest'});
     const r = el.getBoundingClientRect();
     const hit = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && (e === el || el.contains(e)); };
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -258,6 +258,11 @@ class Pg:
         sw = self.p.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
         if sw[0] > sw[1]:
             self.run.fail(self.name, "%s 가로 넘침 %d > %d" % (step, sw[0], sw[1]))
+        # 카드 · 시트 안 (overflow hidden 이라 안 보여도 포커스가 옆으로 밀 수 있음)
+        inner = self.p.evaluate("""() => [...document.querySelectorAll('[data-slot=card], [data-slot=sheet-content], [data-slot=dialog-content]')]
+            .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.dataset.slot + ' ' + e.scrollWidth + '>' + e.clientWidth)""")
+        if inner:
+            self.run.fail(self.name, "%s 안쪽 가로 넘침: %s" % (step, ", ".join(inner)))
 
     def touch(self, step, root=None):
         bad = self.p.evaluate(TOUCH_JS, root)
@@ -297,6 +302,7 @@ def pc_main(r, scheme):
     with r.page(scheme, "pc", "app") as g:
         p = g.p
         g.go()
+        g.no_overflow("첫 화면")
         g.shot("main", full=True)
 
         # 폰에서 열기 → QR (그림 · data: 주소) → 60 초 (여기선 3 초) 뒤 지움 → 다시 만들기 → 닫으면 지움
@@ -318,15 +324,16 @@ def pc_main(r, scheme):
         p.keyboard.press("Escape")
         img.wait_for(state="detached")
 
-        # 제미나이: 켜기 → 경고 · 동의 대화창 → 동의 = gemini {on, agree} + agent {key, on}
+        # 제미나이: 켜기 → 그 줄 아래 경고 · 동의 (Confirmation) → 동의 = gemini {on, agree} + agent {key, on}
         p.get_by_role("switch", name="제미나이 켜기").click()
-        dlg = p.get_by_role("dialog")
-        dlg.get_by_text("가짜 경고 글").wait_for()
+        ask = p.get_by_role("alertdialog", name="제미나이를 켤까요?")
+        ask.get_by_text("가짜 경고 글").wait_for()
         g.shot("gemini_consent")
-        dlg.get_by_role("button", name="동의하고 켜기").click()
+        ask.get_by_role("button", name="동의하고 켜기").click()
         g.post("gemini", {"on": True, "agree": True})
         g.post("agent", {"key": "gemini", "on": True})
-        dlg.wait_for(state="detached")
+        ask.wait_for(state="detached")
+        dlg = p.get_by_role("dialog")
 
         # 계정 메뉴 (메인은 빼기 없음)
         p.get_by_role("button", name="클로드 코드 · 메인 메뉴").click()
@@ -425,7 +432,7 @@ def pc_main(r, scheme):
         # 허락: 켤 때 한 번 더
         p.get_by_role("button", name=re.compile("^허락")).click()
         p.get_by_role("switch", name="다 허용").click()
-        sheet.get_by_text("기기에 묻지 않고 실행해요").wait_for()
+        sheet.get_by_role("alertdialog", name="다 허용을 켤까요?").wait_for()
         g.shot("allow_ask")
         sheet.get_by_role("button", name="켜기", exact=True).click()
         g.post("allow_all", {"on": True})
@@ -481,8 +488,7 @@ def more(r, scheme, size):
         more_btn = p.get_by_role("button", name=re.compile(r"^더 보기 \(\d+ 개\)"))
         more_btn.wait_for()
         g.shot("main", full=True)
-        if size != "pc":
-            g.no_overflow("첫 화면")
+        g.no_overflow("첫 화면")
         more_btn.click()
         p.get_by_role("button", name="접기").wait_for()
         p.get_by_text("터미널에서 claude 로 다시 로그인").wait_for()

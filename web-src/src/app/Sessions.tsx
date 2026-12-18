@@ -69,7 +69,7 @@ export function Sessions() {
 
   return (
     <section>
-      <SectionTitle right={<span className="text-sm font-medium text-blue-600 dark:text-blue-400">켠 것 {picked}</span>}>기기에 보일 세션</SectionTitle>
+      <SectionTitle right={<span className="text-sm font-medium text-info-foreground">켠 것 {picked}</span>}>기기에 보일 세션</SectionTitle>
       <Card className="gap-0 py-0">
         <div className="flex flex-col gap-2 p-3">
           <Tabs value={cur} onValueChange={(v) => setTab(String(v))}>
@@ -101,7 +101,11 @@ export function Sessions() {
           const on = want[key(s)] ?? s.picked
           return (
             <div key={key(s)}>
-              {i > 0 && <Separator className="ml-15" />}
+              {i > 0 && (
+                <div className="ps-15">
+                  <Separator />
+                </div>
+              )}
               <div className="flex min-h-16 items-center gap-3 px-4 py-2" title={s.title || ""}>
                 <Logo kind={kindOf(byKey[s.agent || "claude"]) || "claude"} />
                 <div className="min-w-0 flex-1">
@@ -114,7 +118,7 @@ export function Sessions() {
                     )}
                   </div>
                   <p className="truncate text-xs text-muted-foreground">
-                    {w && <span className={cn("sm:hidden", s.state === "question" ? "text-orange-600 dark:text-orange-400" : "text-blue-600 dark:text-blue-400")}>{w[0]} · </span>}
+                    {w && <span className={cn("sm:hidden", s.state === "question" ? "text-warning-foreground" : "text-info-foreground")}>{w[0]} · </span>}
                     {sub.join(" · ")}
                   </p>
                 </div>
@@ -143,7 +147,7 @@ function MoreRow({ onClick, children }: { onClick: () => void; children: React.R
   return (
     <>
       <Separator />
-      <Button variant="ghost" className="h-12 w-full rounded-none text-blue-600 dark:text-blue-400" onClick={onClick}>
+      <Button variant="ghost" className="h-12 w-full rounded-none text-info-foreground" onClick={onClick}>
         {children}
       </Button>
     </>
@@ -196,7 +200,7 @@ function RenameSession({ s, onClose }: { s: Session | null; onClose: () => void 
             </Button>
           ) : null}
           <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
-          <Button className="h-11" onClick={() => save(title)} disabled={busy}>
+          <Button className="h-11" onClick={() => save(title)} isLoading={busy}>
             저장
           </Button>
         </DialogFooter>

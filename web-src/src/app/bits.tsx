@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { cn } from "@/lib/utils"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Progress } from "@/components/ui/progress"
 import claudeImg from "./assets/claude.png"
 import geminiImg from "./assets/gemini.png"
@@ -35,10 +37,10 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
 type Tone = "ok" | "bad" | "warn" | "blue" | "muted"
 
 const DOT: Record<Tone, string> = {
-  ok: "bg-green-500",
+  ok: "bg-success",
   bad: "bg-destructive",
-  warn: "bg-orange-500",
-  blue: "bg-blue-500",
+  warn: "bg-warning",
+  blue: "bg-info",
   muted: "bg-muted-foreground/50",
 }
 
@@ -60,8 +62,8 @@ export function StateBadge({ state, className }: { state?: string; className?: s
 }
 
 export const STATE_WORD: Record<string, [string, string]> = {
-  working: ["일하는 중", "bg-blue-500/10 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300"],
-  question: ["허락 기다림", "bg-orange-500/15 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300"],
+  working: ["일하는 중", "bg-info/10 text-info-foreground"],
+  question: ["허락 기다림", "bg-warning/15 text-warning-foreground"],
   stalled: ["멈춤", "bg-destructive/10 text-destructive"],
 }
 
@@ -155,3 +157,36 @@ export function QrTimer({ qr }: { qr: Qr }) {
 /** 누르는 자리 44 px 이상 (모양은 shadcn 그대로, 보이지 않는 가장자리만 넓힘) */
 export const SWITCH_HIT = "after:-inset-y-3.5"
 export const TAB_HIT = "before:absolute before:inset-x-0 before:-inset-y-1"
+
+/** 한 번 더 묻기 (shadcn.io Confirmation 모양 = Item + 단추 둘) */
+export function Confirm(props: {
+  icon: ReactNode
+  title: string
+  desc?: ReactNode
+  yes: string
+  danger?: boolean
+  busy?: boolean
+  onNo: () => void
+  onYes: () => void
+  className?: string
+}) {
+  return (
+    <Item size="sm" variant="outline" className={props.className} role="alertdialog" aria-label={props.title}>
+      <ItemMedia variant="icon" className={props.danger ? "text-destructive" : "text-warning"}>
+        {props.icon}
+      </ItemMedia>
+      <ItemContent className="min-w-0">
+        <ItemTitle>{props.title}</ItemTitle>
+        {props.desc && <ItemDescription className="line-clamp-none">{props.desc}</ItemDescription>}
+      </ItemContent>
+      <ItemActions className="ms-auto">
+        <Button size="sm" variant="outline" className="h-11 px-3" onClick={props.onNo}>
+          취소
+        </Button>
+        <Button size="sm" variant={props.danger ? "destructive" : "default"} className="h-11 px-3" onClick={props.onYes} isLoading={props.busy}>
+          {props.yes}
+        </Button>
+      </ItemActions>
+    </Item>
+  )
+}

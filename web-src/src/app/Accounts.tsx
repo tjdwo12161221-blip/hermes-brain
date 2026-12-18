@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { EllipsisIcon, PlusIcon } from "lucide-react"
+import { EllipsisIcon, PlusIcon, TriangleAlertIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { api, errText } from "./api"
-import { Logo, SectionTitle, StatusBadge, SWITCH_HIT } from "./bits"
+import { Confirm, Logo, SectionTitle, StatusBadge, SWITCH_HIT } from "./bits"
 import { useBrain } from "./brain"
 import { accountLine, agentTitle, isGemini, kindOf, planName, shownAgents } from "./format"
 import type { Agent, Found } from "./types"
@@ -22,8 +22,6 @@ import type { Agent, Found } from "./types"
 const WORD: Record<string, string> = { ready: "준비됨", missing: "없음", logged_out: "로그인 풀림", limit: "한도", off: "꺼짐" }
 const MAIN = "claude" // 기본 로그인 계정 (뺄 수 없음)
 const NAME_N = 20
-
-
 
 export function Accounts() {
   const { S } = useBrain()
@@ -45,6 +43,7 @@ export function Accounts() {
             {shownAgents(S.agents).map((a) => (
               <div key={a.key}>
                 <AgentRow a={a} onRename={setRename} onRemove={setRemove} onGemini={() => setGemAsk(true)} gemAsk={gemAsk && isGemini(a)} />
+                {gemAsk && isGemini(a) && <GeminiConsent onClose={() => setGemAsk(false)} />}
                 <Separator />
               </div>
             ))}
@@ -56,7 +55,6 @@ export function Accounts() {
       </Card>
       <RenameAccount a={rename} onClose={() => setRename(null)} />
       <RemoveAccount a={remove} onClose={() => setRemove(null)} />
-      <GeminiConsent open={gemAsk} onClose={() => setGemAsk(false)} />
     </section>
   )
 }
@@ -144,7 +142,8 @@ function AgentRow({
   )
 }
 
-function GeminiConsent({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** 제미나이 켤 때: 경고를 보이고 동의 (1.1 처럼 그 줄 아래에서) → gemini {on, agree} (+ 꺼 둔 설정이면 agent on) */
+function GeminiConsent({ onClose }: { onClose: () => void }) {
   const { S, flash, load } = useBrain()
   const [busy, setBusy] = useState(false)
   async function agree() {
@@ -161,20 +160,9 @@ function GeminiConsent({ open, onClose }: { open: boolean; onClose: () => void }
     await load()
   }
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>제미나이 켜기</DialogTitle>
-          <DialogDescription>{S?.gemini.warning}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
-          <Button className="h-11" onClick={agree} disabled={busy}>
-            동의하고 켜기
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <div className="px-4 pb-3">
+      <Confirm icon={<TriangleAlertIcon />} title="제미나이를 켤까요?" desc={S?.gemini.warning} yes="동의하고 켜기" busy={busy} onNo={onClose} onYes={agree} />
+    </div>
   )
 }
 
@@ -212,7 +200,7 @@ function RenameAccount({ a, onClose }: { a: Agent | null; onClose: () => void })
         </Field>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
-          <Button className="h-11" onClick={save} disabled={busy || !name.trim()}>
+          <Button className="h-11" onClick={save} isLoading={busy} disabled={!name.trim()}>
             저장
           </Button>
         </DialogFooter>
@@ -239,7 +227,7 @@ function RemoveAccount({ a, onClose }: { a: Agent | null; onClose: () => void })
         </DialogHeader>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
-          <Button variant="destructive" className="h-11" onClick={go} disabled={busy}>
+          <Button variant="destructive" className="h-11" onClick={go} isLoading={busy}>
             빼기
           </Button>
         </DialogFooter>
@@ -309,11 +297,11 @@ function AddAccount() {
   return (
     <Collapsible open={open}>
       <button type="button" onClick={toggle} aria-expanded={open} className="flex min-h-16 w-full items-center gap-3 px-4 py-2.5 text-left outline-none hover:bg-muted/50 focus-visible:bg-muted">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-info/10 text-info-foreground">
           <PlusIcon className="size-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block font-medium text-blue-600 dark:text-blue-400">클로드 계정 더하기</span>
+          <span className="block font-medium text-info-foreground">클로드 계정 더하기</span>
           <span className="block text-xs text-muted-foreground">이 PC 에 로그인된 계정을 찾아 보여 줘요</span>
         </span>
       </button>
@@ -377,7 +365,7 @@ function AddAccount() {
           </Field>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
-            <Button className="h-11" onClick={add} disabled={busy || !name.trim()}>
+            <Button className="h-11" onClick={add} isLoading={busy} disabled={!name.trim()}>
               더하기
             </Button>
           </DialogFooter>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon, ClockIcon, CpuIcon, PlusIcon, ShieldIcon, TabletSmartphoneIcon, XIcon } from "lucide-react"
+import { ChevronRightIcon, ClockIcon, CpuIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -10,7 +10,7 @@ import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
 import { api, errText } from "./api"
-import { QrImage, QrTimer, SHEET_CLS, SWITCH_HIT, useQr, useSheetSide } from "./bits"
+import { Confirm, QrImage, QrTimer, SHEET_CLS, SWITCH_HIT, useQr, useSheetSide } from "./bits"
 import { useBrain } from "./brain"
 import { ago, size } from "./format"
 import type { QrData } from "./types"
@@ -42,7 +42,7 @@ export function More() {
       k: "ver",
       icon: <ClockIcon />,
       title: "판 · 확인",
-      sub: !S ? "" : u.newer && u.latest ? <span className="text-blue-600 dark:text-blue-400">새 판 {u.latest}</span> : !lines ? ver + " · 확인 중" : bad ? <Bad>{ver} · 확인 {bad} 건</Bad> : ver + " · 모두 정상",
+      sub: !S ? "" : u.newer && u.latest ? <span className="text-info-foreground">새 판 {u.latest}</span> : !lines ? ver + " · 확인 중" : bad ? <Bad>{ver} · 확인 {bad} 건</Bad> : ver + " · 모두 정상",
     },
   ]
 
@@ -215,7 +215,7 @@ function DevicesPane() {
                 title={d.name}
                 sub={d.seen ? "마지막 연결 " + ago(d.seen) : "아직 연결 안 됨"}
                 right={
-                  <Button variant={armed === d.name ? "default" : "ghost"} className={cn("h-11 text-destructive", armed === d.name && "bg-destructive text-white hover:bg-destructive/90")} onClick={() => unpair(d.name)}>
+                  <Button variant={armed === d.name ? "destructive" : "ghost"} className="h-11 text-destructive" onClick={() => unpair(d.name)}>
                     {armed === d.name ? "끊기 확인" : "끊기"}
                   </Button>
                 }
@@ -225,7 +225,7 @@ function DevicesPane() {
             {!adding && !qrOpen && (
               <>
                 <Separator />
-                <Button variant="ghost" className="h-12 w-full justify-start gap-2 rounded-none px-4 text-blue-600 dark:text-blue-400" onClick={openAdd}>
+                <Button variant="ghost" className="h-12 w-full justify-start gap-2 rounded-none px-4 text-info-foreground" onClick={openAdd}>
                   <PlusIcon />
                   기기 더하기
                 </Button>
@@ -254,7 +254,7 @@ function DevicesPane() {
               <Button variant="outline" className="h-11" onClick={closeAdd}>
                 취소
               </Button>
-              <Button className="h-11" onClick={sendPair} disabled={busy}>
+              <Button className="h-11" onClick={sendPair} isLoading={busy}>
                 QR 만들기
               </Button>
             </div>
@@ -265,7 +265,7 @@ function DevicesPane() {
       {qrOpen && (
         <Group className="flex flex-col items-center gap-3 p-4">
           {qr.data && <QrImage svg={qr.data.svg} alt="짝 맞추기 QR" className="size-56 max-w-full" />}
-          <p className={cn("text-center text-sm", qr.ok ? "font-medium text-green-600 dark:text-green-400" : "text-muted-foreground")}>{qr.data ? "기기에서 짝 맞추기로 찍으세요" : qr.msg}</p>
+          <p className={cn("text-center text-sm", qr.ok ? "font-medium text-success-foreground" : "text-muted-foreground")}>{qr.data ? "기기에서 짝 맞추기로 찍으세요" : qr.msg}</p>
           <QrTimer qr={qr} />
           <Button variant="outline" className="h-11 w-full" onClick={closeQr}>
             닫기
@@ -300,16 +300,8 @@ function AllowPane() {
       <Group>
         <Row title="다 허용" right={<Switch checked={S.allow_all || ask} onCheckedChange={onChange} disabled={busy} aria-label="다 허용" className={SWITCH_HIT} />} />
         {ask && (
-          <div className="flex flex-col gap-3 border-t px-4 py-3">
-            <p className="text-sm text-destructive">기기에 묻지 않고 실행해요. 켤까요?</p>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" className="h-11" onClick={() => setAsk(false)}>
-                취소
-              </Button>
-              <Button className="h-11 bg-destructive text-white hover:bg-destructive/90" onClick={() => set(true)} disabled={busy}>
-                켜기
-              </Button>
-            </div>
+          <div className="border-t p-3">
+            <Confirm icon={<ShieldAlertIcon />} title="다 허용을 켤까요?" desc="기기에 묻지 않고 실행해요." yes="켜기" danger busy={busy} onNo={() => setAsk(false)} onYes={() => set(true)} />
           </div>
         )}
       </Group>
@@ -363,7 +355,7 @@ function VerPane() {
       <Head title="판 · 확인" />
       <Group>
         <Row title="지금 판" right={u.current || S.version || ""} />
-        {u.newer && u.latest && <Row title="새 판" right={<span className="text-blue-600 dark:text-blue-400">{u.latest}</span>} />}
+        {u.newer && u.latest && <Row title="새 판" right={<span className="text-info-foreground">{u.latest}</span>} />}
         <Row title="기기 문" sub={mdns || undefined} right={g.host ? g.host + ":" + g.port : "모름"} />
       </Group>
       {u.newer && u.latest && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">PC 터미널에서 hermes update</p>}
@@ -378,7 +370,7 @@ function VerPane() {
         ))}
         {!d.lines && <Quiet>확인 중…</Quiet>}
         <Separator />
-        <Button variant="ghost" className="h-12 w-full rounded-none text-blue-600 dark:text-blue-400" onClick={recheck} disabled={busy || !!d.busy}>
+        <Button variant="ghost" className="h-12 w-full rounded-none text-info-foreground" onClick={recheck} disabled={busy || !!d.busy}>
           {d.busy || busy ? "확인 중…" : "다시 확인"}
         </Button>
       </Group>
