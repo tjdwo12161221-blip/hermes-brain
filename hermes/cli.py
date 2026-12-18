@@ -255,7 +255,7 @@ def main(argv=None):
             return 1
         url = "http://127.0.0.1:%d/open?k=%s" % (port, k)
         if "--url" in argv[1:]:                                       # 폰 (SSH 포트 전달) 용: 본인이 달라고 할 때만 찍음
-            print("이 주소를 폰 브라우저에 붙여 넣으세요 (남에게 보이지 않게 · 뇌를 다시 켜면 바뀜):")
+            print("이 주소를 폰 브라우저에 붙여 넣으세요 (남에게 보이지 않게 · 뇌를 다시 켜도 그대로, 웹앱 「웹앱 열쇠」 에서 새로 만들 때만 바뀜):")
             print(url)
             return 0
         webbrowser.open(url)                                          # 키 든 주소는 화면 · 로그에 안 찍음
