@@ -25,7 +25,7 @@ from pathlib import Path
 
 from . import __version__, config, winsetup
 
-REPO = ""                                   # 공개 저장소 「주인/이름」 (태그 전에 채움). 비면 update 가 멈춤
+REPO = "tjdwo12161221-blip/hermes-brain"    # 공개 저장소 「주인/이름」. 비면 update 가 멈춤
 API = "https://api.github.com"
 WEB = "https://github.com"
 TAG_RE = re.compile(r"^v?\d+(\.\d+){1,3}$")

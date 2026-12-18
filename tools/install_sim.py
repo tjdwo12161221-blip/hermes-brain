@@ -153,7 +153,8 @@ def sim(tmp, uv, uv_python, uv_cache, py, state):
     with zipfile.ZipFile(uvzip, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(uv, "uv.exe")
     sha = hashlib.sha256(uvzip.read_bytes()).hexdigest()
-    upd = [('REPO = ""', 'REPO = "%s"' % REPO), ('API = "https://api.github.com"', 'API = "%s"' % base),
+    cur = re.search(r'^REPO = "[^"]*"', (ROOT / "hermes" / "update.py").read_text(encoding="utf-8"), re.M).group(0)
+    upd = [(cur, 'REPO = "%s"' % REPO), ('API = "https://api.github.com"', 'API = "%s"' % base),
            ('WEB = "https://github.com"', 'WEB = "%s"' % www.as_uri()),
            # 시험 묶음만: 주소 검사를 이 PC 의 시험 서버 (127.0.0.1 http) · 시험 폴더 (file://) 로 넓힘
            ('return u.scheme == "https" and u.hostname in HOSTS and u.port in (None, 443)',
