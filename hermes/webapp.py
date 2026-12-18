@@ -16,6 +16,11 @@ POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 �
 가상 기기 (4 차): 기기 약속과 같은 주소 GET /api/state · /api/session · /api/settings ·
   POST /api/tell · /api/new · /api/stop · /api/answer · /api/settings → 기기 문과 같은 코드 (gate.api_get · api_post).
   기기 목록 · seen 엔 안 남김. 허락 답은 같은 PC 라도 받음 (웹 키가 있어야 하니) → 로그에 「가상 기기에서 허락」.
+  1.3 앱 (devapps.py): /api/voice · /api/photo · /api/meet/* · /api/rec · /api/games* (이진 본문 = 경로마다 상한 ·
+  Content-Type 검사, 오류는 늘 JSON) + GET /api/state 에 recs. 게임 에뮬 /emu/mgba.js · mgba.wasm (hermes/web/emu).
+  가상 기기 화면 · 그 파일 · /emu/* 에만 COOP · COEP · CORP (에뮬 스레드). 실물 기기 문 (gate.py) 은 그대로.
+웹앱 설정 (1.3): /api/web/state 에 stt {key: set|env|"", model} · games {dir, n},
+  POST stt_key {key} ("" = 지움, 원문은 다시 안 줌) · stt_check {} (지금 키로 모델 읽기) · games_open {} (탐색기).
 보안: Host 가 127.0.0.1:<포트> · localhost:<포트> 가 아니면 403 (DNS 리바인딩).
   /api/web/* · 가상 기기 /api/* 는 머리말 X-Hermes-Web: 1, POST 는 Origin 도 같은 주소만 (다른 사이트의 요청 위조).
   + 쿠키 hermes_web_<포트> = 웹 키 (뇌가 켤 때 만들어 자료 폴더 web.key 에 씀 → 이 윈도우 계정만 읽음).
@@ -38,7 +43,7 @@ import types
 import urllib.parse
 from pathlib import Path
 
-from . import __version__, accounts, consent, gate, mdns, pair, titles
+from . import __version__, accounts, consent, devapps, gate, mdns, pair, stt, titles
 from .config import clean_text
 
 log = logging.getLogger("hermes.web")
@@ -50,15 +55,24 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/web/device.js": ("device.js", "text/javascript; charset=utf-8"),
          "/web/device.css": ("device.css", "text/css; charset=utf-8"),
          "/web/device-ui.js": ("device-ui.js", "text/javascript; charset=utf-8"),
-         "/web/device-ui.css": ("device-ui.css", "text/css; charset=utf-8")}
+         "/web/device-ui.css": ("device-ui.css", "text/css; charset=utf-8"),
+         "/emu/mgba.js": ("emu/mgba.js", "text/javascript; charset=utf-8"),       # 게임 에뮬 (mGBA-wasm 2.6.0, NOTICE)
+         "/emu/mgba.wasm": ("emu/mgba.wasm", "application/wasm")}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 HEADERS = (("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
            ("Content-Security-Policy", CSP), ("Referrer-Policy", "no-referrer"))
-# 가상 기기 화면 (/device): 자기 주소 파일만 + 틀에 못 넣음 (허락 단추를 다른 사이트가 덮어 누르게 하지 못하게)
-DEV_CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
-DEV_HEADERS = tuple((k, DEV_CSP if k == "Content-Security-Policy" else v) for k, v in HEADERS)
+# 가상 기기 화면 (/device): 자기 주소 파일만 + 틀에 못 넣음 (허락 단추를 다른 사이트가 덮어 누르게 하지 못하게).
+# 1.3: 갤러리 = blob: 그림 · 녹음 = blob: 소리, 게임 에뮬 = wasm + 스레드 워커 (blob: 포함)
+DEV_CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+           "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'none'")
+# 에뮬 스레드 (SharedArrayBuffer) = crossOriginIsolated → 가상 기기 화면 · 그 파일 · /emu/* 에만 (웹앱 / 는 그대로)
+ISOLATE = (("Cross-Origin-Opener-Policy", "same-origin"), ("Cross-Origin-Embedder-Policy", "require-corp"),
+           ("Cross-Origin-Resource-Policy", "same-origin"))
+DEV_HEADERS = tuple((k, DEV_CSP if k == "Content-Security-Policy" else v) for k, v in HEADERS) + ISOLATE
+DEV_FILES = frozenset(("/device", "/web/device.js", "/web/device.css", "/web/device-ui.js", "/web/device-ui.css",
+                       "/emu/mgba.js", "/emu/mgba.wasm"))
 VDEV = "가상 기기"
-VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST)
+VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST) | devapps.PATHS
 LOOPBACK = ("127.0.0.1", "::1")
 BODY_MAX = 64 * 1024
 DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버리고 400
@@ -84,7 +98,8 @@ def _thread(f):
 
 
 POSTS = ("pair", "unpair", "pick", "gemini", "allow_all", "recheck",
-         "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone")
+         "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
+         "stt_key", "stt_check", "games_open")
 
 
 def _kind(key, a):
@@ -106,8 +121,9 @@ def qr_svg(text) -> str:
 
 
 class Web:
-    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None, accounts=None):
+    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None, accounts=None, apps=None):
         self.brain, self.cfg, self.gdir, self.ctx = brain, cfg, Path(gdir), ctx
+        self.apps = apps or devapps.Apps(brain, cfg)   # 가상 기기 앱 (말하기 · 사진 · 녹음 · 게임)
         self.key = (key or "").encode("utf-8")        # 웹 키 (없으면 아무도 못 들어옴)
         self.mem = mem if mem is not None else types.SimpleNamespace(allow_all=False)   # cli 가 Permits 와 나눠 씀
         self.spawn = spawn or _thread                  # doctor 를 띄우는 법 (시험은 그 자리에서 부름)
@@ -223,6 +239,8 @@ class Web:
             "doctor": self.doctor(),
             "device": (WEB_DIR / "device.html").is_file(),      # 가상 기기 화면이 든 판인가 (단추 보이기)
             "new_agent": self._new_agent(),
+            "stt": stt.state(self.cfg),                         # 받아쓰기 키 (어디서만, 원문 없음) · 모델
+            "games": self.apps.games_state(),                   # 롬 폴더 · 롬 수
         }
 
     def sessions(self):
@@ -413,6 +431,31 @@ class Web:
         t.set("%s:%s" % (key, sid), title)
         return 200, {"ok": True}
 
+    # ---- 받아쓰기 · 게임 (1.3) ----
+
+    def stt_key(self, d):
+        """제미나이 키 저장 ("" = 지움). 원문은 다시 안 돌려주고 로그에도 안 남김."""
+        k = d.get("key")
+        if not isinstance(k, str):
+            raise ValueError("본문 모양")
+        try:
+            stt.save_key(k.strip())
+        except ValueError:
+            return 400, {"ok": False, "error": "키 모양이 이상해요 (영문 · 숫자 · - _ 20~200 자)"}
+        log.info("받아쓰기 키를 %s", "지웠어요" if not k.strip() else "바꿨어요")
+        return 200, {"ok": True, "stt": stt.state(self.cfg)}
+
+    def stt_check(self, d):
+        """지금 키로 모델 하나 읽기 (네트워크)."""
+        try:
+            stt.check(self.cfg)
+        except stt.SttError as e:
+            return e.code, {"ok": False, "error": str(e)}
+        return 200, {"ok": True, "error": None}
+
+    def games_open(self, d):
+        return self.apps.games_open()
+
     def phone(self, d, port):
         """폰용 QR: 60 초 · 한 번용 새 코드가 든 /open 주소 (SSH 포트 전달로 127.0.0.1:<포트> 가 이 PC 에 닿는 폰)."""
         code = secrets.token_urlsafe(24)
@@ -462,6 +505,7 @@ class Web:
 
     def handle(self, h, method):
         """local.Handler 가 넘긴 요청 하나에 답함."""
+        h.hermes_took = False                          # 이 요청 본문을 아직 안 읽음 (연결 하나에 요청 여럿)
         try:
             self._handle(h, method)
         except ValueError:                             # json.JSONDecodeError 도 ValueError
@@ -496,11 +540,13 @@ class Web:
                 data = (WEB_DIR / name).read_bytes()
             except FileNotFoundError:                  # 가상 기기 화면이 아직 없는 판
                 return self.out(h, 404, {})
-            return self.send(h, 200, data, ctype, base=DEV_HEADERS if path == "/device" else HEADERS)
+            return self.send(h, 200, data, ctype, base=DEV_HEADERS if path in DEV_FILES else HEADERS)
         if h.headers.get("X-Hermes-Web") != "1":
             return self.out(h, 403, {})
         if not self.cookie_ok(h, port):
             return self.out(h, 401, {"error": LOCKED})
+        if path in devapps.PATHS:
+            return self.vapp(h, method, path, url.query, here)
         if dev:
             return self.vdev(h, method, path, url.query, here)
         what = path[len("/api/web/"):]
@@ -513,7 +559,7 @@ class Web:
                 return self.out(h, 200, self.accounts_list())
             return self.out(h, 404, {})
         if what not in POSTS:
-            return self.out(h, 404, {})                # 본문은 안 읽고 연결을 닫음
+            return self.out(h, 404, {})                # 본문은 안 씀 (작으면 send 가 읽어 버림) · 연결을 닫음
         if not self.same_origin(h, here):
             return self.out(h, 403, {})
         d = self.body(h)
@@ -527,12 +573,14 @@ class Web:
         """가상 기기 요청 하나: 기기 문과 같은 코드 · 같은 응답 (오류 모양도 gate 그대로). seen 엔 안 남김."""
         if method == "POST":
             if path not in gate.API_POST:
-                return self.out(h, 404, {})            # 본문은 안 읽고 연결을 닫음
+                return self.out(h, 404, {})            # 본문은 안 씀 (작으면 send 가 읽어 버림) · 연결을 닫음
             if not self.same_origin(h, here):
                 return self.out(h, 403, {})
         try:
             if method == "GET":
                 code, obj = gate.api_get(self.brain, path, gate.parse_query(query))
+                if path == "/api/state" and code == 200:   # 가상 기기만: 녹음 카드 (기기 문은 그대로)
+                    obj = self.apps.with_recs(obj)
             else:
                 d = self.body(h, dev=True)
                 code, obj = gate.api_post(self.brain, path, d)
@@ -548,6 +596,67 @@ class Web:
             code, obj = gate.OOPS
         self.out(h, code, obj)
 
+    def vapp(self, h, method, path, query, here):
+        """가상 기기 앱 (devapps) 요청 하나. 오류도 늘 JSON, 롬 · 세이브 GET 만 바이트."""
+        if path not in (devapps.GET_PATHS if method == "GET" else devapps.POST_PATHS if method == "POST" else ()):
+            return self.out(h, 404, {})                # 본문은 안 씀 (작으면 send 가 읽어 버림) · 연결을 닫음
+        if method == "POST" and not self.same_origin(h, here):
+            return self.out(h, 403, {})
+        try:
+            code, obj = self.apps.route(method, path, query, lambda ctype, limit, empty=False: self.raw(h, ctype, limit, empty),
+                                        lambda: self.body(h, dev=True))
+        except devapps.BodyError as e:
+            code, obj = e.code, {"ok": False, "error": str(e)}
+        except ValueError:                             # json.JSONDecodeError 도 ValueError
+            code, obj = gate.BAD
+        except OSError:
+            raise                                      # 끊긴 연결 = handle_error
+        except Exception:
+            log.exception("가상 기기 앱 오류")
+            code, obj = gate.OOPS
+        if isinstance(obj, bytes):
+            return self.send(h, code, obj, "application/octet-stream")
+        self.out(h, code, obj)
+
+    def raw(self, h, ctype, limit, empty=False):
+        """이진 본문 (PCM · JPEG · 세이브): Content-Type 이 ctype, 크기 0 < n ≤ limit (empty = 0 도 됨).
+        아니면 BodyError (조금 넘치면 읽어 버리고, 아주 크면 안 읽고 닫음)."""
+        n = int(h.headers.get("Content-Length") or 0)
+        got = (h.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if h.headers.get("Transfer-Encoding") or n < 0:
+            raise devapps.BodyError(411, "본문 크기를 알 수 없어요")
+        if got != ctype:
+            raise devapps.BodyError(415, "본문 종류가 달라요 (%s)" % ctype)      # 작은 본문은 send 가 읽어 버림
+        if n > limit or (n == 0 and not empty):
+            if limit < n <= limit + DRAIN_MAX:
+                self.take(h, n)
+            raise devapps.BodyError(413, "너무 크거나 비었어요 (%d 바이트까지)" % limit)
+        data = self.take(h, n)
+        if len(data) != n:
+            raise ValueError("본문이 덜 옴")
+        return data
+
+    def take(self, h, n):
+        """본문 n 바이트 읽기 (읽었다고 표시 → send 가 다시 안 읽음)."""
+        h.hermes_took = True
+        return h.rfile.read(n) if n > 0 else b""
+
+    def drain(self, h):
+        """안 읽은 채 답하는 본문: 1 MB 이하면 읽어 버림 (윈도우는 안 읽은 채 닫으면 RST 로 답이 사라짐).
+        → 못 읽고 남았으면 참 (연결을 닫아야 다음 요청이 안 섞임)."""
+        if getattr(h, "hermes_took", True):
+            return False
+        h.hermes_took = True
+        try:
+            n = int(h.headers.get("Content-Length") or 0)
+        except ValueError:
+            return True
+        if h.headers.get("Transfer-Encoding") or not 0 <= n <= DRAIN_MAX:
+            return True
+        if n:
+            h.rfile.read(n)
+        return False
+
     def body(self, h, dev=False):
         """JSON 본문 → dict. dev = 가상 기기 (기기 문과 같은 검사: gate.load_body)."""
         if not (h.headers.get("Content-Type") or "").lower().startswith("application/json"):
@@ -557,9 +666,9 @@ class Web:
             raise ValueError("본문 크기")
         if n > BODY_MAX:
             if n <= DRAIN_MAX:
-                h.rfile.read(n)
+                self.take(h, n)
             raise ValueError("본문 크기")
-        raw = h.rfile.read(n)
+        raw = self.take(h, n)
         if dev:
             return gate.load_body(raw)
         d = json.loads(raw or b"{}", parse_constant=_no_const)
@@ -568,12 +677,13 @@ class Web:
         return clean_text(d)
 
     def send(self, h, code, body, ctype, extra=(), base=HEADERS):
+        left = self.drain(h)
         h.send_response(code)
         h.send_header("Content-Type", ctype)
         h.send_header("Content-Length", str(len(body)))
         for k, v in base + tuple(extra):
             h.send_header(k, v)
-        if code >= 400:
+        if code >= 400 or left:
             h.send_header("Connection", "close")
             h.close_connection = True
         h.end_headers()

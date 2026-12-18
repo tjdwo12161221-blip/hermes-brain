@@ -275,7 +275,9 @@ def test_state_shape(app):
     code, d = app.jcall("GET", "/api/web/state")
     assert code == 200
     assert set(d) == {"version", "gate", "agents", "devices", "devices_error", "allow_all", "gemini", "fw",
-                      "crash_count", "update", "doctor", "device", "new_agent"}
+                      "crash_count", "update", "doctor", "device", "new_agent", "stt", "games"}
+    assert d["stt"] == {"key": "", "model": "gemini-flash-latest"}                # 시험 = 키 없음
+    assert d["games"]["n"] == 0 and d["games"]["dir"].endswith("games")
     assert d["device"] is (webapp.WEB_DIR / "device.html").is_file()
     assert d["gate"] == {"host": "192.0.2.10", "port": 47620, "mdns": "hermes-pc"}
     assert d["new_agent"] == "claude"

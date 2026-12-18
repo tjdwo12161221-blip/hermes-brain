@@ -114,7 +114,15 @@
       "at": 1765500000,
       "busy": false
     },
-    "device": true
+    "device": true,
+    "stt": {
+      "key": "set",
+      "model": "gemini-flash-latest"
+    },
+    "games": {
+      "dir": "C:\\Users\\me\\hermes-brain\\games",
+      "n": 2
+    }
   },
   "GET /api/web/sessions": {
     "sessions": [

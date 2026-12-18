@@ -1,0 +1,2 @@
+# 게임 에뮬 파일은 받은 그대로 (줄 끝 바꾸지 않음 = sha 가 원본과 같게)
+hermes/web/emu/mgba.* -text
