@@ -1,8 +1,8 @@
 """PC 안 웹앱 (3 차): 이 PC 의 127.0.0.1 에서만 열리는 설정 화면. local.py (PC 안 문) 에 얹힙니다.
 
 GET  /open?k=<웹 키>                        키가 맞으면 쿠키를 주고 / 로 303 (틀리면 403). hermes open 이 엶
-GET  /  · /web/app.js · /web/style.css     화면 (hermes/web 안 정해진 파일만, 키 없이도 줌)
-GET  /device · /web/device.js · /web/device.css   가상 기기 화면 (4 차, 파일이 없는 판이면 404)
+GET  /  · /web/app.js · /web/app.css       화면 (hermes/web 안 정해진 파일만, 키 없이도 줌. web-src 에서 빌드)
+GET  /device · /web/device.js · /web/device.css · /web/device-ui.js · /web/device-ui.css   가상 기기 화면 (파일이 없는 판이면 404)
 GET  /api/web/state                        상태 한 번에 (device = 가상 기기 화면이 있나)
 GET  /api/web/sessions                     PC 클로드 세션 최근 목록 (기기에 보일 것 고르기)
 POST /api/web/pair {name, ssid, pw}        짝 키 + QR (SVG 글, 메모리에만)
@@ -36,10 +36,12 @@ log = logging.getLogger("hermes.web")
 WEB_DIR = Path(__file__).resolve().parent / "web"
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/web/app.js": ("app.js", "text/javascript; charset=utf-8"),
-         "/web/style.css": ("style.css", "text/css; charset=utf-8"),
+         "/web/app.css": ("app.css", "text/css; charset=utf-8"),
          "/device": ("device.html", "text/html; charset=utf-8"),
          "/web/device.js": ("device.js", "text/javascript; charset=utf-8"),
-         "/web/device.css": ("device.css", "text/css; charset=utf-8")}
+         "/web/device.css": ("device.css", "text/css; charset=utf-8"),
+         "/web/device-ui.js": ("device-ui.js", "text/javascript; charset=utf-8"),
+         "/web/device-ui.css": ("device-ui.css", "text/css; charset=utf-8")}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 HEADERS = (("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
            ("Content-Security-Policy", CSP), ("Referrer-Policy", "no-referrer"))

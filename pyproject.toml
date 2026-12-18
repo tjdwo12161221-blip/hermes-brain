@@ -19,7 +19,7 @@ build-backend = "setuptools.build_meta"
 include = ["hermes*"]
 
 [tool.setuptools.package-data]
-hermes = ["web/*"]                      # PC 웹앱 파일 (index.html · app.js · style.css)
+hermes = ["web/*"]                      # PC 웹앱 파일 (index.html · app.js · app.css · device*, web-src 빌드 결과)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,243 @@
+{
+  "_설명": "tools/check_web.py 가짜 뇌 자료 = 1.2 웹 API 계약 예시. 이름 · 메일은 가짜. 갈래 1 (뇌) 은 이 모양대로 응답, 갈래 2 · 3 (화면) 은 이 모양을 읽음.",
+  "GET /api/web/state": {
+    "version": "1.2.0",
+    "gate": {
+      "host": "192.0.2.10",
+      "port": 47620,
+      "mdns": "hermes-pc.local"
+    },
+    "new_agent": "claude",
+    "agents": [
+      {
+        "key": "claude",
+        "kind": "claude",
+        "label": "클로드 코드",
+        "name": "메인",
+        "on": true,
+        "status": "ready",
+        "fix": "",
+        "account": {
+          "email": "main@example.com",
+          "plan": "max",
+          "expires": null,
+          "auth": "login",
+          "dir": "기본"
+        }
+      },
+      {
+        "key": "claude2",
+        "kind": "claude",
+        "label": "클로드 코드",
+        "name": "회사",
+        "on": true,
+        "status": "ready",
+        "fix": "",
+        "account": {
+          "email": "work@example.com",
+          "plan": "team",
+          "expires": 1798704000,
+          "auth": "login",
+          "dir": ".claude-work"
+        }
+      },
+      {
+        "key": "gemini",
+        "kind": "gemini",
+        "label": "제미나이",
+        "name": "",
+        "on": false,
+        "status": "off",
+        "fix": "",
+        "account": null
+      },
+      {
+        "key": "echo",
+        "kind": "echo",
+        "label": "에코 (시험)",
+        "name": "",
+        "on": false,
+        "status": "off",
+        "fix": "",
+        "account": null
+      }
+    ],
+    "devices": [
+      {
+        "name": "책상",
+        "added": 1765000000,
+        "seen": 1765500000
+      }
+    ],
+    "devices_error": null,
+    "allow_all": false,
+    "gemini": {
+      "on": true,
+      "consent": false,
+      "warning": "제미나이를 켜면 agy 가 개인 계정 구독으로 돕니다 (가짜 경고 글)."
+    },
+    "fw": {
+      "v3": {
+        "ver": "1.1.1",
+        "size": 2144960,
+        "sha256": "0000",
+        "date": "Dec 18 2026 10:00:00"
+      },
+      "v1": {
+        "ver": "1.1.1",
+        "size": 2136176,
+        "sha256": "0000",
+        "date": "Dec 18 2026 10:00:00"
+      }
+    },
+    "crash_count": 0,
+    "update": {
+      "current": "1.2.0",
+      "latest": "1.2.0",
+      "newer": false
+    },
+    "doctor": {
+      "lines": [
+        [
+          true,
+          "클로드 코드 준비됨"
+        ],
+        [
+          true,
+          "기기 문 47620 열림"
+        ],
+        [
+          false,
+          "와이파이가 공용 네트워크 → 개인 네트워크로"
+        ]
+      ],
+      "at": 1765500000,
+      "busy": false
+    },
+    "device": true
+  },
+  "GET /api/web/sessions": {
+    "sessions": [
+      {
+        "agent": "claude",
+        "id": "11111111-1111-4111-8111-111111111111",
+        "title": "Hermes 디자인",
+        "cwd": "C:\\work\\hermes",
+        "mtime": 1765500000,
+        "picked": true,
+        "state": "working",
+        "name": ""
+      },
+      {
+        "agent": "claude",
+        "id": "22222222-2222-4222-8222-222222222222",
+        "title": "배포 준비",
+        "cwd": "C:\\work\\deploy",
+        "mtime": 1765499800,
+        "picked": true,
+        "state": "question",
+        "name": ""
+      },
+      {
+        "agent": "claude2",
+        "id": "33333333-3333-4333-8333-333333333333",
+        "title": "사무소 설계 검토 회의록 정리",
+        "cwd": "C:\\work\\office",
+        "mtime": 1765493000,
+        "picked": true,
+        "state": "done",
+        "name": "설계 검토"
+      },
+      {
+        "agent": "claude2",
+        "id": "44444444-4444-4444-8444-444444444444",
+        "title": "병원 프로그램",
+        "cwd": "C:\\work\\clinic",
+        "mtime": 1765410000,
+        "picked": false,
+        "state": "done",
+        "name": ""
+      }
+    ]
+  },
+  "GET /api/web/accounts": {
+    "busy": false,
+    "found": [
+      {
+        "dir": "C:\\Users\\me\\.claude",
+        "label": ".claude",
+        "email": "main@example.com",
+        "plan": "max",
+        "expires": null,
+        "added": "claude"
+      },
+      {
+        "dir": "C:\\Users\\me\\.claude-work",
+        "label": ".claude-work",
+        "email": "work@example.com",
+        "plan": "team",
+        "expires": 1798704000,
+        "added": "claude2"
+      },
+      {
+        "dir": "C:\\Users\\me\\.claude-side",
+        "label": ".claude-side",
+        "email": "side@example.com",
+        "plan": "pro",
+        "expires": null,
+        "added": null
+      }
+    ]
+  },
+  "POST /api/web/phone": {
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 29 29\"><path d=\"M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4z\"/></svg>",
+    "expires_s": 60,
+    "hint": "Termius 로 47621 길을 켠 폰 카메라로 찍기"
+  },
+  "POST /api/web/pair": {
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 29 29\"><path d=\"M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4z\"/></svg>",
+    "expires_s": 60,
+    "name": "새 기기"
+  },
+  "GET /api/state": {
+    "v": "fake0001",
+    "now": 1765500000.0,
+    "allow_all": false,
+    "sessions": [
+      {
+        "id": "claude:aaa",
+        "agent": "claude",
+        "acct": "",
+        "title": "Hermes 디자인",
+        "state": "working",
+        "note": "Bash · npm test",
+        "text": "",
+        "ask": "시험 돌려 줘",
+        "age": 3,
+        "since": 75
+      },
+      {
+        "id": "claude2:bbb",
+        "agent": "claude",
+        "acct": "회사",
+        "title": "설계 검토",
+        "state": "done",
+        "note": "검토 끝",
+        "text": "검토 끝났어요.",
+        "ask": "도면 검토해 줘",
+        "age": 300,
+        "since": null
+      }
+    ]
+  },
+  "GET /api/settings": {},
+  "GET /api/session": {
+    "_설명": "id 별 응답 (?id=...). 모양은 brain.session → 어댑터 detail + id",
+    "claude2:bbb": {
+      "id": "claude2:bbb",
+      "title": "설계 검토",
+      "state": "done",
+      "feed": []
+    }
+  }
+}

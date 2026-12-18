@@ -2,78 +2,14 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
 <title>Hermes 뇌</title>
-<link rel="stylesheet" href="/web/style.css">
-<script src="/web/app.js" defer></script>
+<link rel="stylesheet" href="/web/app.css">
+<script type="module" src="/web/app.js"></script>
 </head>
 <body>
-<p id="lock" class="lock" hidden></p>
-<main>
-  <h1>Hermes 뇌</h1>
-  <p id="err" class="err" hidden></p>
-
-  <section>
-    <h2>상태</h2>
-    <div class="card" id="c-state"></div>
-    <a class="card virt" id="c-virt" href="/device" target="_blank" rel="noopener" hidden>
-      <div class="row">
-        <div class="main"><div class="t">가상 기기 열기</div><div class="s">기기 없이 이 PC 에서 Hermes 화면으로 써 보기</div></div>
-        <span class="chev" aria-hidden="true">›</span>
-      </div>
-    </a>
-    <div class="card" id="c-doc"></div>
-  </section>
-
-  <section>
-    <h2>AI</h2>
-    <div class="card" id="c-ai"></div>
-  </section>
-
-  <section>
-    <h2>기기</h2>
-    <div class="card" id="c-dev"></div>
-    <div class="card" id="c-add" hidden>
-      <label class="row field"><span class="k">이름</span><input id="a-name" maxlength="40" autocomplete="off" spellcheck="false" placeholder="예: 책상"></label>
-      <label class="row field"><span class="k">와이파이</span><input id="a-ssid" maxlength="32" autocomplete="off" spellcheck="false" placeholder="비우면 이 PC 의 와이파이"></label>
-      <label class="row field"><span class="k">비밀번호</span><input id="a-pw" type="password" maxlength="64" autocomplete="new-password" placeholder="기기가 이미 알면 비움"></label>
-      <div class="row btns">
-        <button type="button" class="plain" id="a-cancel">취소</button>
-        <button type="button" class="fill blue" id="a-go">QR 만들기</button>
-      </div>
-    </div>
-    <div class="card qr" id="c-qr" hidden>
-      <div class="qrbox" id="q-box"></div>
-      <p class="qmsg" id="q-msg"></p>
-      <div class="bar" id="q-bar"><div id="q-fill"></div></div>
-      <p class="qleft" id="q-left"></p>
-      <button type="button" class="row link center" id="q-close">닫기</button>
-    </div>
-  </section>
-
-  <section>
-    <h2>기기에 보일 세션</h2>
-    <div class="card" id="c-ses"></div>
-    <p class="foot">켠 세션만 기기 목록에 보여요.</p>
-  </section>
-
-  <section>
-    <h2>허락</h2>
-    <div class="card" id="c-allow"></div>
-    <p class="foot red">켜면 뇌가 연 세션과 고른 세션은 묻지 않고 실행해요 · 뇌를 다시 켜면 꺼져요</p>
-  </section>
-
-  <section>
-    <h2>기기 펌웨어</h2>
-    <div class="card" id="c-fw"></div>
-  </section>
-
-  <section>
-    <h2>판</h2>
-    <div class="card" id="c-ver"></div>
-    <p class="foot" id="f-ver" hidden>PC 터미널에서 hermes update</p>
-  </section>
-</main>
+<div id="root"></div>
 </body>
 </html>

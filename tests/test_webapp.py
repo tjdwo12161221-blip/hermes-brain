@@ -140,19 +140,28 @@ def test_page_files_and_headers(app):
     assert not any(k.lower().startswith("access-control-") for k in h)
     code, h, _ = app.call("GET", "/web/app.js")
     assert code == 200 and h["Content-Type"].startswith("text/javascript")
-    code, h, _ = app.call("GET", "/web/style.css")
+    code, h, _ = app.call("GET", "/web/app.css")
     assert code == 200 and h["Content-Type"].startswith("text/css")
+    assert app.call("GET", "/web/style.css")[0] == 404           # 1.1 까지의 파일 (이제 없음)
     code, h, _ = app.call("GET", "/?x=1")
     assert code == 200
 
 
 def test_page_has_no_inline_or_outside_code():
-    # CSP 가 막을 인라인 스크립트 · 스타일 · 바깥 주소 (글꼴 · CDN) 가 화면 파일에 없어야 함
-    html, js, css = ((webapp.WEB_DIR / n).read_text(encoding="utf-8") for n in ("index.html", "app.js", "style.css"))
+    # CSP 가 막을 인라인 스크립트 · 스타일 · 바깥 주소 (글꼴 · CDN) 가 화면 파일에 없어야 함.
+    # app.js · app.css 는 web-src 빌드 결과 (React) → 실제 CSP 위반 0 건은 tools/check_web.py 로 브라우저에서 확인
+    html = (webapp.WEB_DIR / "index.html").read_text(encoding="utf-8")
     assert "<script>" not in html and "style=" not in html and " on" + "click" not in html
     assert "http" not in html
-    assert "url(" not in css and "@import" not in css and "@font-face" not in css
-    assert ".innerHTML" not in js and ".outerHTML" not in js and "eval(" not in js and "http:" not in js
+    for n in ("app.css", "device-ui.css"):
+        css = (webapp.WEB_DIR / n).read_text(encoding="utf-8")
+        assert "@import" not in css and "@font-face" not in css and "url(http" not in css, n
+    for n in ("app.js", "device-ui.js"):
+        js = (webapp.WEB_DIR / n).read_text(encoding="utf-8")
+        assert "eval(" not in js and "new Function(" not in js, n
+        for doc in ("https://react.dev/errors/", "https://base-ui.com/production-error"):   # 오류 안내 글 속 주소만
+            js = js.replace(doc, "")
+        assert "https://" not in js, n                                                       # 바깥 주소로 안 나감
 
 
 def test_wrong_host_403(app):
@@ -413,7 +422,7 @@ def test_api_needs_web_key_cookie(app):
     # 다른 쿠키와 섞여 있어도 맞는 키면 됨
     assert app.call("GET", "/api/web/state", cookie="a=1; " + app.good + "; b=2")[0] == 200
     # 화면 파일은 키 없이도 줌 (app.js 가 401 이면 안내 한 줄만)
-    for p in ("/", "/web/app.js", "/web/style.css"):
+    for p in ("/", "/web/app.js", "/web/app.css"):
         assert app.call("GET", p, cookie=None)[0] == 200
 
 

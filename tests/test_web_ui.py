@@ -1,4 +1,4 @@
-"""웹앱 화면 정적 검사 (4 차 「가상 기기 열기」). 서버 없이 hermes/web 파일만 읽음."""
+"""웹앱 화면 정적 검사. 서버 없이 hermes/web 파일만 읽음 (화면 동작은 tools/check_web.py 가 브라우저로)."""
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -35,27 +35,13 @@ def page():
     return p
 
 
-def test_virtual_device_link():
-    links = [x for x in page().links if x["attrs"].get("href") == "/device"]
-    assert len(links) == 1
-    a, text = links[0]["attrs"], links[0]["text"]
-    assert a.get("id") == "c-virt"
-    assert a.get("target") == "_blank" and "noopener" in (a.get("rel") or "").split()
-    assert "hidden" in a                                    # 상태에 device 가 오기 전엔 숨김
-    assert "가상 기기 열기" in text
-    assert "기기 없이 이 PC 에서 Hermes 화면으로 써 보기" in text
-
-
-def test_virtual_device_link_under_state():
-    html = (WEB / "index.html").read_text(encoding="utf-8")
-    i_state, i_virt, i_ai = html.index('id="c-state"'), html.index('id="c-virt"'), html.index('id="c-ai"')
-    assert i_state < i_virt < i_ai                          # 맨 위 「상태」 칸 바로 아래
-
-
-def test_virtual_device_link_follows_state():
-    js = (WEB / "app.js").read_text(encoding="utf-8")
-    assert re.search(r'\$\("c-virt"\)\.hidden\s*=', js)
-    assert "S.device === true" in js                        # 참일 때만 (없음 · 거짓이면 숨김)
+def test_loader_page():
+    # 1.2: 화면은 React (web-src 빌드). index.html 은 그릇 하나 + 빌드 파일 둘만 부름
+    tags = page().tags
+    assert ("div", {"id": "root"}) in tags
+    assert ("link", {"rel": "stylesheet", "href": "/web/app.css"}) in tags
+    assert ("script", {"type": "module", "src": "/web/app.js"}) in tags
+    assert [t for t, _ in tags].count("script") == 1
 
 
 def test_no_inline_handlers_or_style():

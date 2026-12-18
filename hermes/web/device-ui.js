@@ -1,0 +1,1 @@
+{let e=window.matchMedia(`(prefers-color-scheme: dark)`),t=()=>document.documentElement.classList.toggle(`dark`,e.matches);t(),e.addEventListener(`change`,t)}

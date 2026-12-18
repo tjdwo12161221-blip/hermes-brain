@@ -192,7 +192,7 @@ def fake_web(tmp_path, monkeypatch):
     """화면 파일을 임시 폴더로 (갈래 A 의 진짜 파일과 상관없이)."""
     d = tmp_path / "web"
     d.mkdir()
-    for n in ("index.html", "app.js", "style.css", "device.html", "device.js", "device.css"):
+    for n in ("index.html", "app.js", "app.css", "device.html", "device.js", "device.css", "device-ui.js", "device-ui.css"):
         (d / n).write_text("<!-- %s -->" % n, encoding="utf-8")
     monkeypatch.setattr(webapp, "WEB_DIR", d)
     return d

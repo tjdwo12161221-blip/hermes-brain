@@ -6,3 +6,8 @@ device_nvs.csv
 hermes-data/
 *.egg-info/
 .pytest_cache/
+
+# web-src 개발 파일 (빌드 결과만 hermes/web 에 커밋)
+web-src/node_modules/
+web-src/.shadcnio
+web-src/.env*
