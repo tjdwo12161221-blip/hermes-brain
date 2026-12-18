@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, MicIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, XIcon } from "lucide-react"
+import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MicIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,9 +15,9 @@ import { useBrain } from "./brain"
 import { ago, size } from "./format"
 import type { QrData } from "./types"
 
-type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | null
+type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "key" | null
 
-/** 아래 작은 카드: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 · 게임 롬 (누르면 시트) */
+/** 아래 작은 카드: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 · 게임 롬 · 웹앱 열쇠 (누르면 시트) */
 export function More() {
   const { S } = useBrain()
   const [open, setOpen] = useState<Which>(null)
@@ -46,6 +46,7 @@ export function More() {
     },
     { k: "stt", icon: <MicIcon />, title: "받아쓰기", sub: !S?.stt ? "" : S.stt.key ? STT_SHORT[S.stt.key] : <Bad>키 없음</Bad> },
     { k: "games", icon: <Gamepad2Icon />, title: "게임 롬", sub: !S?.games ? "" : S.games.n ? "롬 " + S.games.n + " 개" : "롬 없음" },
+    { k: "key", icon: <KeyRoundIcon />, title: "웹앱 열쇠", sub: "다시 켜도 그대로" },
   ]
   // 뇌가 아직 안 주는 칸 (받아쓰기 · 게임 롬) 은 숨김. 읽기 전에는 자리만 (카드 수가 안 바뀌게)
   const shown = cards.filter((c) => !S || ((c.k !== "stt" || !!S.stt) && (c.k !== "games" || !!S.games)))
@@ -74,6 +75,7 @@ export function More() {
           {open === "ver" && <VerPane />}
           {open === "stt" && <SttPane />}
           {open === "games" && <GamesPane />}
+          {open === "key" && <KeyPane />}
           <SheetClose render={<Button variant="ghost" size="icon" className="absolute top-2 right-2 size-11" />}>
             <XIcon />
             <span className="sr-only">닫기</span>
@@ -537,6 +539,54 @@ function GamesPane() {
         </Button>
       </Group>
       {opened && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">PC 에 탐색기로 열었어요</p>}
+    </>
+  )
+}
+
+// ---- 웹앱 열쇠 (1.3.1) ----
+
+const KEY_HOW = "폰 · 다른 브라우저는 PC 에서 hermes open --url 로 새 주소를 받아 다시 열어요"
+
+function KeyPane() {
+  const { flash } = useBrain()
+  const [ask, setAsk] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+
+  async function renew() {
+    setBusy(true)
+    try {
+      await api("key_new", {})
+      setDone(true)
+      setAsk(false)
+    } catch (e) {
+      flash(errText(e))
+    }
+    setBusy(false)
+  }
+
+  return (
+    <>
+      <Head title="웹앱 열쇠" desc="이 웹앱 · 가상 기기를 여는 키예요. 뇌를 다시 켜도 그대로라 폰 링크도 안 바뀌어요" />
+      <Group>
+        {ask ? (
+          <div className="p-3">
+            <Confirm icon={<KeyRoundIcon />} title="키를 새로 만들까요?" desc="이 브라우저는 그대로 열려 있어요." yes="새로 만들기" danger busy={busy} onNo={() => setAsk(false)} onYes={renew} />
+          </div>
+        ) : (
+          <Button
+            variant="ghost"
+            className="h-12 w-full gap-2 rounded-none text-destructive"
+            onClick={() => {
+              setDone(false)
+              setAsk(true)
+            }}
+          >
+            <KeyRoundIcon />키 새로 만들기
+          </Button>
+        )}
+      </Group>
+      <p className="mx-4 mb-4 text-xs break-keep text-muted-foreground">{done ? "새 키로 바꿨어요 · " + KEY_HOW : "링크가 샜다 싶을 때만 바꾸세요 · " + KEY_HOW}</p>
     </>
   )
 }

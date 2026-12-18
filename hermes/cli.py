@@ -129,7 +129,7 @@ def start(cfg, host=None, port=None):
     srv.closers = [loc]
     srv.stop_ev = threading.Event()
     addr = srv.server_address
-    web_key = secrets.token_urlsafe(32)                # 웹앱 키: 켤 때마다 새로, 자료 폴더 (이 계정만 읽음) 에
+    web_key = webapp.load_key(data / "web.key")       # 웹앱 키: 자료 폴더 (이 계정만 읽음) 그대로, 웹앱 「키 새로 만들기」 로만 바뀜
     loc.web = webapp.Web(brain, cfg, gdir, types.SimpleNamespace(
         host=lambda: addr[0], port=lambda: addr[1], mdns=mdns.host_name, fingerprint=lambda: gate.fingerprint(gdir),
         seen=srv.seen_copy, fw=lambda: devfw.fw_summary(data / "fw"), crash_count=lambda: devfw.crash_count(data / "crash"),
@@ -138,7 +138,6 @@ def start(cfg, host=None, port=None):
         key=web_key, mem=mem, accounts=accounts.Accounts(           # 웹앱 계정 더하기 · 빼기
             make=lambda k: claude_agent(cfg, k, writer), used=lambda k: config.agent_store(k).parent.exists(),
             extra=lambda: [a.claude_dir() for a in brain.agents.values() if hasattr(a, "claude_dir")]))
-    config.write_atomic(data / "web.key", web_key)    # hermes open 이 읽음
     try:
         loc.web.apps.boot()                            # 처리 중에 꺼진 녹음 카드 · 남은 회의 조각
     except Exception:

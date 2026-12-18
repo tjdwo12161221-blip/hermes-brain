@@ -213,6 +213,12 @@ def test_web_key_open_and_allow_all_in_memory(tmp_path, monkeypatch, capsys):
         assert c.path.read_bytes() == before                           # 설정 파일은 그대로
     finally:
         cli.stop(srv)
+    c.set("web_port", 0)
+    brain2, srv2 = cli.start(c, host="127.0.0.1", port=0)              # 1.3.1: 뇌를 다시 켜도 웹 키 그대로 (폰 링크 유지)
+    try:
+        assert (tmp_path / "web.key").read_text(encoding="utf-8") == key
+    finally:
+        cli.stop(srv2)
 
 
 def test_start_wires_added_claude_account(tmp_path, monkeypatch):

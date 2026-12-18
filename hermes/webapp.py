@@ -11,6 +11,7 @@ POST /api/web/unpair {name} · pick {agent, id, on} · gemini {on, agree} · all
 POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 안 받음) → 다음 claudeN 어댑터를 뇌에 더함
      account_remove {key} (기본 계정 빼고) · account {key, name} · agent {key, on} · new_agent {key}
      rename {agent, id, title} ("" = 원래 이름) · phone {} → 폰용 QR {svg, expires_s, hint}
+     key_new {} → 웹 키 새로 (web.key 바꿈 · 이 브라우저엔 새 쿠키 · 폰 QR 코드도 버림)
 폰 QR: http://127.0.0.1:<웹 포트>/open?k=<코드> (폰이 SSH 포트 전달로 이 PC 에 닿을 때). 코드 = 새로 만든 60 초 · 한 번용
   (늘 쓰는 웹 키 아님), /open 이 웹 키처럼 받고 바로 버림. 코드는 QR 그림 안에만 (응답 글 · 로그에 안 남김).
 가상 기기 (4 차): 기기 약속과 같은 주소 GET /api/state · /api/session · /api/settings ·
@@ -23,7 +24,8 @@ POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 �
   POST stt_key {key} ("" = 지움, 원문은 다시 안 줌) · stt_check {} (지금 키로 모델 읽기) · games_open {} (탐색기).
 보안: Host 가 127.0.0.1:<포트> · localhost:<포트> 가 아니면 403 (DNS 리바인딩).
   /api/web/* · 가상 기기 /api/* 는 머리말 X-Hermes-Web: 1, POST 는 Origin 도 같은 주소만 (다른 사이트의 요청 위조).
-  + 쿠키 hermes_web_<포트> = 웹 키 (뇌가 켤 때 만들어 자료 폴더 web.key 에 씀 → 이 윈도우 계정만 읽음).
+  + 쿠키 hermes_web_<포트> = 웹 키 (자료 폴더 web.key → 이 윈도우 계정만 읽음). 1.3.1 부터 뇌를 다시 켜도 그대로,
+    없거나 모양이 이상할 때만 새로 · 웹앱 key_new 로만 바뀜 (폰 링크가 재부팅 · 업데이트마다 안 바뀌게).
     없거나 틀리면 401 (머리말을 지어내는 이 PC 의 다른 프로그램 · 다른 계정을 막음). 키는 로그에 안 남김.
   CORS 머리말은 안 보냄. 본문 = JSON 64 KB 까지.
 「다 허용」 = mem.allow_all (뇌 메모리에만, 설정 파일에 안 씀 → 뇌를 다시 켜면 꺼짐).
@@ -44,7 +46,7 @@ import urllib.parse
 from pathlib import Path
 
 from . import __version__, accounts, consent, devapps, gate, mdns, pair, stt, titles
-from .config import clean_text
+from .config import clean_text, data_dir, write_atomic
 
 log = logging.getLogger("hermes.web")
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -99,7 +101,22 @@ def _thread(f):
 
 POSTS = ("pair", "unpair", "pick", "gemini", "allow_all", "recheck",
          "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
-         "stt_key", "stt_check", "games_open")
+         "stt_key", "stt_check", "games_open", "key_new")
+KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+
+
+def load_key(path):
+    """웹 키: 자료 폴더 web.key 를 그대로 (모양이 맞으면), 없거나 이상하면 새로 만들어 씀."""
+    path = Path(path)
+    try:
+        k = path.read_text(encoding="utf-8").strip()
+        if KEY_RE.match(k):
+            return k
+    except OSError:
+        pass
+    k = secrets.token_urlsafe(32)
+    write_atomic(path, k)
+    return k
 
 
 def _kind(key, a):
@@ -456,6 +473,19 @@ class Web:
     def games_open(self, d):
         return self.apps.games_open()
 
+    def key_new(self, h, port):
+        """웹 키 새로: 파일을 먼저 바꾸고 (실패하면 옛 키 그대로) 메모리 키 · 이 브라우저 쿠키를 바꿈.
+        다른 브라우저 · 폰은 401 → hermes open (--url) 로 다시. 폰 QR 한 번용 코드도 버림. 키는 로그에 안 남김."""
+        k = secrets.token_urlsafe(32)
+        write_atomic(data_dir() / "web.key", k)
+        with self._lk:
+            self.key = k.encode("utf-8")
+            self._codes = {}
+        log.info("웹 키를 새로 만들었어요")
+        cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (port, k)
+        return self.send(h, 200, json.dumps({"ok": True}).encode("utf-8"), "application/json; charset=utf-8",
+                         (("Set-Cookie", cookie),))
+
     def phone(self, d, port):
         """폰용 QR: 60 초 · 한 번용 새 코드가 든 /open 주소 (SSH 포트 전달로 127.0.0.1:<포트> 가 이 PC 에 닿는 폰)."""
         code = secrets.token_urlsafe(24)
@@ -563,6 +593,8 @@ class Web:
         if not self.same_origin(h, here):
             return self.out(h, 403, {})
         d = self.body(h)
+        if what == "key_new":
+            return self.key_new(h, port)
         code, obj = self.phone(d, port) if what == "phone" else getattr(self, what)(d)
         self.out(h, code, obj)
 

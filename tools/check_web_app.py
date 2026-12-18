@@ -600,6 +600,21 @@ def stt_games(r, scheme, size, case):
         p.keyboard.press("Escape")
         sheet.wait_for(state="detached")
 
+        # 웹앱 열쇠 (1.3.1): 다시 켜도 그대로 · 새로 만들기 = 한 번 더 묻고 key_new
+        p.get_by_role("button", name=re.compile("^웹앱 열쇠")).click()
+        sheet.get_by_text("뇌를 다시 켜도 그대로").wait_for()
+        g.no_overflow("웹앱 열쇠 시트")
+        g.shot("key")
+        if case == "none":
+            sheet.get_by_role("button", name="키 새로 만들기").click()
+            sheet.get_by_role("alertdialog", name="키를 새로 만들까요?").wait_for()
+            g.shot("key_ask")
+            sheet.get_by_role("button", name="새로 만들기", exact=True).click()
+            g.post("key_new")
+            sheet.get_by_text("새 키로 바꿨어요", exact=False).wait_for()
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+
 
 def locked(r, scheme):
     r.fake.mode = "locked"

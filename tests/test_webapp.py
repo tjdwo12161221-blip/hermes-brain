@@ -551,7 +551,7 @@ FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "web_fake.json").read
 NEW_POSTS = (("account_add", {"dir": "x", "name": "n"}), ("account_remove", {"key": "claude2"}),
              ("account", {"key": "claude", "name": "n"}), ("agent", {"key": "echo", "on": True}),
              ("new_agent", {"key": "echo"}), ("rename", {"agent": "claude", "id": "abc", "title": "n"}),
-             ("phone", {}))
+             ("phone", {}), ("key_new", {}))
 
 
 def add_work(app, name="회사"):
@@ -712,6 +712,38 @@ def test_phone_qr_one_time_code(app, monkeypatch, caplog):
     t[0] += 61
     assert app.call("GET", "/open?k=" + two, cookie=None)[0] == 403              # 60 초 지남
     assert app.call("GET", "/open?k=" + WEB_KEY, cookie=None)[0] == 303          # 웹 키는 그대로
+
+
+def test_load_key_keeps_file(tmp_path):
+    f = tmp_path / "web.key"
+    k = webapp.load_key(f)                                       # 없음 → 새로 만들어 씀
+    assert webapp.KEY_RE.match(k) and f.read_text(encoding="utf-8").strip() == k
+    assert webapp.load_key(f) == k                               # 다시 켜도 그대로
+    f.write_text("  " + k + "\n", encoding="utf-8")
+    assert webapp.load_key(f) == k                               # 앞뒤 빈칸 · 줄바꿈은 괜찮음
+    f.write_text("짧음", encoding="utf-8")
+    k2 = webapp.load_key(f)                                      # 모양이 이상하면 새로
+    assert k2 != k and webapp.KEY_RE.match(k2) and f.read_text(encoding="utf-8").strip() == k2
+
+
+def test_key_new(app, caplog):
+    caplog.set_level(logging.DEBUG)
+    app.call("POST", "/api/web/phone", {})
+    assert app.web._codes
+    code, h, raw = app.call("POST", "/api/web/key_new", {})
+    assert code == 200 and json.loads(raw) == {"ok": True}
+    m = h["Set-Cookie"]
+    pre = "hermes_web_%d=" % app.port
+    assert m.startswith(pre) and "HttpOnly" in m and "SameSite=Strict" in m
+    new = m[len(pre):].split(";")[0]
+    assert webapp.KEY_RE.match(new) and new != WEB_KEY
+    assert (webapp.data_dir() / "web.key").read_text(encoding="utf-8").strip() == new   # hermes open 이 읽는 파일
+    assert app.web._codes == {}                                   # 폰 QR 한 번용 코드도 버림
+    assert new not in caplog.text and new.encode() not in raw    # 키는 로그 · 본문에 없음
+    assert app.call("GET", "/api/web/state")[0] == 401            # 옛 쿠키 (다른 브라우저 · 폰) 는 잠김
+    assert app.call("GET", "/api/web/state", cookie=pre + new)[0] == 200
+    assert app.call("GET", "/open?k=" + WEB_KEY, cookie=None)[0] == 403
+    assert app.call("GET", "/open?k=" + new, cookie=None)[0] == 303
 
 
 def test_phone_codes_bounded(app):
