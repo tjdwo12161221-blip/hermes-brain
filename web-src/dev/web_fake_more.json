@@ -1,0 +1,186 @@
+{
+ "_설명": "tools/check_web_app.py 가 계약 자료 (tests/fixtures/web_fake.json) 위에 덮어 쓰는 추가 가짜 자료. 이름 · 메일은 가짜.",
+ "GET /api/web/state": {
+  "agents": [
+   {
+    "key": "claude",
+    "kind": "claude",
+    "label": "클로드 코드",
+    "name": "메인",
+    "on": true,
+    "status": "ready",
+    "fix": "",
+    "account": {
+     "email": "main@example.com",
+     "plan": "max",
+     "expires": null,
+     "auth": "login",
+     "dir": "기본"
+    }
+   },
+   {
+    "key": "claude2",
+    "kind": "claude",
+    "label": "클로드 코드",
+    "name": "회사",
+    "on": true,
+    "status": "logged_out",
+    "fix": "터미널에서 claude 로 다시 로그인",
+    "account": {
+     "email": "work@example.com",
+     "plan": "team",
+     "expires": 1798704000,
+     "auth": "login",
+     "dir": ".claude-work"
+    }
+   },
+   {
+    "key": "gemini",
+    "kind": "gemini",
+    "label": "제미나이",
+    "name": "",
+    "on": true,
+    "status": "ready",
+    "fix": "",
+    "account": null
+   },
+   {
+    "key": "echo",
+    "kind": "echo",
+    "label": "에코 (시험)",
+    "name": "",
+    "on": true,
+    "status": "ready",
+    "fix": "",
+    "account": null
+   }
+  ],
+  "gemini": {
+   "on": true,
+   "consent": true
+  },
+  "allow_all": true,
+  "crash_count": 2,
+  "update": {
+   "current": "1.2.0",
+   "latest": "1.2.1",
+   "newer": true
+  },
+  "devices": [],
+  "doctor": {
+   "lines": [
+    [
+     true,
+     "클로드 코드 준비됨"
+    ],
+    [
+     false,
+     "클로드 코드 (회사) 로그인 풀림"
+    ]
+   ],
+   "busy": false
+  }
+ },
+ "_sessions_extra": [
+  {
+   "agent": "claude2",
+   "id": "00000005-aaaa-4aaa-8aaa-000000000005",
+   "title": "주간 보고 정리",
+   "cwd": "C:\\work\\demo0",
+   "mtime": 1765400000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude",
+   "id": "00000006-aaaa-4aaa-8aaa-000000000006",
+   "title": "로그 파서 고치기",
+   "cwd": "C:\\work\\demo1",
+   "mtime": 1765395000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude",
+   "id": "00000007-aaaa-4aaa-8aaa-000000000007",
+   "title": "테스트 늘리기",
+   "cwd": "C:\\work\\demo2",
+   "mtime": 1765390000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude2",
+   "id": "00000008-aaaa-4aaa-8aaa-000000000008",
+   "title": "문서 번역",
+   "cwd": "C:\\work\\demo3",
+   "mtime": 1765385000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude",
+   "id": "00000009-aaaa-4aaa-8aaa-000000000009",
+   "title": "빌드 속도",
+   "cwd": "C:\\work\\demo4",
+   "mtime": 1765380000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude",
+   "id": "00000010-aaaa-4aaa-8aaa-000000000010",
+   "title": "아이콘 다듬기",
+   "cwd": "C:\\work\\demo5",
+   "mtime": 1765375000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude2",
+   "id": "00000011-aaaa-4aaa-8aaa-000000000011",
+   "title": "설정 화면",
+   "cwd": "C:\\work\\demo6",
+   "mtime": 1765370000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude",
+   "id": "00000012-aaaa-4aaa-8aaa-000000000012",
+   "title": "릴리스 노트",
+   "cwd": "C:\\work\\demo7",
+   "mtime": 1765365000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude",
+   "id": "00000013-aaaa-4aaa-8aaa-000000000013",
+   "title": "QR 크기 조정",
+   "cwd": "C:\\work\\demo8",
+   "mtime": 1765360000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  },
+  {
+   "agent": "claude2",
+   "id": "00000014-aaaa-4aaa-8aaa-000000000014",
+   "title": "폰 화면 점검",
+   "cwd": "C:\\work\\demo9",
+   "mtime": 1765355000,
+   "picked": false,
+   "state": "done",
+   "name": ""
+  }
+ ]
+}

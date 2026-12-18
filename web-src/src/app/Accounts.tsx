@@ -1,0 +1,420 @@
+import { useEffect, useRef, useState } from "react"
+import { EllipsisIcon, PlusIcon } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
+import { api, errText } from "./api"
+import { Logo, SectionTitle, StatusBadge, SWITCH_HIT } from "./bits"
+import { useBrain } from "./brain"
+import { accountLine, agentTitle, isGemini, kindOf, planName, shownAgents } from "./format"
+import type { Agent, Found } from "./types"
+
+const WORD: Record<string, string> = { ready: "준비됨", missing: "없음", logged_out: "로그인 풀림", limit: "한도", off: "꺼짐" }
+const MAIN = "claude" // 기본 로그인 계정 (뺄 수 없음)
+const NAME_N = 20
+
+
+
+export function Accounts() {
+  const { S } = useBrain()
+  const [rename, setRename] = useState<Agent | null>(null)
+  const [remove, setRemove] = useState<Agent | null>(null)
+  const [gemAsk, setGemAsk] = useState(false)
+
+  return (
+    <section>
+      <SectionTitle>AI · 계정</SectionTitle>
+      <Card className="gap-0 py-0">
+        {!S ? (
+          <div className="flex flex-col gap-3 p-4">
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+          </div>
+        ) : (
+          <>
+            {shownAgents(S.agents).map((a) => (
+              <div key={a.key}>
+                <AgentRow a={a} onRename={setRename} onRemove={setRemove} onGemini={() => setGemAsk(true)} gemAsk={gemAsk && isGemini(a)} />
+                <Separator />
+              </div>
+            ))}
+            <AddAccount />
+            <Separator />
+            <NewSession />
+          </>
+        )}
+      </Card>
+      <RenameAccount a={rename} onClose={() => setRename(null)} />
+      <RemoveAccount a={remove} onClose={() => setRemove(null)} />
+      <GeminiConsent open={gemAsk} onClose={() => setGemAsk(false)} />
+    </section>
+  )
+}
+
+function AgentRow({
+  a,
+  onRename,
+  onRemove,
+  onGemini,
+  gemAsk,
+}: {
+  a: Agent
+  onRename: (a: Agent) => void
+  onRemove: (a: Agent) => void
+  onGemini: () => void
+  gemAsk: boolean
+}) {
+  const { S, act } = useBrain()
+  const [want, setWant] = useState<boolean | null>(null) // 보낸 뒤 답 올 때까지 보일 값
+  if (!S) return null
+  const gem = isGemini(a)
+  const consent = S.gemini.consent
+  let st = a.status
+  let fix = a.fix || ""
+  if (gem && consent && a.on && st === "off") {
+    st = "" // 동의 직후: 뇌가 다음 확인 때 바꿈 (표 = 확인 중)
+    fix = ""
+  }
+  const needConsent = gem && !consent
+  const tone = needConsent ? "warn" : st === "ready" ? "ok" : st === "off" || !st ? "muted" : "bad"
+  const word = needConsent ? "동의 필요" : WORD[st] || st || "확인 중"
+  const checked = want ?? (gem ? (a.on && consent) || gemAsk : a.on)
+  const line = needConsent ? "켜려면 동의 한 번" : accountLine(a.account)
+  const claude = kindOf(a) === "claude"
+
+  async function onChange(on: boolean) {
+    if (gem && on && !consent) return onGemini() // 켤 때 경고 · 동의 먼저
+    setWant(on)
+    if (gem && !on) await act("gemini", { on: false })
+    else await act("agent", { key: a.key, on })
+    setWant(null)
+  }
+
+  const badge = (
+    <StatusBadge tone={tone} className="shrink-0">
+      {word}
+    </StatusBadge>
+  )
+  return (
+    <div className="flex min-h-16 items-center gap-3 px-4 py-2.5">
+      <Logo kind={kindOf(a)} label={a.label} />
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-medium">{a.label}</span>
+          {a.name && (
+            <Badge variant="secondary" className="max-w-28 truncate">
+              {a.name}
+            </Badge>
+          )}
+        </div>
+        {line && <p className="truncate text-xs text-muted-foreground">{line}</p>}
+        {fix && <p className="text-xs text-destructive">{fix}</p>}
+        <div className="mt-1 sm:hidden">{badge}</div>
+      </div>
+      <div className="hidden sm:block">{badge}</div>
+      {claude && (
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label={agentTitle(a) + " 메뉴"} />}>
+            <EllipsisIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-40">
+            <DropdownMenuItem className="min-h-11" onClick={() => onRename(a)}>
+              이름 바꾸기
+            </DropdownMenuItem>
+            {a.key !== MAIN && (
+              <DropdownMenuItem className="min-h-11" variant="destructive" onClick={() => onRemove(a)}>
+                빼기
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <Switch checked={checked} onCheckedChange={onChange} disabled={want !== null} aria-label={agentTitle(a) + " 켜기"} className={SWITCH_HIT} />
+    </div>
+  )
+}
+
+function GeminiConsent({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { S, flash, load } = useBrain()
+  const [busy, setBusy] = useState(false)
+  async function agree() {
+    setBusy(true)
+    try {
+      await api("gemini", { on: true, agree: true })
+      const g = S?.agents.find(isGemini)
+      if (g && !g.on) await api("agent", { key: g.key, on: true })
+      onClose()
+    } catch (e) {
+      flash(errText(e))
+    }
+    setBusy(false)
+    await load()
+  }
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>제미나이 켜기</DialogTitle>
+          <DialogDescription>{S?.gemini.warning}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
+          <Button className="h-11" onClick={agree} disabled={busy}>
+            동의하고 켜기
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function RenameAccount({ a, onClose }: { a: Agent | null; onClose: () => void }) {
+  const { act } = useBrain()
+  const [name, setName] = useState("")
+  const [busy, setBusy] = useState(false)
+  useEffect(() => setName(a?.name || ""), [a])
+  async function save() {
+    if (!a) return
+    setBusy(true)
+    if (await act("account", { key: a.key, name: name.trim() }, true)) onClose()
+    setBusy(false)
+  }
+  return (
+    <Dialog open={!!a} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>계정 이름</DialogTitle>
+          <DialogDescription>{accountLine(a?.account) || a?.label}</DialogDescription>
+        </DialogHeader>
+        <Field>
+          <FieldLabel htmlFor="acct-name">이름</FieldLabel>
+          <Input
+            id="acct-name"
+            className="h-11"
+            value={name}
+            maxLength={NAME_N}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="예: 회사"
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && save()}
+          />
+        </Field>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
+          <Button className="h-11" onClick={save} disabled={busy || !name.trim()}>
+            저장
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function RemoveAccount({ a, onClose }: { a: Agent | null; onClose: () => void }) {
+  const { act } = useBrain()
+  const [busy, setBusy] = useState(false)
+  async function go() {
+    if (!a) return
+    setBusy(true)
+    if (await act("account_remove", { key: a.key }, true)) onClose()
+    setBusy(false)
+  }
+  return (
+    <Dialog open={!!a} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>「{a?.name || a?.label}」 계정을 뺄까요?</DialogTitle>
+          <DialogDescription>이 계정 세션은 기기에서 안 보여요. 다시 더할 수 있어요.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
+          <Button variant="destructive" className="h-11" onClick={go} disabled={busy}>
+            빼기
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function defaultName(f: Found, n: number) {
+  const s = (f.label || "").replace(/^\.?claude[-_ ]?/i, "").trim()
+  return (s || "계정 " + n).slice(0, NAME_N)
+}
+
+function AddAccount() {
+  const { S, act, load, loadSes } = useBrain()
+  const [open, setOpen] = useState(false)
+  const [found, setFound] = useState<Found[] | null>(null)
+  const [err, setErr] = useState("")
+  const [pick, setPick] = useState<Found | null>(null)
+  const [name, setName] = useState("")
+  const [busy, setBusy] = useState(false)
+  const alive = useRef(true)
+  const again = useRef<number | undefined>(undefined)
+  useEffect(
+    () => () => {
+      alive.current = false
+      window.clearTimeout(again.current)
+    },
+    [],
+  )
+
+  async function find() {
+    window.clearTimeout(again.current)
+    setErr("")
+    try {
+      const d = await api<{ busy?: boolean; found?: Found[] }>("accounts")
+      if (!alive.current) return
+      setFound(d.found || [])
+      if (d.busy) again.current = window.setTimeout(find, 1500) // 뇌가 아직 찾는 중
+    } catch (e) {
+      if (alive.current) setErr(errText(e))
+    }
+  }
+
+  function toggle() {
+    const o = !open
+    setOpen(o)
+    if (o) {
+      setFound(null)
+      find()
+    } else window.clearTimeout(again.current)
+  }
+
+  async function add() {
+    if (!pick) return
+    setBusy(true)
+    if (await act("account_add", { dir: pick.dir, name: name.trim() })) {
+      setPick(null)
+      await Promise.all([find(), loadSes()])
+    }
+    setBusy(false)
+    await load()
+  }
+
+  const fresh = (found || []).filter((f) => !f.added)
+  const nClaude = S ? S.agents.filter((a) => kindOf(a) === "claude").length : 0
+  return (
+    <Collapsible open={open}>
+      <button type="button" onClick={toggle} aria-expanded={open} className="flex min-h-16 w-full items-center gap-3 px-4 py-2.5 text-left outline-none hover:bg-muted/50 focus-visible:bg-muted">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+          <PlusIcon className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-blue-600 dark:text-blue-400">클로드 계정 더하기</span>
+          <span className="block text-xs text-muted-foreground">이 PC 에 로그인된 계정을 찾아 보여 줘요</span>
+        </span>
+      </button>
+      <CollapsibleContent>
+        <div className="flex flex-col gap-2 px-4 pb-3 sm:pl-15">
+          {err ? (
+            <p className="text-sm text-destructive">{err}</p>
+          ) : found === null ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner /> 찾는 중…
+            </p>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">{fresh.length ? "찾음 · 새 클로드 로그인 " + fresh.length : "새로 찾은 클로드 로그인이 없어요"}</p>
+              {found.map((f) => (
+                <div key={f.dir} className="flex items-center gap-3 rounded-lg bg-muted/60 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{f.label || f.dir}</div>
+                    <div className="truncate text-xs text-muted-foreground">{[f.email, planName(f.plan)].filter(Boolean).join(" · ") || "로그인 정보 없음"}</div>
+                  </div>
+                  {f.added ? (
+                    <Badge variant="outline" className="shrink-0">
+                      더함
+                    </Badge>
+                  ) : (
+                    <Button
+                      className="h-11 shrink-0"
+                      onClick={() => {
+                        setPick(f)
+                        setName(defaultName(f, nClaude + 1))
+                      }}
+                    >
+                      더하기
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      </CollapsibleContent>
+      <Dialog open={!!pick} onOpenChange={(o) => !o && setPick(null)}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>클로드 계정 더하기</DialogTitle>
+            <DialogDescription>{[pick?.label, pick?.email].filter(Boolean).join(" · ")}</DialogDescription>
+          </DialogHeader>
+          <Field>
+            <FieldLabel htmlFor="acct-add-name">이름</FieldLabel>
+            <Input
+              id="acct-add-name"
+              className="h-11"
+              value={name}
+              maxLength={NAME_N}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="예: 회사"
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && name.trim() && add()}
+            />
+          </Field>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" className="h-11" />}>취소</DialogClose>
+            <Button className="h-11" onClick={add} disabled={busy || !name.trim()}>
+              더하기
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Collapsible>
+  )
+}
+
+function NewSession() {
+  const { S, act } = useBrain()
+  const [busy, setBusy] = useState(false)
+  if (!S) return null
+  const list = shownAgents(S.agents)
+  const items = list.map((a) => ({ value: a.key, label: agentTitle(a) }))
+  async function change(key: string | null) {
+    if (!key || key === S?.new_agent) return
+    setBusy(true)
+    await act("new_agent", { key })
+    setBusy(false)
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
+      <span className="text-sm">기기 「새 세션」 은</span>
+      <Select items={items} value={S.new_agent ?? null} onValueChange={change} disabled={busy}>
+        <SelectTrigger className="h-11 min-w-40 data-[size=default]:h-11" aria-label="새 세션 AI">
+          <SelectValue placeholder="고르기" />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false} align="end">
+          {list.map((a) => (
+            <SelectItem key={a.key} value={a.key} className="min-h-11">
+              <Logo kind={kindOf(a)} label={a.label} className="size-5 rounded-md" />
+              {agentTitle(a)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
