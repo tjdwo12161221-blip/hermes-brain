@@ -96,7 +96,7 @@ def make_req(qid, tool, inp, cut=False):
     if tool == ASK_TOOL:
         qs = ask_qs(inp.get("questions"))
         if qs:
-            return {"id": qid, "kind": "ask", "questions": qs}
+            return {"id": qid, "kind": "ask", "questions": qs, "pc": False}
     k = show_key(tool, inp)
     v = _flat(inp[k]) if k else ""
     if len(v) > LONG_N:                              # 가운데를 숨김 → 「항상」 으로 넘기지 않게
@@ -105,7 +105,7 @@ def make_req(qid, tool, inp, cut=False):
     name = one_line(clean_text(tool), TOOL_N)
     return {"id": qid, "kind": "perm", "tool": name, "desc": v,
             "why": one_line(clean_text(why), WHY_N) if isinstance(why, str) else "",
-            "always": "" if cut or tool in NO_ALWAYS else name}
+            "always": "" if cut or tool in NO_ALWAYS else name, "pc": False}
 
 
 def _ask_answers(qs, answers):

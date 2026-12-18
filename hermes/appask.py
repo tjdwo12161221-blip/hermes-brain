@@ -27,11 +27,16 @@ SENT_S = 20                   # 누른 뒤 기록에 답이 찍힐 때까지 「
 FAIL_S = 120                  # 못 넣은 이유를 기기에 보이는 시간
 NEXT = ["다음 질문", "Next question", "Next"]
 SEND = ["모두 보내기", "보내기", "제출", "Submit all", "Submit answers", "Submit", "Send"]
-ERRS = {"noapp": "PC 클로드 앱이 꺼져 있어요", "noq": "PC 앱에서 이 질문 창을 못 찾았어요 (앱에서 답해 주세요)",
-        "opt": "PC 앱에서 보기를 못 찾았어요 (앱에서 답해 주세요)", "q": "PC 앱 질문 창이 넘어가지 않았어요 (앱에서 답해 주세요)",
-        "send": "PC 앱에서 보내기를 못 눌렀어요 (앱에서 답해 주세요)", "time": "PC 앱이 답하지 않아요 (앱에서 답해 주세요)"}
-OTHER = "PC 앱에 답을 못 넣었어요 (앱에서 답해 주세요)"
-BUSY = "PC 앱에 답을 넣는 중이에요"
+OWN = ["직접 입력", "Other", "Type something"]   # 질문 창의 말로 답하는 칸
+# 기기 화면 (360 너비) 에 한 줄로: 못 넣으면 PC 앱에서 답하면 됨
+ERRS = {"noapp": "PC 앱이 꺼져 있어요", "noq": "앱 질문 창을 못 찾음", "opt": "앱에서 보기를 못 찾음",
+        "q": "앱 질문이 안 넘어감", "send": "앱에서 보내기 실패", "time": "PC 앱 응답 없음", "own": "앱 입력 칸을 못 찾음"}
+OTHER = "PC 앱에 못 넣음"
+BUSY = "PC 앱에 넣는 중"
+ONE_Q = "질문이 여럿이라 보기로"
+APP_S = 10                    # 앱 켜짐 확인 묵히는 시간
+IDLE_S = 60                   # 이만큼 PC 입력이 없어야 앱 화면을 넘김 (쓰는 중이면 안 넘김)
+IN_USE = "PC 사용 중 · PC에서 답해 주세요"
 
 
 def tag(tid):
@@ -64,6 +69,73 @@ def plan(questions, answers):
             names.append((str(o.get("label")) + " " + str(o.get("description") or "")).strip())
         out.append({"q": str(q.get("question") or ""), "multi": s["multi"], "names": names, "labels": labels})
     return out or None
+
+
+def text_plan(questions, text):
+    """말로 답 (질문 하나일 때만) → 누를 차례 [{"q", "multi", "names": [], "labels": [], "own": 말}] 또는 None."""
+    raw = [q for q in (questions if isinstance(questions, list) else []) if isinstance(q, dict) and ask_qs([q])]
+    text = str(text or "").strip()[:2000]
+    if len(raw) != 1 or not text:
+        return None
+    return [{"q": str(raw[0].get("question") or ""), "multi": bool(raw[0].get("multiSelect")), "names": [], "labels": [],
+             "own": text}]
+
+
+def app_windows():
+    """데스크톱 앱 창이 떠 있나 (윈도우: claude.exe 의 제목 있는 창 · 이름 끝 Claude). 못 보면 None."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except ImportError:
+        return None
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    found = []
+
+    def each(h, _):
+        if not u.IsWindowVisible(h):
+            return True
+        n = u.GetWindowTextLengthW(h)
+        if n <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(h, buf, n + 1)
+        if not buf.value.rstrip().endswith("Claude"):
+            return True
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        ph = k.OpenProcess(0x1000, False, pid.value)          # PROCESS_QUERY_LIMITED_INFORMATION
+        if ph:
+            try:
+                size = wintypes.DWORD(1024)
+                path = ctypes.create_unicode_buffer(1024)
+                if k.QueryFullProcessImageNameW(ph, 0, path, ctypes.byref(size)) and \
+                        os.path.basename(path.value).lower() == "claude.exe":
+                    found.append(h)
+                    return False
+            finally:
+                k.CloseHandle(ph)
+        return True
+    try:
+        u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    except OSError:
+        return None
+    return bool(found)
+
+
+def idle_s():
+    """PC 키보드 · 마우스가 마지막으로 쓰인 뒤 몇 초 (윈도우). 모르면 None."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class LII(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+        li = LII(ctypes.sizeof(LII), 0)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0
+    except (ImportError, AttributeError, OSError):
+        return None
 
 
 def session_roots():
@@ -114,11 +186,29 @@ def run_script(job, timeout=RUN_S):
 class AppAsk:
     """기기 답을 PC 앱 질문 창에 넣기. 한 번에 하나씩 (앱 화면을 그 세션으로 넘기므로)."""
 
-    def __init__(self, run=run_script, find=local_id, clock=time.monotonic, on=sys.platform == "win32"):
-        self.run, self.find, self.clock, self.on = run, find, clock, on
+    def __init__(self, run=run_script, find=local_id, clock=time.monotonic, on=sys.platform == "win32", alive=app_windows,
+                 idle=idle_s):
+        self.run, self.find, self.clock, self.on, self.alive, self.idle = run, find, clock, on, alive, idle
+        self._seen = (-1e9, True)                    # (시각, 앱 창 있었나)
         self._lk = threading.Lock()
         self._busy = False
         self._st = {}                                # 기기 세션 id -> (tid, "sending"|"sent"|"fail", 이유, 시각)
+
+    def app_up(self):
+        """데스크톱 앱이 켜져 있나 (APP_S 초 묵힘). 모르면 켜진 걸로 봄 (질문을 숨기지 않게)."""
+        t, up = self._seen
+        if self.clock() - t >= APP_S:
+            got = self.alive() if self.on else True
+            up = got is not False
+            self._seen = (self.clock(), up)
+        return up
+
+    def in_use(self):
+        """사용자가 PC 를 쓰는 중이면 True → 앱 화면을 넘기지 않음. 모르면 False."""
+        if not self.on:
+            return False
+        t = self.idle()
+        return t is not None and t < IDLE_S
 
     def status(self, sid, tid):
         """→ (None | "sending" | "fail", 이유)."""
@@ -133,13 +223,20 @@ class AppAsk:
             return "fail", why
         return None, None
 
-    def start(self, sid, cli_sid, pend, answers):
-        """기기 답으로 누르기 시작 (뒤에서). → 오류 글 또는 None."""
+    def start(self, sid, cli_sid, pend, answers, text=None):
+        """기기 답 (보기 answers 또는 말 text) 으로 누르기 시작 (뒤에서). → 오류 글 또는 None."""
         if not self.on:
-            return "PC 앱 질문은 윈도우에서만 기기로 답해요"
-        steps = plan(pend.get("questions"), answers)
-        if steps is None:
-            return BAD_ANS
+            return "윈도우에서만 돼요"
+        if text is not None and answers is None:
+            steps = text_plan(pend.get("questions"), text)
+            if steps is None:
+                return ONE_Q if str(text).strip() else "보낼 말이 비었어요"
+        else:
+            steps = plan(pend.get("questions"), answers)
+            if steps is None:
+                return BAD_ANS
+        if self.in_use():
+            return IN_USE
         with self._lk:
             if self._busy:
                 return BUSY
@@ -153,7 +250,7 @@ class AppAsk:
         try:
             lid = self.find(cli_sid)
             url = "claude://claude.ai/epitaxy/%s" % lid if lid else ""
-            out = self.run({"url": url, "wait": WAIT_S, "next": NEXT, "send": SEND, "qs": steps})
+            out = self.run({"url": url, "wait": WAIT_S, "next": NEXT, "send": SEND, "own": OWN, "qs": steps})
             if out != "OK":
                 code = out[4:].split(" ")[0] if out.startswith("ERR ") else ""
                 why = ERRS.get(code.rstrip("0123456789"), OTHER)

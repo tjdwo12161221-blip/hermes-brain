@@ -35,7 +35,7 @@ UNKNOWN = ("ready", "")                                # 첫 확인이 끝나기
 MAX_ROWS = 96
 DEV_TITLE_N = 16                                       # 기기 목록 제목 글자 수
 GONE = "이미 끝난 물음이에요"
-NO_PC = "PC 화면이 없어요"
+NO_PC = "이 세션은 기기에서 답해요"
 HIDE_N = 200                                           # 기기가 「PC에서 답하기」 · 「끝」 으로 닫은 물음 id 기억 수
 SET_KEYS, SET_KEY_N, SET_VAL_B = 64, 40, 2048      # 기기 설정: 모두 합쳐 키 수 · 키 길이 · 값 하나 JSON 바이트
 
@@ -145,7 +145,7 @@ class Brain:
                     nxt, pend = r.pop("next", None), r.pop("pend", None)
                     if req:
                         r["state"], r["req"] = "question", req
-                    elif pend and self.apps:                 # PC 앱 질문 창이 기다림 → 기기에도
+                    elif pend and self.apps and self.apps.app_up():   # PC 앱 질문 창이 기다림 → 기기에도 (앱이 꺼졌으면 안 띄움)
                         self._app_req(r, pend)
                     elif nxt and r.get("state") == "done":   # 답 끝 「▸ 다음:」 후보 → 기기가 골라 보냄 (/api/tell · /api/answer text)
                         h = hashlib.sha1(json.dumps([r.get("ask"), r.get("text"), nxt], ensure_ascii=False).encode("utf-8"))
@@ -170,12 +170,14 @@ class Brain:
         qs = ask_qs(pend.get("questions"))
         rid = "%s:a-%s" % (r["id"], appask.tag(pend["tid"]))
         if rid in self._hidden:                          # 기기에서 「PC에서 답하기」
-            r["note"] = "PC 앱 질문 창에서 기다려요"
+            r["note"] = "PC 앱에서 답 기다림"
             return
         if qs:
             r["state"] = "question"
-            r["req"] = {"id": rid, "kind": "ask", "questions": qs, "via": "app"}
-            if why:
+            r["req"] = {"id": rid, "kind": "ask", "questions": qs, "via": "app", "pc": True}
+            if self.apps.in_use():                         # PC 를 쓰는 중 → 기기는 보기만, 답은 PC 에서
+                r["note"] = appask.IN_USE
+            elif why:
                 r["note"] = why
 
     def _answer_app(self, sid, t, body):
@@ -183,9 +185,12 @@ class Brain:
         pend = a.app_ask(local) if a and self.apps and hasattr(a, "app_ask") else None
         if not pend or appask.tag(pend["tid"]) != t:
             return 409, {"ok": False, "error": GONE}
-        if body.get("behavior") == "deny" or (body.get("text") and body.get("answers") is None):
-            return 400, {"ok": False, "error": "PC 앱 질문은 보기를 골라 주세요 (말 · 거절은 PC 앱에서)"}
-        err = self.apps.start(sid, local, pend, body.get("answers"))
+        if body.get("behavior") == "deny":
+            return 400, {"ok": False, "error": "거절은 PC 앱에서"}
+        if not self.apps.app_up():
+            return 409, {"ok": False, "error": appask.ERRS["noapp"]}
+        text = body.get("text") if body.get("answers") is None else None
+        err = self.apps.start(sid, local, pend, body.get("answers"), text=text)
         if err:
             return 400, {"ok": False, "error": err}
         return 200, {"ok": True, "error": None}

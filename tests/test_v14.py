@@ -163,7 +163,7 @@ def test_app_ask_state_answer():
         jobs.append(job)
         gate.wait(2)
         return "OK" if len(jobs) == 1 else "ERR opt1"
-    apps = appask.AppAsk(run=run, find=lambda cid: "local_x", on=True)
+    apps = appask.AppAsk(run=run, find=lambda cid: "local_x", on=True, alive=lambda: True, idle=lambda: 999)
     b = Brain([a], Config({}), spawn=lambda f: f(), apps=apps)
     r = b.state()["sessions"][0]
     rid = r["req"]["id"]
@@ -202,8 +202,37 @@ def test_fw_answer_shapes():
     b2 = Brain([a2], Config({}), spawn=lambda f: f(), permits=P)
     nid = b2.state()["sessions"][0]["req"]["id"]
     assert b2.answer({"id": nid, "pc": True})[0] == 200 and "req" not in b2.state()["sessions"][0]   # 「끝」 = 닫기
-    assert b2.answer({"id": "claude:1:zz-1", "pc": True})[1]["error"] == "PC 화면이 없어요"
+    assert b2.answer({"id": "claude:1:zz-1", "pc": True})[1]["error"] == "이 세션은 기기에서 답해요"
     t, out, req = _ask(P, "claude:1")                     # 객관식에 말로 답 → 거절 + 그 말
     assert b2.answer({"id": req["id"], "text": "둘 다 아니고 3안"})[0] == 200
     t.join(2)
     assert out["r"]["behavior"] == "deny" and "둘 다 아니고 3안" in out["r"]["message"]
+
+
+def test_app_ask_text_and_app_down():
+    from hermes import appask
+    from hermes.config import Config
+    from hermes.sessions import Brain
+    from tests.test_sessions import Fake
+    one = {"tid": "toolu_2", "questions": QS["questions"][:1]}
+    a = Fake("claude", rows=[{"id": "s1", "title": "t", "state": "done", "text": "", "ask": "", "age": 0, "pend": one}])
+    a.app_ask = lambda sid: one
+    jobs, up, idle = [], [True], [999]
+    clock = [0.0]
+    apps = appask.AppAsk(run=lambda job: jobs.append(job) or "OK", find=lambda cid: None, on=True,
+                         alive=lambda: up[0], clock=lambda: clock[0], idle=lambda: idle[0])
+    b = Brain([a], Config({}), spawn=lambda f: f(), apps=apps)
+    rid = b.state()["sessions"][0]["req"]["id"]
+    assert b.state()["sessions"][0]["req"]["pc"] is True
+    assert b.answer({"id": rid, "text": "3안으로"})[0] == 200                  # 말로 답 = 직접 입력 칸
+    wait_until(lambda: not apps._busy)
+    assert jobs[0]["qs"] == [{"q": "어느 안?", "multi": False, "names": [], "labels": [], "own": "3안으로"}]
+    assert appask.text_plan(QS["questions"], "가") is None                    # 질문 여럿 = 보기로
+    up[0], clock[0] = False, 100.0                                              # 앱을 끔 → 질문 숨김
+    assert "req" not in b.state()["sessions"][0]
+    assert b.answer({"id": rid, "answers": {"어느 안?": "1안"}})[1]["error"] == appask.ERRS["noapp"]
+    up[0], clock[0], idle[0] = True, 200.0, 5                                  # PC 를 쓰는 중 → 안 넘김
+    st = b.state()["sessions"][0]
+    assert st["req"]["id"] == rid and st["note"] == appask.IN_USE
+    assert b.answer({"id": rid, "answers": {"어느 안?": "1안"}})[1]["error"] == appask.IN_USE
+    assert len(jobs) == 1

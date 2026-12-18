@@ -281,7 +281,7 @@ def test_question_row_and_req(tmp_path):
     r = st["sessions"][0]
     assert r["id"] == "aa:1" and r["state"] == "question"            # question 이 맨 앞
     assert r["req"] == {"id": p.pending("aa:1")["id"], "kind": "perm", "tool": "Bash", "desc": "npm test",
-                        "why": "시험", "always": ""}                  # Bash = 「항상」 단추 없음
+                        "why": "시험", "always": "", "pc": False}                  # Bash = 「항상」 단추 없음
     assert "req" not in st["sessions"][1]
     assert st["v"] != v0
     p.answer("aa:1", "deny")
@@ -333,7 +333,7 @@ def test_answer_pc_409(tmp_path):
     br = brain([Fake("aa", rows=[row("1", "working")])], cfg(tmp_path, aa=True), permits=p)
     th, _ = ask_bg(p, "aa:1", "Bash", {"command": "ls"})
     qid = wait_until(lambda: p.pending("aa:1"))["id"]
-    assert br.answer({"id": qid, "pc": True}) == (409, {"ok": False, "error": "PC 화면이 없어요"})
+    assert br.answer({"id": qid, "pc": True}) == (409, {"ok": False, "error": "이 세션은 기기에서 답해요"})
     assert p.pending("aa:1") is not None
     p.answer("aa:1", "deny")
     th.join(5)

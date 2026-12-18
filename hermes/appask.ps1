@@ -1,7 +1,8 @@
 # Hermes brain: answer a multiple-choice question (AskUserQuestion) that the Claude desktop app is showing,
 # by pressing its option buttons through UI Automation. Called by appask.py with one base64 JSON argument:
 #   {"url": "claude://... or empty", "wait": seconds, "next": [names], "send": [names],
-#    "qs": [{"q": question, "multi": bool, "names": ["label description", ...], "labels": ["label", ...]}]}
+#    "own": [names of the free-text box],
+#    "qs": [{"q": question, "multi": bool, "names": ["label description", ...], "labels": ["label", ...], "own": text}]}
 # Prints one ASCII line: OK | ERR <reason>. Keep this file ASCII (Windows PowerShell 5.1 reads it as ANSI).
 param([string]$b64)
 $ErrorActionPreference = "Stop"
@@ -56,6 +57,12 @@ try {
     }
     return $null
   }
+  function Box($names) {
+    foreach ($e in (Els)) {
+      if ((Kind $e) -eq "ControlType.Edit" -and (Shown $e) -and (@($names) -contains (Norm $e.Current.Name))) { return $e }
+    }
+    return $null
+  }
   function Press($e) { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
   function IsOn($e) {
     $t = $e.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
@@ -74,6 +81,13 @@ try {
   for ($i = 0; $i -lt $qs.Count; $i++) {
     $q = Norm $qs[$i].q
     if (-not (WaitQ $q 4)) { "ERR q$i"; exit 1 }
+    if ($qs[$i].own) {
+      $box = Box $job.own
+      if (-not $box) { "ERR own"; exit 1 }
+      $box.SetFocus()
+      $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$qs[$i].own)
+      Start-Sleep -Milliseconds 400
+    }
     $names = @($qs[$i].names); $labels = @($qs[$i].labels)
     for ($j = 0; $j -lt $labels.Count; $j++) {
       $e = Opt (Norm $names[$j]) (Norm $labels[$j])
