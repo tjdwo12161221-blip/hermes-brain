@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react"
+import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Message, MessageContent, MessageGroup } from "@/components/ui/message"
 import { Spinner } from "@/components/ui/spinner"
@@ -44,6 +45,8 @@ export function MessageList({
   working,
   stalled,
   loading,
+  more,
+  onMore,
   view,
 }: {
   sid: string
@@ -51,18 +54,29 @@ export function MessageList({
   working: boolean
   stalled: string | null
   loading: boolean
+  more?: boolean
+  onMore?: () => void
   view: DeviceView | null
 }) {
   const box = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   const last = useRef("")
+  const count = useRef(0)
+  const keep = useRef(-1)                  // 「이전 대화 더 보기」 누를 때 아래 끝에서의 거리 → 앞이 붙어도 보던 자리 그대로
 
   // 끝에 붙어 있었으면 · 칸이 바뀌면 맨 아래로
   useLayoutEffect(() => {
     const b = box.current
     if (!b) return
-    if (atEnd.current || last.current !== sid) b.scrollTop = b.scrollHeight
+    if (keep.current >= 0 && last.current === sid) {
+      if (turns.length !== count.current) {
+        b.scrollTop = b.scrollHeight - keep.current
+        keep.current = -1
+      }
+    } else if (atEnd.current || last.current !== sid) b.scrollTop = b.scrollHeight
+    if (last.current !== sid) keep.current = -1
     last.current = sid
+    count.current = turns.length
   })
   useEffect(() => {
     const b = box.current
@@ -100,6 +114,20 @@ export function MessageList({
         </Empty>
       ) : (
         <MessageGroup>
+          {more && onMore ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="self-center text-muted-foreground"
+              onClick={() => {
+                const b = box.current
+                keep.current = b ? b.scrollHeight - b.scrollTop : -1
+                onMore()
+              }}
+            >
+              이전 대화 더 보기
+            </Button>
+          ) : null}
           {turns.map((t, i) => (
             <MessageGroup key={i}>
               {t.me ? <Say me>{t.me}</Say> : null}

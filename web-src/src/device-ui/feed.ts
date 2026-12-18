@@ -4,7 +4,7 @@ import type { DeviceTab } from "./bridge"
 // 고른 세션의 대화: 뇌 GET /api/session?id=..&n=.. (기기 코드의 fetch 감싸기가 X-Hermes-Web: 1 을 붙임).
 // 다시 받는 때 = 기기와 같음 (상태 · 메모 · 글 · 물음이 바뀌면, 일하는 중이면 5 초마다).
 
-export const FEED_N = 20
+export const FEED_N = 20                 // 처음 · 「이전 대화 더 보기」 한 번에 늘리는 차례 수
 const WORKING_MS = 5000
 
 type FeedItem = { t?: string; final?: boolean }
@@ -44,8 +44,15 @@ export function turnsOf(feed: Feed | null, tab: DeviceTab | null): Turn[] {
     })
 }
 
-export function useSessionFeed(tab: DeviceTab | null): { turns: Turn[]; loading: boolean } {
+export function useSessionFeed(tab: DeviceTab | null): {
+  turns: Turn[]
+  loading: boolean
+  more: boolean
+  loadMore: () => void
+} {
   const id = tab?.id ?? ""
+  const [want, setWant] = useState<Record<string, number>>({})
+  const n = want[id] ?? FEED_N
   const sig = tab ? [tab.state, tab.note, tab.text, tab.ask].join("|") : ""
   const working = tab?.state === "working"
   const [feeds, setFeeds] = useState<Record<string, Feed>>({})
@@ -56,18 +63,18 @@ export function useSessionFeed(tab: DeviceTab | null): { turns: Turn[]; loading:
     if (!id) return
     let live = true
     const load = async () => {
-      const n = ++gen.current
+      const g = ++gen.current
       setBusy(id)
       try {
-        const r = await fetch("/api/session?id=" + encodeURIComponent(id) + "&n=" + FEED_N, { cache: "no-store" })
+        const r = await fetch("/api/session?id=" + encodeURIComponent(id) + "&n=" + n, { cache: "no-store" })
         if (r.ok) {
           const j = (await r.json()) as Feed
-          if (live && n === gen.current) setFeeds((f) => ({ ...f, [id]: j }))
+          if (live && g === gen.current) setFeeds((f) => ({ ...f, [id]: j }))
         }
       } catch {
         /* 다음 상태 변화 때 다시 */
       }
-      if (live && n === gen.current) setBusy("")
+      if (live && g === gen.current) setBusy("")
     }
     load()
     const t = working ? window.setInterval(load, WORKING_MS) : 0
@@ -75,7 +82,11 @@ export function useSessionFeed(tab: DeviceTab | null): { turns: Turn[]; loading:
       live = false
       if (t) window.clearInterval(t)
     }
-  }, [id, sig, working])
+  }, [id, sig, working, n])
 
-  return { turns: turnsOf(feeds[id] ?? null, tab), loading: !!id && busy === id && !feeds[id] }
+  const got = feeds[id]
+  // 앞이 더 있고, 받은 차례가 요청만큼 찼을 때만 (뇌가 읽는 범위 끝이면 더 늘려도 같음)
+  const more = !!got?.more && (got.feed?.length ?? 0) >= n
+  const loadMore = () => setWant((w) => ({ ...w, [id]: n + FEED_N }))
+  return { turns: turnsOf(got ?? null, tab), loading: !!id && busy === id && !got, more, loadMore }
 }

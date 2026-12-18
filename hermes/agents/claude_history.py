@@ -27,6 +27,7 @@ WORKING_S = 600             # 차례가 안 끝났어도 이만큼 조용하면 
 CHUNK = 1_000_000
 HEAD_BYTES = 256_000        # 앞에서 읽을 양 (제목 · 첫 말 · 폴더)
 INFO_BYTES = 4_000_000      # 목록 줄 하나에 끝에서 읽을 최대
+FEED_MAX = 200                # 세션 화면이 한 번에 받는 차례 수 최대 (웹 「이전 대화 더 보기」)
 FEED_BYTES = 40_000_000     # 세션 화면에 끝에서 읽을 최대
 BIG_LINE = 200_000
 USER_HEAD = re.compile(rb'"type"\s*:\s*"user"')
@@ -347,6 +348,6 @@ def _feed(path, n):
 def feed(path, n=1):
     """기기 세션 화면 (runner.detail 과 같은 모양) {"id", "feed": [{"me", "me_imgs", "items": [{"t", "final"}]}], "more"}.
     n = 뒤에서부터 차례 수. 사람 말 · 답 글만."""
-    n = max(1, min(int(n or 1), 30))
+    n = max(1, min(int(n or 1), FEED_MAX))
     path = Path(path)
     return _cached(("f", str(path), n), path.stat(), lambda: _feed(path, n))

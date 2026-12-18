@@ -14,7 +14,7 @@ const STATE: Record<string, string> = { working: "일하는 중", question: "답
 export function SidePanel() {
   const snap = useDevice()
   const tab = currentTab(snap)
-  const { turns, loading } = useSessionFeed(tab)
+  const { turns, loading, more, loadMore } = useSessionFeed(tab)
   const prompt = snap.prompt && snap.prompt.sid === snap.current ? snap.prompt : null
   const title = tab ? tab.title : "PC 세션 없음"
   const state = tab ? [STATE[tab.state] ?? "", tab.state === "working" ? tab.note : ""].filter(Boolean).join(" · ") : ""
@@ -38,6 +38,8 @@ export function SidePanel() {
             working={tab?.state === "working"}
             stalled={tab?.state === "stalled" ? tab.note || "멈춤" : null}
             loading={loading}
+            more={more}
+            onMore={loadMore}
             view={snap.view}
           />
         </div>
