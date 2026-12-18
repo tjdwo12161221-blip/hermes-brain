@@ -237,11 +237,11 @@ def test_committed_device_js_only_brain_api():
     assert used and used <= set(bd.BRAIN_API)
     assert 'h.set("X-Hermes-Web", "1")' in js and "window.fetch = function hermesFetch" in js
     assert bd.LOCKED in _files()["device.html"]
-    # 1.3 약속: 새 세션 (/api/new) 없음 · 녹음 · 사진 · 말 · 게임 경로 · 옛 X-Hermes 머리말은 감싸기에서 지움 (다른 곳에서 안 붙임)
-    assert set(bd.BRAIN_API) == {"/api/state", "/api/session", "/api/settings", "/api/tell", "/api/stop", "/api/answer",
+    # 1.4.5: 새 세션 (/api/new) = 옆 칸 「＋ 새 세션」 탭만 (기기 화면엔 없음) · 녹음 · 사진 · 말 · 게임 경로 · 옛 X-Hermes 머리말은 감싸기에서 지움
+    assert set(bd.BRAIN_API) == {"/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer",
                                  "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
                                  "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page"}
-    assert "/api/new" not in js and 'h.delete("X-Hermes")' in js
+    assert js.count("/api/new") == 1 and 'h.delete("X-Hermes")' in js     # 허용 목록에만 (기기 화면 코드는 안 부름)
     assert not re.search(r'"X-Hermes"\s*[:\]]', js) and js.count('"X-Hermes"') == 1
     # 이진 본문 (말 · 사진 · 녹음 조각 · 세이브) 은 제 Content-Type 그대로: json 은 본문이 있고 Content-Type 이 없을 때만
     assert 'if (o.body != null && !h.has("Content-Type")) h.set("Content-Type", "application/json");' in js
@@ -329,9 +329,10 @@ def test_committed_device_bridge():
         assert re.search(r"\b%s\(" % k, src), k
     ui = WEB.parent.parent / "web-src" / "src" / "device-ui"
     tabs = (ui / "session-tabs.tsx").read_text(encoding="utf-8")
-    assert "PlusIcon" not in tabs and 'select("")' not in tabs and "새 세션" not in tabs
-    for f in ui.rglob("*.ts*"):
-        assert "/api/new" not in f.read_text(encoding="utf-8"), f.name
+    # 1.4.5: 맨 앞 「＋ 새 세션」 탭 (옆 칸만) · 기기 칸을 ""로 고르지 않음 · /api/new 는 옆 칸 본체 한 곳에서만
+    assert "PlusIcon" in tabs and "새 세션" in tabs and 'select("")' not in tabs
+    calls = [f.name for f in ui.rglob("*.ts*") if 'fetch("/api/new"' in f.read_text(encoding="utf-8")]
+    assert calls == ["side-panel.tsx"], calls
 
 
 def test_committed_device_logo_by_kind():
