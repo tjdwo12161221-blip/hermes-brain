@@ -22,7 +22,7 @@ def _webapp_consts():
     """webapp.py 의 FILES · CSP · HEADERS · DEV_HEADERS 값만 그대로 읽음 (뇌 모듈 · 의존 패키지 안 부름)."""
     import ast
     tree = ast.parse(WEBAPP.read_text(encoding="utf-8"))
-    want = {"FILES", "CSP", "HEADERS", "DEV_CSP", "DEV_HEADERS"}
+    want = {"FILES", "CSP", "HEADERS", "DEV_CSP", "ISOLATE", "DEV_HEADERS", "DEV_FILES"}
     body = [n for n in tree.body if isinstance(n, ast.Assign) and {getattr(t, "id", None) for t in n.targets} & want]
     ns = {}
     exec(compile(ast.Module(body=body, type_ignores=[]), str(WEBAPP), "exec"), ns)
@@ -76,7 +76,7 @@ def serve(fx, web_dir):
                 f = web_dir / name
                 if not f.is_file():
                     return self._json(404, {})
-                return self._send(200, f.read_bytes(), ctype, webapp.DEV_HEADERS if p == "/device" else webapp.HEADERS)
+                return self._send(200, f.read_bytes(), ctype, webapp.DEV_HEADERS if p in webapp.DEV_FILES else webapp.HEADERS)
             if p.startswith("/api/"):
                 return self._api("GET")
             self._json(404, {})

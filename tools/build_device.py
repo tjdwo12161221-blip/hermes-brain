@@ -574,9 +574,9 @@ const MUSE = (() => {
     M.busy[id] = true;
     try {
       const r = await fetch("/api/session?id=" + encodeURIComponent(id) + "&n=" + FEED_N, { cache: "no-store" });
-      if (r.ok) { feeds[id] = await r.json(); M.at[id] = Date.now() }
+      if (r.ok) feeds[id] = await r.json();
     } catch (e) {}
-    M.busy[id] = false;
+    M.at[id] = Date.now(); M.busy[id] = false;   // 실패해도 5 초 쉼 (그리기마다 다시 부르지 않게)
     const s = sess(); if (s && s.id === id && here()) draw();
   }
   function want(s) {

@@ -388,12 +388,9 @@ def pc_main(r, scheme):
         g.post("account_add", {"dir": side, "name": "side"})
         dlg.wait_for(state="detached")
 
-        # 기기 「새 세션」
-        p.get_by_role("combobox", name="새 세션 AI").click()
-        p.get_by_role("option", name="클로드 코드 · 회사2").wait_for()
-        g.shot("new_session")
-        p.get_by_role("option", name="클로드 코드 · 회사2").click()
-        g.post("new_agent", {"key": "claude2"})
+        # 기기 「새 세션」 칸은 1.3 에서 뺌 → 고르는 줄도 없어야 함
+        if p.get_by_role("combobox", name="새 세션 AI").count():
+            r.fail(g.name, "새 세션 AI 고르기가 아직 보임")
 
         # 세션: 계정 탭 · 검색 · 이름 · 고르기
         p.get_by_role("tab", name="회사2").click()

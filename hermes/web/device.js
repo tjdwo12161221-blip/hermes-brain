@@ -176,9 +176,9 @@ const MUSE = (() => {
     M.busy[id] = true;
     try {
       const r = await fetch("/api/session?id=" + encodeURIComponent(id) + "&n=" + FEED_N, { cache: "no-store" });
-      if (r.ok) { feeds[id] = await r.json(); M.at[id] = Date.now() }
+      if (r.ok) feeds[id] = await r.json();
     } catch (e) {}
-    M.busy[id] = false;
+    M.at[id] = Date.now(); M.busy[id] = false;
     const s = sess(); if (s && s.id === id && here()) draw();
   }
   function want(s) {

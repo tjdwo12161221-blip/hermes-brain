@@ -255,6 +255,12 @@
   "GET /api/settings": {},
   "GET /api/session": {
     "_설명": "id 별 응답 (?id=...). 모양은 brain.session → 어댑터 detail + id",
+    "claude:aaa": {
+      "id": "claude:aaa",
+      "title": "Hermes 디자인",
+      "state": "working",
+      "feed": [{"me": "시험 돌려 줘", "me_imgs": [], "items": [{"t": "시험을 돌리는 중이에요.", "final": false}]}]
+    },
     "claude2:bbb": {
       "id": "claude2:bbb",
       "title": "설계 검토",

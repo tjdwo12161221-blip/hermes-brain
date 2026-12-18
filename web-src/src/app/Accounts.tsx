@@ -8,7 +8,6 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -48,8 +47,6 @@ export function Accounts() {
               </div>
             ))}
             <AddAccount />
-            <Separator />
-            <NewSession />
           </>
         )}
       </Card>
@@ -372,37 +369,5 @@ function AddAccount() {
         </DialogContent>
       </Dialog>
     </Collapsible>
-  )
-}
-
-function NewSession() {
-  const { S, act } = useBrain()
-  const [busy, setBusy] = useState(false)
-  if (!S) return null
-  const list = shownAgents(S.agents)
-  const items = list.map((a) => ({ value: a.key, label: agentTitle(a) }))
-  async function change(key: string | null) {
-    if (!key || key === S?.new_agent) return
-    setBusy(true)
-    await act("new_agent", { key })
-    setBusy(false)
-  }
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
-      <span className="text-sm">기기 「새 세션」 은</span>
-      <Select items={items} value={S.new_agent ?? null} onValueChange={change} disabled={busy}>
-        <SelectTrigger className="h-11 min-w-40 data-[size=default]:h-11" aria-label="새 세션 AI">
-          <SelectValue placeholder="고르기" />
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false} align="end">
-          {list.map((a) => (
-            <SelectItem key={a.key} value={a.key} className="min-h-11">
-              <Logo kind={kindOf(a)} label={a.label} className="size-5 rounded-md" />
-              {agentTitle(a)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
   )
 }
