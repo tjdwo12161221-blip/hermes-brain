@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 정본 sha256 9369f1d5ae7e -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<title>Hermes 가상 기기</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/device.css">
+<script src="/web/device.js" defer></script>
+</head>
+<body>
+<p id="locked" hidden>터미널에서 hermes open 으로 여세요</p>
+<div id="dev">
+  <div id="win" class="abs"><div id="scrwrap" class="abs"><div id="camLayer"></div><div id="scr"></div><div id="txtLayer" hidden><div class="txbar"><div class="txto" id="txtTo"></div><div class="txrow"><input id="txtIn" type="text" maxlength="2000" autocomplete="off" enterkeyhint="send" aria-label="보낼 글"><button id="txtGo" type="button">보내기</button></div><div class="txhint">Enter 보내기 · Esc 닫기</div></div></div></div></div>
+  <div id="padwell" class="abs"></div><div id="pad" class="abs"><div id="padHi" class="abs"></div><div id="padc" class="abs"></div></div>
+  <div id="holes"></div>
+  <div id="well" class="abs"></div>
+  <div id="kEsc" class="abs cap"><i></i><b>바로</b></div>
+  <div id="kVoice" class="abs cap"><i></i><b>Esc</b></div>
+  <div id="kL1" class="abs"><i></i></div>
+  <div id="l1a" class="abs l1hit"></div><div id="l1b" class="abs l1hit"></div>
+</div>
+<div id="below"><span></span><br><a href="#" id="calopen">크기 맞추기</a></div>
+<div id="start"><b>Hermes</b><span>한 번 눌러서 시작<br>(소리 · 화면 켜 두기 · L1 = 글로 말하기)</span></div>
+<div id="cal">
+  <p>신용카드 (보통 크기) 를 화면에 세로로 대고<br>파란 칸이 카드와 딱 맞을 때까지 조절</p>
+  <div id="card">카드</div>
+  <div class="row2"><button id="cm">−</button><input id="cr" type="range" min="3" max="9" step="0.01"><button id="cp">+</button></div>
+  <p id="cv"></p>
+  <div class="row2"><button id="cc">취소</button><button id="co" class="ok">맞음</button></div>
+</div>
+</body>
+</html>

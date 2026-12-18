@@ -2,12 +2,16 @@
 
 GET  /open?k=<웹 키>                        키가 맞으면 쿠키를 주고 / 로 303 (틀리면 403). hermes open 이 엶
 GET  /  · /web/app.js · /web/style.css     화면 (hermes/web 안 정해진 파일만, 키 없이도 줌)
-GET  /api/web/state                        상태 한 번에
+GET  /device · /web/device.js · /web/device.css   가상 기기 화면 (4 차, 파일이 없는 판이면 404)
+GET  /api/web/state                        상태 한 번에 (device = 가상 기기 화면이 있나)
 GET  /api/web/sessions                     PC 클로드 세션 최근 목록 (기기에 보일 것 고르기)
 POST /api/web/pair {name, ssid, pw}        짝 키 + QR (SVG 글, 메모리에만)
 POST /api/web/unpair {name} · pick {id, on} · gemini {on, agree} · allow_all {on} · recheck
+가상 기기 (4 차): 기기 약속과 같은 주소 GET /api/state · /api/session · /api/settings ·
+  POST /api/tell · /api/new · /api/stop · /api/answer · /api/settings → 기기 문과 같은 코드 (gate.api_get · api_post).
+  기기 목록 · seen 엔 안 남김. 허락 답은 같은 PC 라도 받음 (웹 키가 있어야 하니) → 로그에 「가상 기기에서 허락」.
 보안: Host 가 127.0.0.1:<포트> · localhost:<포트> 가 아니면 403 (DNS 리바인딩).
-  /api/web/* 는 머리말 X-Hermes-Web: 1, POST 는 Origin 도 같은 주소만 (다른 사이트의 요청 위조).
+  /api/web/* · 가상 기기 /api/* 는 머리말 X-Hermes-Web: 1, POST 는 Origin 도 같은 주소만 (다른 사이트의 요청 위조).
   + 쿠키 hermes_web_<포트> = 웹 키 (뇌가 켤 때 만들어 자료 폴더 web.key 에 씀 → 이 윈도우 계정만 읽음).
     없거나 틀리면 401 (머리말을 지어내는 이 PC 의 다른 프로그램 · 다른 계정을 막음). 키는 로그에 안 남김.
   CORS 머리말은 안 보냄. 본문 = JSON 64 KB 까지.
@@ -32,10 +36,18 @@ log = logging.getLogger("hermes.web")
 WEB_DIR = Path(__file__).resolve().parent / "web"
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/web/app.js": ("app.js", "text/javascript; charset=utf-8"),
-         "/web/style.css": ("style.css", "text/css; charset=utf-8")}
+         "/web/style.css": ("style.css", "text/css; charset=utf-8"),
+         "/device": ("device.html", "text/html; charset=utf-8"),
+         "/web/device.js": ("device.js", "text/javascript; charset=utf-8"),
+         "/web/device.css": ("device.css", "text/css; charset=utf-8")}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 HEADERS = (("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
            ("Content-Security-Policy", CSP), ("Referrer-Policy", "no-referrer"))
+# 가상 기기 화면 (/device): 자기 주소 파일만 + 틀에 못 넣음 (허락 단추를 다른 사이트가 덮어 누르게 하지 못하게)
+DEV_CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+DEV_HEADERS = tuple((k, DEV_CSP if k == "Content-Security-Policy" else v) for k, v in HEADERS)
+VDEV = "가상 기기"
+VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST)
 LOOPBACK = ("127.0.0.1", "::1")
 BODY_MAX = 64 * 1024
 DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버리고 400
@@ -152,6 +164,7 @@ class Web:
             "crash_count": self._c("crash_count", 0),
             "update": self._c("update", {"current": __version__, "latest": None, "newer": False}),
             "doctor": self.doctor(),
+            "device": (WEB_DIR / "device.html").is_file(),      # 가상 기기 화면이 든 판인가 (단추 보이기)
         }
 
     def _claude(self):
@@ -238,7 +251,8 @@ class Web:
     def mine(self, path):
         """웹앱이 받을 경로인가 (나머지는 PC 안 문이 그대로)."""
         p = urllib.parse.urlsplit(path).path
-        return p in FILES or p == "/open" or p.startswith("/web/") or p.startswith("/api/web/")
+        return (p in FILES or p in VDEV_PATHS or p == "/open" or p.startswith("/web/")
+                or p.startswith("/api/web/"))
 
     def key_ok(self, v):
         return bool(self.key) and hmac.compare_digest(v.encode("utf-8", "replace"), self.key)
@@ -279,15 +293,22 @@ class Web:
                 return self.out(h, 403, {"error": LOCKED})
             cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (port, self.key.decode())
             return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", "/"), ("Set-Cookie", cookie)))
-        if not path.startswith("/api/web/"):
+        dev = path in VDEV_PATHS                       # 가상 기기 = 기기 약속과 같은 주소
+        if not dev and not path.startswith("/api/web/"):
             if method != "GET" or path not in FILES:
                 return self.out(h, 404, {})
             name, ctype = FILES[path]
-            return self.send(h, 200, (WEB_DIR / name).read_bytes(), ctype)
+            try:
+                data = (WEB_DIR / name).read_bytes()
+            except FileNotFoundError:                  # 가상 기기 화면이 아직 없는 판
+                return self.out(h, 404, {})
+            return self.send(h, 200, data, ctype, base=DEV_HEADERS if path == "/device" else HEADERS)
         if h.headers.get("X-Hermes-Web") != "1":
             return self.out(h, 403, {})
         if not self.cookie_ok(h, port):
             return self.out(h, 401, {"error": LOCKED})
+        if dev:
+            return self.vdev(h, method, path, url.query, here)
         what = path[len("/api/web/"):]
         if method == "GET":
             if what == "state":
@@ -297,12 +318,41 @@ class Web:
             return self.out(h, 404, {})
         if what not in ("pair", "unpair", "pick", "gemini", "allow_all", "recheck"):
             return self.out(h, 404, {})                # 본문은 안 읽고 연결을 닫음
-        if (h.headers.get("Origin") or "") not in ["http://" + x for x in here]:
+        if not self.same_origin(h, here):
             return self.out(h, 403, {})
         code, obj = getattr(self, what)(self.body(h))
         self.out(h, code, obj)
 
-    def body(self, h):
+    def same_origin(self, h, here):
+        return (h.headers.get("Origin") or "") in ["http://" + x for x in here]
+
+    def vdev(self, h, method, path, query, here):
+        """가상 기기 요청 하나: 기기 문과 같은 코드 · 같은 응답 (오류 모양도 gate 그대로). seen 엔 안 남김."""
+        if method == "POST":
+            if path not in gate.API_POST:
+                return self.out(h, 404, {})            # 본문은 안 읽고 연결을 닫음
+            if not self.same_origin(h, here):
+                return self.out(h, 403, {})
+        try:
+            if method == "GET":
+                code, obj = gate.api_get(self.brain, path, gate.parse_query(query))
+            else:
+                d = self.body(h, dev=True)
+                code, obj = gate.api_post(self.brain, path, d)
+                if path == "/api/answer":              # 기기 문은 같은 PC 답을 막음 → 웹 키가 있는 여기만 받고 남김
+                    b = d.get("behavior")
+                    log.info("%s에서 허락 답 %s → %d", VDEV, b if b in ("allow", "deny") else "?", code)
+        except ValueError:                             # json.JSONDecodeError 도 ValueError
+            code, obj = gate.BAD
+        except OSError:
+            raise                                      # 끊긴 연결 = handle_error
+        except Exception:
+            log.exception("가상 기기 오류")
+            code, obj = gate.OOPS
+        self.out(h, code, obj)
+
+    def body(self, h, dev=False):
+        """JSON 본문 → dict. dev = 가상 기기 (기기 문과 같은 검사: gate.load_body)."""
         if not (h.headers.get("Content-Type") or "").lower().startswith("application/json"):
             raise ValueError("JSON 만")
         n = int(h.headers.get("Content-Length") or 0)
@@ -312,16 +362,19 @@ class Web:
             if n <= DRAIN_MAX:
                 h.rfile.read(n)
             raise ValueError("본문 크기")
-        d = json.loads(h.rfile.read(n) or b"{}", parse_constant=_no_const)
+        raw = h.rfile.read(n)
+        if dev:
+            return gate.load_body(raw)
+        d = json.loads(raw or b"{}", parse_constant=_no_const)
         if not isinstance(d, dict):
             raise ValueError("본문 모양")
         return clean_text(d)
 
-    def send(self, h, code, body, ctype, extra=()):
+    def send(self, h, code, body, ctype, extra=(), base=HEADERS):
         h.send_response(code)
         h.send_header("Content-Type", ctype)
         h.send_header("Content-Length", str(len(body)))
-        for k, v in HEADERS + tuple(extra):
+        for k, v in base + tuple(extra):
             h.send_header(k, v)
         if code >= 400:
             h.send_header("Connection", "close")

@@ -5,7 +5,7 @@ POST /permit {"id", "tool_name", "input", "cut"?} → permits.ask 결과 (기기
   cut = permit_mcp 가 표시 칸을 잘라 보냄 (참 · 거짓)
 키 틀림 · 이 PC 밖 = 403, 본문 이상 = 400, 그 밖 경로 = 404. 접속 기록은 남기지 않습니다.
 웹앱 (3 차, web = webapp.Web): GET / · /open · /web/<파일> · /api/web/* 는 이 키 대신
-  웹앱이 자기 검사 (Host · Origin · 웹 키 쿠키) 후 답함.
+  웹앱이 자기 검사 (Host · Origin · 웹 키 쿠키) 후 답함. 4 차 가상 기기 (/device · 기기 약속 /api/state 등) 도 웹앱이.
 """
 import hmac
 import http.server

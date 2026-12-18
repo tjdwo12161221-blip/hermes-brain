@@ -163,6 +163,7 @@
       kids.push(row("기기 문", name, url || "모름"));
     }
     $("c-state").replaceChildren(...kids);
+    $("c-virt").hidden = down || !(S && S.device === true);   // 가상 기기 (/device) 는 뇌가 켜 둔 때만 · 연결 끊기면 숨김
     const d = (S && S.doctor) || {};
     const doc = [];
     for (const [ok, text] of d.lines || []) {

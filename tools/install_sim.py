@@ -223,6 +223,9 @@ def sim(tmp, uv, uv_python, uv_cache, py, state):
     say(rc == 0, "tkinter · 판: %s" % out.strip())
     if web:
         say(rc == 0 and out.split()[-1] == ",".join(web), "웹앱 파일 (hermes/web) 이 패키지에 들어감")
+    got = set(out.split()[-1].split(",")) if rc == 0 and out.split() else set()
+    miss = [n for n in ("device.html", "device.js", "device.css") if n not in got]     # 4 차 가상 기기 화면
+    say(not miss, "가상 기기 화면 (web/device.*) 이 패키지에 들어감" + (" (없음: %s)" % ", ".join(miss) if miss else ""))
 
     # 가짜 뇌: 도구 가상 환경 pythonw 로 brain.pid 만 쓰고 잠 (진짜 뇌는 기기 포트를 써서 안 띄움). update 가 꺼야 파일이 풀림
     fake = subprocess.Popen([tool / "Scripts" / "pythonw.exe", "-I", "-c",

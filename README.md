@@ -12,6 +12,14 @@ Hermes 손 기기의 뇌. 사용자 PC 에서 그 PC 의 AI 도구 (클로드 �
 
 만드는 사람: `python tools/release.py 주인/이름 vX.Y.Z --fw 펌웨어폴더` = 올릴 파일 (INSTALL.md 채운 사본 · firmware.json · bin) 만 만듦 (개인 정보 흔적 · 판 · `hermes/update.py` 의 `REPO` 확인). 올리기 전 `python tools/install_sim.py` = 이 PC 에서 흉내 설치 (임시 폴더 · 내려받기 없음).
 
+## 기기 없이 써 보기 (가상 기기)
+
+`hermes open` → 웹앱 맨 위 「가상 기기 열기」 = 같은 브라우저 새 탭에 Hermes 기기 화면이 뜹니다. 실물 기기처럼 이 PC 의 뇌가 켜 둔 AI (클로드 · 제미나이) 를 돌립니다.
+
+- 말하기는 키보드 글 입력으로 합니다.
+- 같은 PC 안이라 QR · 방화벽이 필요 없습니다.
+- 허락이 필요하면 가상 기기 화면에도 「해도 돼?」 가 뜹니다 (아래 「허락」 과 같음).
+
 ## 명령
 
 | 명령 | 하는 일 |

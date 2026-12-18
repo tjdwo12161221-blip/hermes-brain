@@ -219,7 +219,8 @@ def test_state_shape(app):
     code, d = app.jcall("GET", "/api/web/state")
     assert code == 200
     assert set(d) == {"version", "gate", "agents", "devices", "devices_error", "allow_all", "gemini", "fw",
-                      "crash_count", "update", "doctor"}
+                      "crash_count", "update", "doctor", "device"}
+    assert d["device"] is (webapp.WEB_DIR / "device.html").is_file()
     assert d["gate"] == {"host": "192.0.2.10", "port": 47620, "mdns": "hermes-pc"}
     by = {a["key"]: a for a in d["agents"]}
     assert by["claude"] == {"key": "claude", "label": "클로드 코드", "on": True, "status": "ready", "fix": ""}

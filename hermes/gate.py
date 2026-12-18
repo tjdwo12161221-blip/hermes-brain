@@ -5,6 +5,7 @@
            POST /api/answer · /api/tell · /api/new · /api/stop · /api/settings
 3 차 주소: GET /dev/fw/info · /dev/fw/bin (펌웨어 새 판) · POST /dev/crash (고장 기록) — 관제탑 기기 입구와 같은 계약 (devfw.py).
 그 밖 = 404 (사진 · 음성 · 녹음 등은 다음 차례).
+4 차: 1 차 주소 처리 (parse_query · load_body · api_get · api_post) 는 웹앱 가상 기기 (webapp.py) 도 같이 부름.
 토큰은 기기마다 하나, gate.json 에 해시만 (pair.py). 원문은 QR 이나 device_nvs.csv (USB 굽기용) 에만.
 gate.json 이 바뀌면 다시 읽어서 짝 추가 · 끊기가 재시작 없이 듣습니다.
 QR 짝 (until 있음) 은 마감 전 첫 연결 때 pair.confirm 으로 확정, 마감 뒤엔 틀린 토큰과 같게 403.
@@ -40,6 +41,10 @@ DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버�
 BUSY_MAX = 16                      # 동시에 처리하는 요청 수
 CONN_MAX = 32                      # 동시에 잡고 있는 연결 수 (넘치면 그 연결만 바로 닫음)
 IP_CONN_MAX = 8                    # 주소 하나가 동시에 잡는 연결 수 (인증 전에 한 주소가 다 채우지 못하게)
+API_GET = ("/api/settings", "/api/state", "/api/session")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
+API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings")
+BAD = 400, {"ok": False, "error": "요청 모양이 이상해요"}
+OOPS = 500, {"ok": False, "error": "뇌 오류"}
 
 
 def ok_id(s):
@@ -55,6 +60,61 @@ def _finite(s):
     if not math.isfinite(f):                         # 1e999 같은 넘침 = inf
         raise ValueError("숫자 넘침")
     return f
+
+
+# ── 기기 약속 (/api/*) 처리: 기기 문 (Handler) · 웹앱 가상 기기 (webapp.Web) 가 같이 부름 ──
+
+def parse_query(qs):
+    """쿼리 글 → {이름: 값} (값이 하나 · 200 자 이하만). 칸이 8 개 넘으면 ValueError."""
+    q = urllib.parse.parse_qs(qs, keep_blank_values=True, max_num_fields=8)
+    return {k: v[0] for k, v in q.items() if len(v) == 1 and len(v[0]) <= 200}
+
+
+def load_body(raw):
+    """본문 (JSON 바이트) → dict. 모양이 이상하면 ValueError."""
+    d = json.loads(raw or b"{}", parse_constant=_no_const, parse_float=_finite)
+    if not isinstance(d, dict):
+        raise ValueError("본문 모양")
+    d = clean_text(d)                                # 짝 없는 대리 문자 → U+FFFD (저장 · 응답이 안 깨지게)
+    for k in ("id", "sid"):
+        if k in d and not ok_id(d[k]):
+            raise ValueError("id 모양")
+    return d
+
+
+def api_get(brain, path, q):
+    """GET 하나 → (코드, JSON 값). q = parse_query 결과. 이상한 요청 = ValueError."""
+    if path == "/api/settings":
+        return 200, brain.settings()
+    if path == "/api/state":
+        return 200, brain.state()
+    if path == "/api/session":
+        sid = q.get("id", "")
+        if not ok_id(sid):
+            raise ValueError("id 모양")
+        n = max(1, min(int(q.get("n") or 1), 30))
+        d = brain.session(sid, n)
+        return (200, d) if d else (404, {})
+    return 404, {}
+
+
+def api_post(brain, path, d):
+    """POST 하나 → (코드, JSON 값). d = load_body 결과. 같은 PC 허락 답 막기는 부르는 쪽이."""
+    if path == "/api/tell":
+        how, err = brain.tell(d.get("sid") or "", str(d.get("text") or ""))
+        return (409 if err else 200), {"ok": not err, "how": how, "error": err}
+    if path == "/api/new":
+        err = brain.new(str(d.get("text") or ""))
+        return (409 if err else 200), {"ok": not err, "error": err}
+    if path == "/api/stop":
+        err = brain.stop(d.get("id") or "")
+        return (400 if err else 200), {"ok": not err, "error": err}
+    if path == "/api/answer":
+        return brain.answer(d)
+    if path == "/api/settings":
+        err = brain.set_settings(d)
+        return (400 if err else 200), {"ok": not err, "error": err}
+    return 404, {}
 
 
 def local_ips():
@@ -310,8 +370,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def query(self):
         u = urllib.parse.urlsplit(self.path)
-        q = urllib.parse.parse_qs(u.query, keep_blank_values=True, max_num_fields=8)
-        return u.path, {k: v[0] for k, v in q.items() if len(v) == 1 and len(v[0]) <= 200}
+        return u.path, parse_query(u.query)
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -321,14 +380,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if n <= DRAIN_MAX:
                 self.rfile.read(n)
             raise ValueError("본문 크기")
-        d = json.loads(self.rfile.read(n) or b"{}", parse_constant=_no_const, parse_float=_finite)
-        if not isinstance(d, dict):
-            raise ValueError("본문 모양")
-        d = clean_text(d)                            # 짝 없는 대리 문자 → U+FFFD (저장 · 응답이 안 깨지게)
-        for k in ("id", "sid"):
-            if k in d and not ok_id(d[k]):
-                raise ValueError("id 모양")
-        return d
+        return load_body(self.rfile.read(n))
 
     def run(self, f):
         S = self.server
@@ -338,10 +390,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.authed():
                 f()
         except ValueError:                           # json.JSONDecodeError 도 ValueError
-            self.out(400, {"ok": False, "error": "요청 모양이 이상해요"})
+            self.out(*BAD)
         except Exception:
             log.exception("기기 문 오류")
-            self.out(500, {"ok": False, "error": "뇌 오류"})
+            self.out(*OOPS)
         finally:
             S.busy.release()
 
@@ -355,45 +407,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, q = self.query()
         if path in devfw.FW:
             return self.fw(path, devfw.query(urllib.parse.urlsplit(self.path).query, devfw.FW[path]))
-        B = self.server.brain
-        if path == "/api/settings":
-            return self.out(200, B.settings())
-        if path == "/api/state":
-            return self.out(200, B.state())
-        if path == "/api/session":
-            sid = q.get("id", "")
-            if not ok_id(sid):
-                raise ValueError("id 모양")
-            n = max(1, min(int(q.get("n") or 1), 30))
-            d = B.session(sid, n)
-            return self.out(200, d) if d else self.out(404, {})
-        self.out(404, {})
+        self.out(*api_get(self.server.brain, path, q))
 
     def _post(self):
         path, _ = self.query()
         if path == "/dev/crash":
             return self.crash()
-        B = self.server.brain
-        if path not in ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings"):
+        if path not in API_POST:
             return self.out(404, {})                 # 본문은 안 읽고 연결을 닫음
         if path == "/api/answer" and self.from_self():
             log.warning("같은 PC 에서 온 허락 답을 막았어요 %s", self.client_address[0])
             return self.out(403, {"ok": False, "error": "허락은 기기에서만 할 수 있어요"})
-        d = self.body()
-        if path == "/api/tell":
-            how, err = B.tell(d.get("sid") or "", str(d.get("text") or ""))
-            return self.out(409 if err else 200, {"ok": not err, "how": how, "error": err})
-        if path == "/api/new":
-            err = B.new(str(d.get("text") or ""))
-            return self.out(409 if err else 200, {"ok": not err, "error": err})
-        if path == "/api/stop":
-            err = B.stop(d.get("id") or "")
-            return self.out(400 if err else 200, {"ok": not err, "error": err})
-        if path == "/api/answer":
-            code, obj = B.answer(d)
-            return self.out(code, obj)
-        err = B.set_settings(d)
-        return self.out(400 if err else 200, {"ok": not err, "error": err})
+        self.out(*api_post(self.server.brain, path, self.body()))
 
     def fw(self, path, q):
         """info = 지금 올려 둔 판 · bin = 그 판의 조각 (sha 가 지금 판이 아니면 409 → 기기가 처음부터).
