@@ -205,3 +205,21 @@ def test_lone_surrogate_cleaned(tmp_path):
     d = ch.feed(p)
     json.dumps(d, ensure_ascii=False).encode("utf-8")
     assert d["feed"][0]["me"] == "hi \ufffd" and ch.info(p)["text"] == "ok \ufffd"
+
+
+def test_feed_reads_further_back_when_asked_for_more(tmp_path, monkeypatch):
+    """도구 출력이 커서 읽기 한도 안에 차례가 적어도, 차례를 더 달라면 (위로 더 올리면) 더 거슬러 읽음."""
+    monkeypatch.setattr(ch, "FEED_BYTES", 3000)
+    monkeypatch.setattr(ch, "FEED_TURN_BYTES", 3000)
+    monkeypatch.setattr(ch, "CHUNK", 1024)
+    big = "x" * 2500
+    recs = []
+    for i in range(6):
+        out = R(); out["message"]["content"][0]["content"] = big
+        recs += [U("질문 %d" % i), A("일함", stop="tool_use", tool=True), out, A("답 %d" % i), END()]
+    p = write(tmp_path, recs)
+    few = ch.feed(p, n=1)
+    assert [t["me"] for t in few["feed"]] == ["질문 5"] and few["more"] is True
+    all6 = ch.feed(p, n=6)
+    assert [t["me"] for t in all6["feed"]] == ["질문 %d" % i for i in range(5, -1, -1)]
+    assert all6["more"] is False

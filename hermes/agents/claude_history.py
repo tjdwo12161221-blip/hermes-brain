@@ -28,7 +28,8 @@ CHUNK = 1_000_000
 HEAD_BYTES = 256_000        # 앞에서 읽을 양 (제목 · 첫 말 · 폴더)
 INFO_BYTES = 4_000_000      # 목록 줄 하나에 끝에서 읽을 최대
 FEED_MAX = 200                # 세션 화면이 한 번에 받는 차례 수 최대 (웹 「이전 대화 더 보기」)
-FEED_BYTES = 40_000_000     # 세션 화면에 끝에서 읽을 최대
+FEED_BYTES = 40_000_000     # 세션 화면에 끝에서 읽을 최대 (처음 화면)
+FEED_TURN_BYTES = 10_000_000  # 차례를 하나 더 달라면 (위로 더 올리면) 이만큼 더 거슬러 읽음 · 200 차례 = 2 GB
 BIG_LINE = 200_000
 USER_HEAD = re.compile(rb'"type"\s*:\s*"user"')
 SKIP_PROMPT = ("<command-name>", "<command-message>", "<local-command", "<task-notification>", "Caveat:")
@@ -333,7 +334,7 @@ def find(claude_dir, sid):
 
 
 def _feed(path, n):
-    recs, found, pos = _back(path, n + 1, FEED_BYTES)
+    recs, found, pos = _back(path, n + 1, FEED_BYTES + n * FEED_TURN_BYTES)
     sc = _scan(recs)
     turns = sc["turns"][-n:]
     feed = []
