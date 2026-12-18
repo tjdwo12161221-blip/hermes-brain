@@ -6,7 +6,7 @@
 가짜 자료 = tests/fixtures/web_fake.json (공용 약속) 위에 web-src/dev/device_fake.json 을 덮어씀.
 보는 것: 세션 탭 ↔ 기기 칸 (양쪽으로) · 대화 (GET /api/session, X-Hermes-Web: 1) · 글 보내기 (Enter · Shift+Enter ·
 3 초 막대 → POST /api/tell) · 새 세션 (POST /api/new) · 글 칸 키가 기기로 안 감 · 기기 L 키 → 글 칸 · 허락 물음 카드
-(취소 → 안 보냄, 거부 → POST /api/answer) · 폰 = 기기 위 · 옆 칸 아래 · 가로 스크롤 없음 · 누를 곳 44 px ·
+(취소 → 안 보냄, 거부 → POST /api/answer) · 질문 칩 · 다음 후보 칩 (→ POST /api/tell) · 폰 = 기기 위 · 옆 칸 아래 · 가로 스크롤 없음 · 누를 곳 44 px ·
 CSP 위반 · 콘솔 오류 · 페이지 오류 0. --compare = 기기 상자 그림을 옛 빌드와 비교 (그림 차이 비율).
 하나라도 틀리면 종료 코드 1.
 """
@@ -65,7 +65,26 @@ class Run:
         return [r for r in self.reqs if r["method"] == "POST" and r["url"].split("?")[0].endswith(path)]
 
 
+def brain_asks(fx, key, state="question"):
+    """가짜 뇌: 세션 하나에 물음 (fx[key] = {sid, req}) 을 붙이고 판 번호를 바꿈 → 기기가 다음 poll 에 받음"""
+    q = fx[key]
+    st = fx["GET /api/state"]
+    for s in st["sessions"]:
+        if s["id"] == q["sid"]:
+            s.update(state=state, req=q["req"])
+    st["v"] = "fake-" + key
+    return q
+
+
+def small_targets(pg):
+    return pg.evaluate("""() => [...document.querySelectorAll('#hd-side button, #hd-side [role=tab], #hd-side textarea')]
+      .filter(e => e.offsetParent).map(e => [e.getAttribute('aria-label') || e.innerText.trim().slice(0, 12) || e.tagName,
+        Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)])
+      .filter(([, w, h]) => w < 44 || h < 44)""")
+
+
 def check_page(pg, fx, run, size, shots, shot):
+    phone = size != "pc"
     pg.goto(run.base + "/device")
     run.wait("document.querySelector('#hd-head [data-conn=on]')", "머리 「뇌 연결됨」")
     run.wait("document.querySelectorAll('#hd-side [role=tab]').length === 3", "세션 탭 셋 (새 세션 + 둘)")
@@ -127,20 +146,18 @@ def check_page(pg, fx, run, size, shots, shot):
     new = run.posts("/api/new")
     run.need(len(new) == 1 and json.loads(new[0]["body"]) == {"text": "새 일 하나"}, "POST /api/new %r" % new)
 
-    # 허락 물음: 가짜 뇌가 세션 하나에 perm 을 붙임 → 카드 · 기기 선택지 → 취소 (안 보냄) → 거부 (보냄)
-    p = fx["perm"]
-    st = fx["GET /api/state"]
-    for s in st["sessions"]:
-        if s["id"] == p["sid"]:
-            s.update(state="question", req=p["req"])
-    st["v"] = "fake-perm"
+    # 허락 물음 (confirmation 꼴): 가짜 뇌가 세션 하나에 perm 을 붙임 → 카드 · 기기 선택지 → 취소 (안 보냄) → 거부 (보냄)
+    p = brain_asks(fx, "perm")
     pg.locator(TAB % p["sid"]).click()
     run.wait("!!document.querySelector('[data-slot=prompt-card]')", "허락 카드")
     card = pg.locator("[data-slot=prompt-card]")
     txt = card.inner_text() if card.count() else ""
     run.need("Bash 허락 요청" in txt and "npm run build" in txt and "빌드가 되는지 확인" in txt, "허락 카드 글 %r" % txt)
-    opts = [b.inner_text().strip() for b in card.locator("button").all()]
-    run.need(opts == ["허용", "항상 허용 · Bash", "거부"], "허락 단추 %r" % opts)
+    opts = dict((int(b.get_attribute("data-option")), b.inner_text().strip()) for b in card.locator("button[data-option]").all())
+    run.need([opts.get(i) for i in range(3)] == ["허용", "항상 허용 · Bash", "거부"], "허락 단추 %r" % opts)
+    run.need(card.locator("button").last.get_attribute("data-option") == "0", "confirmation 꼴: 허용 단추가 끝")
+    if phone:
+        run.need(not small_targets(pg), "허락 카드 44 px %r" % small_targets(pg))
     run.need(pg.locator("#scr .hvopts").count() == 1, "기기 화면에도 선택지")
     shot("3_perm")
     ta.fill("지금 말고")
@@ -148,7 +165,7 @@ def check_page(pg, fx, run, size, shots, shot):
     pg.wait_for_timeout(300)
     run.need(ta.input_value() == "지금 말고" and not pg.evaluate(SNAP)["pending"], "허락 기다릴 땐 글을 안 보냄 (글 남김)")
     ta.fill("")
-    card.locator("button", has_text="허용").first.click()
+    card.locator('button[data-option="0"]').click()
     run.wait("!!document.querySelector('[data-slot=pending-bar]') && !document.querySelector('[data-slot=prompt-card]')", "허용 → 막대")
     pg.locator("[data-slot=pending-bar] button").click()
     run.wait("!!document.querySelector('[data-slot=prompt-card]') && !document.querySelector('[data-slot=pending-bar]')", "취소 → 카드 다시")
@@ -160,6 +177,26 @@ def check_page(pg, fx, run, size, shots, shot):
     run.need(len(ans) == 1 and json.loads(ans[0]["body"]) == {"id": p["req"]["id"], "behavior": "deny", "always": False},
              "POST /api/answer %r" % ans)
 
+    # 질문 (ask) = Item + 선택지 칩
+    q = brain_asks(fx, "ask")
+    run.wait("document.querySelector('[data-slot=prompt-card][data-kind=ask]')", "질문 카드")
+    chips = [c.inner_text().strip() for c in pg.locator("[data-slot=prompt-card][data-kind=ask] [data-slot=suggestion]").all()]
+    run.need(chips == [o["label"] for o in q["req"]["questions"][0]["options"]], "질문 칩 %r" % chips)
+    shot("4_ask")
+
+    # 다음 후보 (next) = 글 칸 위 suggestion 칩 → 고르면 그 글을 보냄 (/api/tell)
+    n = brain_asks(fx, "next", state="done")
+    pg.locator(TAB % n["sid"]).click()
+    run.wait("document.querySelectorAll('[data-slot=prompt-card][data-kind=next] [data-slot=suggestion]').length === %d" % len(n["req"]["options"]), "다음 후보 칩")
+    if phone:
+        run.need(not small_targets(pg), "다음 후보 칩 44 px %r" % small_targets(pg))
+    shot("5_next")
+    pick = n["req"]["options"][1]
+    pg.locator("[data-slot=prompt-card][data-kind=next] [data-slot=suggestion]", has_text=pick).click()
+    pg.wait_for_timeout(UNDO_S * 1000)
+    tell = [json.loads(r["body"]) for r in run.posts("/api/tell")]
+    run.need(len(tell) == 2 and tell[1].get("sid") == n["sid"] and tell[1].get("text") == pick, "다음 후보 → POST /api/tell %r" % tell)
+
     # 자리 · 손가락
     box = pg.evaluate("""() => { const r = id => document.getElementById(id).getBoundingClientRect();
       return { dev: r('p2-devbox'), side: r('hd-side'), keys: r('hd-keys'),
@@ -168,11 +205,7 @@ def check_page(pg, fx, run, size, shots, shot):
         run.need(box["dev"]["right"] <= box["side"]["left"] and box["keys"]["top"] >= box["dev"]["bottom"], "PC = 기기 왼쪽 · 옆 칸 오른쪽 · 키 안내 기기 아래")
     else:
         run.need(box["dev"]["bottom"] <= box["side"]["top"] <= box["keys"]["top"], "폰 = 기기 위 · 옆 칸 · 키 안내 차례")
-        small = pg.evaluate("""() => [...document.querySelectorAll('#hd-side button, #hd-side [role=tab], #hd-side textarea')]
-          .filter(e => e.offsetParent).map(e => [e.getAttribute('aria-label') || e.innerText.trim().slice(0, 12) || e.tagName,
-            Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)])
-          .filter(([, w, h]) => w < 44 || h < 44)""")
-        run.need(not small, "44 px 안 되는 누를 곳 %r" % small)
+        run.need(not small_targets(pg), "44 px 안 되는 누를 곳 %r" % small_targets(pg))
     run.need(box["sw"] <= box["iw"], "가로 스크롤 (%s > %s)" % (box["sw"], box["iw"]))
 
 
