@@ -1,0 +1,5 @@
+mGBA-wasm 2.6.0 (npm @thenick775/mgba-wasm)
+mGBA (c) Jeffrey Pfau and contributors. License: Mozilla Public License 2.0 (MPL-2.0).
+Source: https://github.com/thenick775/mgba/tree/feature/wasm
+License text: https://mozilla.org/MPL/2.0/
+Files: mgba.js, mgba.wasm (unchanged from the npm package). Served by the brain web app at /emu/ for the virtual device game app.
