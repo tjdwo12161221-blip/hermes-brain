@@ -3,10 +3,16 @@
 GET  /open?k=<웹 키>                        키가 맞으면 쿠키를 주고 / 로 303 (틀리면 403). hermes open 이 엶
 GET  /  · /web/app.js · /web/app.css       화면 (hermes/web 안 정해진 파일만, 키 없이도 줌. web-src 에서 빌드)
 GET  /device · /web/device.js · /web/device.css · /web/device-ui.js · /web/device-ui.css   가상 기기 화면 (파일이 없는 판이면 404)
-GET  /api/web/state                        상태 한 번에 (device = 가상 기기 화면이 있나)
-GET  /api/web/sessions                     PC 클로드 세션 최근 목록 (기기에 보일 것 고르기)
+GET  /api/web/state                        상태 한 번에 (device = 가상 기기 화면이 있나 · new_agent · AI 마다 kind · name · account)
+GET  /api/web/sessions                     켜진 클로드 계정 모두의 PC 세션 최근 목록 (agent = 계정 key · name = 바꾼 이름)
+GET  /api/web/accounts                     찾은 클로드 로그인 폴더 {found: [{dir, label, email, plan, expires, added}], busy}
 POST /api/web/pair {name, ssid, pw}        짝 키 + QR (SVG 글, 메모리에만)
-POST /api/web/unpair {name} · pick {id, on} · gemini {on, agree} · allow_all {on} · recheck
+POST /api/web/unpair {name} · pick {agent, id, on} · gemini {on, agree} · allow_all {on} · recheck
+POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 안 받음) → 다음 claudeN 어댑터를 뇌에 더함
+     account_remove {key} (기본 계정 빼고) · account {key, name} · agent {key, on} · new_agent {key}
+     rename {agent, id, title} ("" = 원래 이름) · phone {} → 폰용 QR {svg, expires_s, hint}
+폰 QR: http://127.0.0.1:<웹 포트>/open?k=<코드> (폰이 SSH 포트 전달로 이 PC 에 닿을 때). 코드 = 새로 만든 60 초 · 한 번용
+  (늘 쓰는 웹 키 아님), /open 이 웹 키처럼 받고 바로 버림. 코드는 QR 그림 안에만 (응답 글 · 로그에 안 남김).
 가상 기기 (4 차): 기기 약속과 같은 주소 GET /api/state · /api/session · /api/settings ·
   POST /api/tell · /api/new · /api/stop · /api/answer · /api/settings → 기기 문과 같은 코드 (gate.api_get · api_post).
   기기 목록 · seen 엔 안 남김. 허락 답은 같은 PC 라도 받음 (웹 키가 있어야 하니) → 로그에 「가상 기기에서 허락」.
@@ -23,13 +29,16 @@ import hmac
 import io
 import json
 import logging
+import os
+import re
+import secrets
 import threading
 import time
 import types
 import urllib.parse
 from pathlib import Path
 
-from . import __version__, consent, gate, mdns, pair
+from . import __version__, accounts, consent, gate, mdns, pair, titles
 from .config import clean_text
 
 log = logging.getLogger("hermes.web")
@@ -56,6 +65,11 @@ DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버�
 QR_S = 60
 NAME_N, SSID_B, PW_N = 40, 32, 64  # 기기 이름 글자 · 와이파이 이름 바이트 · 비밀번호 글자
 HIST_N = 40
+ACCT_N = 20                        # 계정 이름 글자
+PHONE_MAX = 5                      # 아직 안 쓴 폰 코드 최대 수
+PHONE_HINT = "폰이 SSH 포트 전달로 이 PC 의 %d 포트에 닿을 때 (예: Termius) 폰 카메라로 찍기 · 60 초 안 · 한 번만"
+LOCAL_ID = re.compile(r"^[A-Za-z0-9_\-.]{1,80}$")   # 어댑터 안 세션 id (앞붙임 없음)
+MAIN_DIR = "기본"                   # 기본 계정 폴더 표시
 LOCKED = "터미널에서 hermes open 으로 여세요"
 GATE_BAD = "gate.json 이 깨졌어요 → 터미널에서 hermes devices"
 _RAISE = object()
@@ -69,6 +83,19 @@ def _thread(f):
     threading.Thread(target=f, name="hermes-web-doctor", daemon=True).start()
 
 
+POSTS = ("pair", "unpair", "pick", "gemini", "allow_all", "recheck",
+         "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone")
+
+
+def _kind(key, a):
+    """어댑터 종류 (클로드 계정은 모두 "claude"), 없으면 key."""
+    return getattr(a, "kind", "") or key
+
+
+def _norm(p):
+    return os.path.normcase(os.path.normpath(str(p)))
+
+
 def qr_svg(text) -> str:
     """QR → SVG 글 (파일 안 씀). 한글 와이파이 이름도 펌웨어가 UTF-8 로 읽게 인코딩을 못 박음."""
     import segno
@@ -79,12 +106,16 @@ def qr_svg(text) -> str:
 
 
 class Web:
-    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None):
+    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None, accounts=None):
         self.brain, self.cfg, self.gdir, self.ctx = brain, cfg, Path(gdir), ctx
         self.key = (key or "").encode("utf-8")        # 웹 키 (없으면 아무도 못 들어옴)
         self.mem = mem if mem is not None else types.SimpleNamespace(allow_all=False)   # cli 가 Permits 와 나눠 씀
         self.spawn = spawn or _thread                  # doctor 를 띄우는 법 (시험은 그 자리에서 부름)
+        self.accts = accounts                          # accounts.Accounts (없으면 계정 더하기 · 찾기 없음)
+        self.clock = time.monotonic                    # 폰 코드 마감 (시험은 바꿔 끼움)
         self._lk = threading.Lock()
+        self._alk = threading.Lock()                   # 계정 더하기 · 빼기 하나씩
+        self._codes = {}                               # 폰 코드 → 마감 (메모리에만)
         self._doc, self._doc_busy = None, False        # (시각, 줄) · 지금 확인 중
         self._default = {
             "host": self._host, "port": lambda: int(cfg.get("gate_port")), "mdns": mdns.host_name,
@@ -138,12 +169,36 @@ class Web:
             with self._lk:
                 self._doc, self._doc_busy = (time.time(), lines), False
 
+    def _agents(self):
+        """(key, 어댑터) — 클로드 계정 먼저 (돌던 중 더한 계정도), 그 밖은 원래 순서."""
+        return sorted(self.brain.agents.items(), key=lambda kv: _kind(*kv) != "claude")
+
+    def _claudes(self):
+        return [(k, a) for k, a in self._agents() if _kind(k, a) == "claude"]
+
+    def _account(self, key, a):
+        """클로드 계정 정보 (메일 · 요금제 · 끝나는 시각 = 계정 찾기 캐시, 토큰 값은 없음)."""
+        d = a.claude_dir() if hasattr(a, "claude_dir") else None
+        got = (self.accts.info(d) if self.accts and d else None) or {}
+        return {"email": got.get("email"), "plan": got.get("plan"), "expires": got.get("expires"),
+                "auth": a.auth() if hasattr(a, "auth") else "none",
+                "dir": MAIN_DIR if key == "claude" or not d else Path(d).name}
+
+    def _new_agent(self):
+        k = self.cfg.get("new_agent") or "claude"
+        return k if k in self.brain.agents else "claude"
+
     def state(self):
+        if self.accts:
+            self.accts.peek()                          # 처음 한 번만 뒤에서 찾음
         agents = []
-        for key, a in self.brain.agents.items():
+        for key, a in self._agents():
             on = bool(self.cfg.agent(key).get("on"))
             st, fix = self.brain.status(key) if on else ("off", "")
-            agents.append({"key": key, "label": getattr(a, "label", "") or key, "on": on, "status": st, "fix": fix})
+            kind = _kind(key, a)
+            agents.append({"key": key, "kind": kind, "label": getattr(a, "label", "") or key,
+                           "name": str(getattr(a, "name", "") or ""), "on": on, "status": st, "fix": fix,
+                           "account": self._account(key, a) if kind == "claude" else None})
         seen = self._c("seen", {}) or {}
         try:
             devs, bad = pair.load(self.gdir), None            # 읽기만 (깨진 파일을 옮기지 않음)
@@ -167,18 +222,34 @@ class Web:
             "update": self._c("update", {"current": __version__, "latest": None, "newer": False}),
             "doctor": self.doctor(),
             "device": (WEB_DIR / "device.html").is_file(),      # 가상 기기 화면이 든 판인가 (단추 보이기)
+            "new_agent": self._new_agent(),
         }
 
-    def _claude(self):
-        return self.brain.agents.get("claude")
-
     def sessions(self):
-        """PC 클로드 세션 최근 목록 (어댑터에 history 가 없으면 [])."""
-        a = self._claude()
-        if a is None or not hasattr(a, "history"):
-            return []
+        """켜진 클로드 계정마다 PC 세션 최근 목록 (계정 순 · 계정 안은 새것 먼저). history 없는 어댑터는 뺌."""
         keep = ("id", "title", "cwd", "mtime", "picked", "state")
-        return [{k: r.get(k) for k in keep} for r in a.history(limit=HIST_N)]
+        t = getattr(self.brain, "titles", None)
+        out = []
+        for key, a in self._claudes():
+            if not hasattr(a, "history") or not self.cfg.agent(key).get("on"):
+                continue
+            for r in a.history(limit=HIST_N):
+                row = dict({"agent": key}, **{k: r.get(k) for k in keep})
+                row["name"] = t.get("%s:%s" % (key, r.get("id"))) if t else ""
+                out.append(row)
+        return out
+
+    def accounts_list(self):
+        """찾은 클로드 로그인 폴더 + added (이미 더한 어댑터 key 또는 None). 30 초 지나면 뒤에서 다시 찾음."""
+        if not self.accts:
+            return {"found": [], "busy": False}
+        got = self.accts.found()
+        mine = self._dirs()
+        return {"found": [dict(x, added=mine.get(_norm(x["dir"]))) for x in got["found"]], "busy": got["busy"]}
+
+    def _dirs(self):
+        """폴더 (normcase) → 그 폴더를 쓰는 클로드 어댑터 key."""
+        return {_norm(a.claude_dir()): k for k, a in self._claudes() if hasattr(a, "claude_dir") and a.claude_dir()}
 
     # ---- 바꾸기 ----
 
@@ -213,10 +284,10 @@ class Web:
         return 200, {"ok": True}
 
     def pick(self, d):
-        sid, on = d.get("id"), d.get("on")
-        if not gate.ok_id(sid) or not isinstance(on, bool):
+        sid, on, key = d.get("id"), d.get("on"), d.get("agent", "claude")   # agent 없음 = 옛 화면 (기본 계정)
+        if not gate.ok_id(sid) or not isinstance(on, bool) or not isinstance(key, str):
             raise ValueError("본문 모양")
-        a = self._claude()
+        a = self.brain.agents.get(key)
         if a is None or not hasattr(a, "pick"):
             return 404, {"error": "세션을 고를 수 없어요"}
         if not a.pick(sid, on):                        # 참 = 됨, 거짓 = 기록 없음 · 뇌가 연 세션 · 이미 가득 (id 이상 = ValueError)
@@ -246,7 +317,128 @@ class Web:
 
     def recheck(self, d):
         self.doctor(again=True)
+        if self.accts:
+            self.accts.found(again=True)
         return 200, {"ok": True}
+
+    # ---- 계정 (1.2) ----
+
+    def account_add(self, d):
+        path, name = d.get("dir"), d.get("name", "")
+        if not isinstance(path, str) or not isinstance(name, str):
+            raise ValueError("본문 모양")
+        name = " ".join(name.split())
+        if len(name) > ACCT_N:
+            return 400, {"error": "계정 이름은 %d 자까지예요" % ACCT_N}
+        if not self.accts or not self.accts.make:
+            return 404, {"error": "계정을 더할 수 없어요"}
+        with self._alk:
+            x = next((x for x in self.accts.found()["found"] if _norm(x["dir"]) == _norm(path)), None)
+            if x is None:                              # 찾은 폴더만 (아무 경로나 안 받음)
+                return 409, {"error": "찾은 계정 폴더가 아니에요 (다시 찾기 뒤에 골라 주세요)"}
+            if _norm(x["dir"]) in self._dirs():
+                return 409, {"error": "이미 더한 계정이에요"}
+            key = accounts.next_key(self.cfg, self.accts.used)
+            self.cfg.set_agent(key, on=True, name=name or x["label"], dir=x["dir"])
+            try:
+                a = self.accts.make(key)
+            except Exception:
+                self.cfg.del_agent(key)
+                raise
+            self.brain.add_agent(a)
+        log.info("클로드 계정을 더했어요: %s (%s)", key, x["label"])
+        return 200, {"ok": True, "key": key}
+
+    def account_remove(self, d):
+        key = d.get("key")
+        if not isinstance(key, str):
+            raise ValueError("본문 모양")
+        if key == "claude":
+            return 400, {"error": "기본 계정은 뺄 수 없어요 (끄기만)"}
+        with self._alk:
+            if not accounts.ACCT_RE.match(key) or key not in (self.cfg.get("agents") or {}):
+                return 404, {"error": "그런 계정 없어요"}
+            self.cfg.del_agent(key)
+            if self.cfg.get("new_agent") == key:
+                self.cfg.set("new_agent", "claude")
+            self.brain.drop_agent(key)
+        log.info("클로드 계정을 뺐어요: %s", key)
+        return 200, {"ok": True}
+
+    def account(self, d):
+        key, name = d.get("key"), d.get("name")
+        if not isinstance(key, str) or not isinstance(name, str):
+            raise ValueError("본문 모양")
+        name = " ".join(name.split())
+        if len(name) > ACCT_N:
+            return 400, {"error": "계정 이름은 %d 자까지예요" % ACCT_N}
+        a = self.brain.agents.get(key)
+        if a is None or _kind(key, a) != "claude":
+            return 404, {"error": "그런 계정 없어요"}
+        self.cfg.set_agent(key, name=name)
+        a.name = name
+        return 200, {"ok": True}
+
+    def agent(self, d):
+        key, on = d.get("key"), d.get("on")
+        if not isinstance(key, str) or not isinstance(on, bool):
+            raise ValueError("본문 모양")
+        if key not in self.brain.agents:
+            return 404, {"error": "그런 AI 없어요"}
+        if key == "gemini" and on and not self.cfg.agent("gemini").get("consent"):   # 동의 규칙 그대로
+            return 400, {"error": "경고를 읽고 동의해야 켜져요"}
+        self.cfg.set_agent(key, on=on)
+        log.info("AI %s: %s", key, "켬" if on else "끔")
+        return 200, {"ok": True}
+
+    def new_agent(self, d):
+        key = d.get("key")
+        if not isinstance(key, str):
+            raise ValueError("본문 모양")
+        if key not in self.brain.agents:
+            return 404, {"error": "그런 AI 없어요"}
+        self.cfg.set("new_agent", key)
+        return 200, {"ok": True}
+
+    def rename(self, d):
+        key, sid, title = d.get("agent"), d.get("id"), d.get("title")
+        if not all(isinstance(x, str) for x in (key, sid, title)) or not LOCAL_ID.match(sid) or ".." in sid:
+            raise ValueError("본문 모양")
+        title = " ".join(title.split())
+        if len(title) > titles.TITLE_N:
+            return 400, {"error": "이름은 %d 자까지예요" % titles.TITLE_N}
+        t = getattr(self.brain, "titles", None)
+        if t is None or key not in self.brain.agents:
+            return 404, {"error": "이름을 바꿀 수 없어요"}
+        t.set("%s:%s" % (key, sid), title)
+        return 200, {"ok": True}
+
+    def phone(self, d, port):
+        """폰용 QR: 60 초 · 한 번용 새 코드가 든 /open 주소 (SSH 포트 전달로 127.0.0.1:<포트> 가 이 PC 에 닿는 폰)."""
+        code = secrets.token_urlsafe(24)
+        now = self.clock()
+        with self._lk:
+            self._codes = {c: t for c, t in self._codes.items() if t > now}
+            while len(self._codes) >= PHONE_MAX:
+                self._codes.pop(next(iter(self._codes)))
+            self._codes[code] = now + QR_S
+        try:
+            svg = qr_svg("http://127.0.0.1:%d/open?k=%s" % (port, code))
+        except Exception:
+            with self._lk:
+                self._codes.pop(code, None)            # 그림을 못 만들면 코드도 버림
+            raise
+        log.info("폰 QR 을 만들었어요")
+        return 200, {"svg": svg, "expires_s": QR_S, "hint": PHONE_HINT % port}
+
+    def code_ok(self, k):
+        """폰 코드가 맞고 60 초 안이면 참. 맞으면 (늦었어도) 바로 버림 = 한 번만."""
+        kb = k.encode("utf-8", "replace")
+        with self._lk:
+            hit = next((c for c in self._codes if hmac.compare_digest(c.encode("utf-8"), kb)), None)
+            if hit is None:
+                return False
+            return self._codes.pop(hit) > self.clock()
 
     # ---- http ----
 
@@ -291,7 +483,7 @@ class Web:
             if method != "GET":
                 return self.out(h, 404, {})
             k = urllib.parse.parse_qs(url.query).get("k", [""])[0]
-            if not self.key_ok(k):
+            if not (self.key_ok(k) or self.code_ok(k)):     # 웹 키 또는 폰 QR 의 한 번용 코드
                 return self.out(h, 403, {"error": LOCKED})
             cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (port, self.key.decode())
             return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", "/"), ("Set-Cookie", cookie)))
@@ -317,12 +509,15 @@ class Web:
                 return self.out(h, 200, self.state())
             if what == "sessions":
                 return self.out(h, 200, {"sessions": self.sessions()})
+            if what == "accounts":
+                return self.out(h, 200, self.accounts_list())
             return self.out(h, 404, {})
-        if what not in ("pair", "unpair", "pick", "gemini", "allow_all", "recheck"):
+        if what not in POSTS:
             return self.out(h, 404, {})                # 본문은 안 읽고 연결을 닫음
         if not self.same_origin(h, here):
             return self.out(h, 403, {})
-        code, obj = getattr(self, what)(self.body(h))
+        d = self.body(h)
+        code, obj = self.phone(d, port) if what == "phone" else getattr(self, what)(d)
         self.out(h, code, obj)
 
     def same_origin(self, h, here):
