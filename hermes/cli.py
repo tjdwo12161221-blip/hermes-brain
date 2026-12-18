@@ -139,6 +139,10 @@ def start(cfg, host=None, port=None):
             make=lambda k: claude_agent(cfg, k, writer), used=lambda k: config.agent_store(k).parent.exists(),
             extra=lambda: [a.claude_dir() for a in brain.agents.values() if hasattr(a, "claude_dir")]))
     config.write_atomic(data / "web.key", web_key)    # hermes open 이 읽음
+    try:
+        loc.web.apps.boot()                            # 처리 중에 꺼진 녹음 카드 · 남은 회의 조각
+    except Exception:
+        log.exception("녹음 카드 정리 실패")
     ip = srv.server_address[0]
     if not ip.startswith("127.") and ip != "0.0.0.0":
         try:

@@ -16,6 +16,10 @@ from tests.helpers import wait_until
 
 KEY = "k-test-123"
 WEB_KEY = "w-test-key-456"
+DEV_CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+           "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'none'")
+ISOLATE = {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp",
+           "Cross-Origin-Resource-Policy": "same-origin"}
 LOCKED = {"error": "터미널에서 hermes open 으로 여세요"}
 GETS = ("/api/settings", "/api/state?dev=1&on=1&idle=3", "/api/session?id=echo:1&n=3")
 POSTS = (("/api/tell", {"sid": "echo:1", "text": "x"}), ("/api/new", {"text": "x"}), ("/api/stop", {"id": "echo:1"}),
@@ -101,11 +105,19 @@ def test_same_answers_as_gate(start):
         want = t.dev(m, p, b, raw=r)
         dev_calls = list(t.brain.calls)
         del t.brain.calls[:]
-        got = t.web(m, p, b, raw=r)
+        got = no_recs(m, p, t.web(m, p, b, raw=r))       # 가상 기기 /api/state 만 녹음 카드 (없으면 빈 칸 · v 그대로)
         assert got == want, (m, p, b, r)
         assert t.brain.calls == dev_calls, (m, p)
     t.brain.title = "bad \ud83d"                     # 못 쓰는 글자도 같은 모양
-    assert t.web("GET", "/api/state") == t.dev("GET", "/api/state")
+    assert no_recs("GET", "/api/state", t.web("GET", "/api/state")) == t.dev("GET", "/api/state")
+
+
+def no_recs(m, p, got):
+    """가상 기기 GET /api/state 의 recs (카드 없음 = []) 를 떼어 기기 문 응답과 비교."""
+    code, obj = got
+    if m == "GET" and p.split("?")[0] == "/api/state" and code == 200:
+        assert obj.pop("recs") == []
+    return code, obj
 
 
 def test_brain_error_same_shape(start, monkeypatch):
@@ -192,7 +204,9 @@ def fake_web(tmp_path, monkeypatch):
     """화면 파일을 임시 폴더로 (갈래 A 의 진짜 파일과 상관없이)."""
     d = tmp_path / "web"
     d.mkdir()
-    for n in ("index.html", "app.js", "app.css", "device.html", "device.js", "device.css", "device-ui.js", "device-ui.css"):
+    (d / "emu").mkdir()
+    for n in ("index.html", "app.js", "app.css", "device.html", "device.js", "device.css", "device-ui.js", "device-ui.css",
+              "emu/mgba.js", "emu/mgba.wasm", "emu/NOTICE.txt"):
         (d / n).write_text("<!-- %s -->" % n, encoding="utf-8")
     monkeypatch.setattr(webapp, "WEB_DIR", d)
     return d
@@ -202,15 +216,30 @@ def test_device_page_and_csp(start, fake_web):
     t = start(FakeBrain())
     code, raw, h = t.raw("GET", "/device", cookie=None, xweb=None, origin=None)       # 화면은 키 없이도 줌
     assert code == 200 and raw == b"<!-- device.html -->" and h["Content-Type"].startswith("text/html")
-    assert h["Content-Security-Policy"] == "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+    assert h["Content-Security-Policy"] == DEV_CSP
     assert h["X-Frame-Options"] == "DENY" and h["X-Content-Type-Options"] == "nosniff"
     assert h["Cache-Control"] == "no-store" and h["Referrer-Policy"] == "no-referrer"
+    assert {k: h[k] for k in ISOLATE} == ISOLATE                                     # 에뮬 스레드 = crossOriginIsolated
     assert not any(k.lower().startswith("access-control-") for k in h)
     for p, ct, body in (("/web/device.js", "text/javascript", b"<!-- device.js -->"),
-                        ("/web/device.css", "text/css", b"<!-- device.css -->"), ("/", "text/html", b"<!-- index.html -->")):
+                        ("/web/device.css", "text/css", b"<!-- device.css -->"),
+                        ("/web/device-ui.js", "text/javascript", b"<!-- device-ui.js -->"),
+                        ("/web/device-ui.css", "text/css", b"<!-- device-ui.css -->"),
+                        ("/emu/mgba.js", "text/javascript", b"<!-- emu/mgba.js -->"),
+                        ("/emu/mgba.wasm", "application/wasm", b"<!-- emu/mgba.wasm -->")):
+        code, raw, h = t.raw("GET", p, cookie=None, xweb=None, origin=None)
+        assert code == 200 and raw == body and h["Content-Type"].startswith(ct), p
+        assert h["Content-Security-Policy"] == DEV_CSP and {k: h[k] for k in ISOLATE} == ISOLATE, p
+    for p, ct, body in (("/", "text/html", b"<!-- index.html -->"), ("/web/app.js", "text/javascript", b"<!-- app.js -->"),
+                        ("/web/app.css", "text/css", b"<!-- app.css -->")):
         code, raw, h = t.raw("GET", p, cookie=None)
         assert code == 200 and raw == body and h["Content-Type"].startswith(ct), p
-        assert h["Content-Security-Policy"] == webapp.CSP, p                          # /device 밖은 그대로
+        assert h["Content-Security-Policy"] == webapp.CSP, p                          # 웹앱 화면은 그대로
+        assert not any(k.lower().startswith("cross-origin-") for k in h), p
+    for p in ("/emu/", "/emu/NOTICE.txt", "/emu/mgba.worker.js", "/emu/../emu/mgba.js", "/emu/MGBA.JS", "/emu/mgba.js/"):
+        code, obj, _ = t.raw("GET", p)
+        assert code in (403, 404) and obj == {}, p                                   # 두 파일만 (그 밖은 웹앱 경로도 아님)
+    assert t.raw("POST", "/emu/mgba.js", {})[0] == 404
     assert t.raw("GET", "/device?x=1")[0] == 200
     assert t.raw("GET", "/device", host="evil.example:%d" % t.port)[0] == 403         # 리바인딩
     assert t.web("GET", "/api/web/state")[1]["device"] is True

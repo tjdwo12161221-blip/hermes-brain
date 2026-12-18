@@ -1,0 +1,533 @@
+"""가상 기기 앱 (1.3): 말하기 · 사진 · 회의 녹음 · 녹음 카드 · 게임 세이브. 웹앱 (webapp.py) 이 검사 뒤 부름.
+
+POST /api/voice                    PCM16 16 kHz 모노 (90 초까지) → {"text"} 또는 {"error"} (stt.py)
+POST /api/photo?sid=&note=         JPEG → photos/YYMMDD_HHMMSS(_n).jpg + 그 세션에 tell (/api/tell 과 같은 길) → {"ok", "how", "error"}
+POST /api/meet/start · chunk?id=&seq= · stop {"id"}
+     조각 = meet_parts/<id>.pcm 에 이어 붙임 (다시 온 조각 무시 · 빠진 칸은 gaps 로 세기만).
+     끝 (또는 10 분 조각 없음) → 뒤 스레드: 1 초 미만 = 버림, 아니면 recordings/회의 녹음_<id>.wav + 카드 → 받아쓰기 → 요약
+GET  /api/rec?id=  · POST /api/rec {"id", "act": send|done|retry, "sid"}
+     카드 = recordings/<id>.json, 전문 = recordings/<id>.txt. /api/state 의 recs = 처리 중 · 볼 것 · 실패 · 보낼 대기 (7 일 · 최신 10)
+GET  /api/games · /api/games/rom?name= · GET·POST /api/games/file?name=&slot=&kind=
+     롬 = games/*.gba, 세이브 칸 = games/saves/<롬 이름>/<n>.sav|.state (잠금 하나 · .bak 하나 · .tmp 바꿔치기)
+route() 는 (코드, JSON 값 또는 바이트) 를 돌려줌. 이진 본문은 read(종류, 상한) 로 받음 (상한 · 종류 검사는 웹앱).
+받아 적은 글 · 사진 · 키는 로그에 안 남김.
+"""
+import datetime
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import threading
+import time
+import urllib.parse
+import wave
+from pathlib import Path
+
+from . import config, gate, stt
+from .config import write_atomic
+
+log = logging.getLogger("hermes.apps")
+GET_PATHS = frozenset(("/api/rec", "/api/games", "/api/games/rom", "/api/games/file"))
+POST_PATHS = frozenset(("/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
+                        "/api/rec", "/api/games/file"))
+PATHS = GET_PATHS | POST_PATHS
+PCM = "application/octet-stream"
+JPEG = "image/jpeg"
+VOICE_MAX = 16000 * 2 * 90          # 90 초
+PHOTO_MAX = 8_000_000
+CHUNK_MAX = 2_000_000
+SAVE_MAX = {"sav": 2_000_000, "state": 8_000_000}
+NOTE_N = 500
+MEET_ID = re.compile(r"^[0-9]{6}_[0-9]{6}$")
+SLOT = re.compile(r"^[0-9]{1,2}$")
+MEET_MIN = 16000 * 2                # 1 초 미만 녹음은 버림
+MEET_IDLE_S = 600                   # 조각이 10 분 안 오면 거기까지로 마무리
+WATCH_S = 30
+REC_KEYS = ("id", "kind", "who", "at", "dur", "status", "step", "title", "gist", "todos", "decisions", "session",
+            "sent_to", "err")
+REC_SHOW = ("working", "ready", "failed", "queued")
+REC_DAYS, REC_N, LINES_N = 7, 10, 3000
+NO_GAME = "없는 게임 · 칸"
+ASK = "전문을 읽고 정해진 것 · 할 일 후보를 객관식 (여러 개 고르기) 으로 물어봐 줘"
+
+
+class BodyError(Exception):
+    """이진 본문을 못 받음 (크기 · 종류) → 웹앱이 code 로 JSON 오류."""
+
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+def _daemon(f):
+    threading.Thread(target=f, name="hermes-apps", daemon=True).start()
+
+
+def query(qs):
+    """쿼리 → {이름: 값} (값이 하나인 것만, 칸 8 개까지). 길이는 쓰는 쪽이 봄 (사진 메모는 200 자 넘을 수 있어서)."""
+    q = urllib.parse.parse_qs(qs, keep_blank_values=True, max_num_fields=8)
+    return {k: v[0] for k, v in q.items() if len(v) == 1}
+
+
+def _replace(tmp, p):
+    """tmp → p 바꿔치기. 윈도우는 누가 읽는 중이면 막혀서 1 초까지 다시."""
+    for i in range(20):
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.05)
+
+
+class Apps:
+    def __init__(self, brain, cfg, data=None, spawn=None, clock=time.time, now=datetime.datetime.now, watch=True,
+                 opener=None):
+        self.brain, self.cfg = brain, cfg
+        self.data = data or config.data_dir            # 자료 폴더 (부를 때마다 읽음, 시험은 바꿔 끼움)
+        self.spawn = spawn or _daemon                  # 마무리 · 받아쓰기를 띄우는 법 (시험은 그 자리에서)
+        self.clock, self.now = clock, now
+        self.watch = watch                             # 거짓 = 10 분 감시 스레드 안 띄움 (시험은 sweep() 을 직접)
+        self.opener = opener or getattr(os, "startfile", None)   # 탐색기로 폴더 열기 (윈도우)
+        self._mlk = threading.Lock()                   # 회의 조각
+        self._clk = threading.Lock()                   # 카드
+        self._glk = threading.Lock()                   # 게임 세이브 (15 초 저장 · 메뉴 저장이 같은 .tmp 를 쓰지 않게)
+        self._wlk = threading.Lock()
+        self._watching = False
+
+    # ---- 폴더 ----
+
+    def dir(self, name):
+        return Path(self.data()) / name
+
+    def boot(self):
+        """뇌가 켤 때: 처리 중에 꺼진 카드 = 실패 (다시 받아 적기 가능) · 남은 회의 조각 = 감시 시작."""
+        for c in self._cards():
+            if c.get("status") == "working":
+                self._mark(c["id"], status="failed", step="", err="뇌가 처리 중에 꺼졌어요")
+        if any(self.dir("meet_parts").glob("*.json")):
+            self._watch()
+
+    # ---- 길 나누기 ----
+
+    def route(self, method, path, qs, read, body):
+        """read(종류, 상한) = 이진 본문 · body() = JSON 본문 (dict). → (코드, dict 또는 bytes)."""
+        q = query(qs)
+        if method == "GET":
+            if path == "/api/rec":
+                return self.rec_get(q)
+            if path == "/api/games":
+                return 200, {"games": self.games()}
+            if path == "/api/games/rom":
+                return self.rom(q)
+            if path == "/api/games/file":
+                return self.save_get(q)
+            return 404, {}
+        if path == "/api/voice":
+            return self.voice(read(PCM, VOICE_MAX))
+        if path == "/api/photo":
+            return self.photo(q, read)
+        if path == "/api/meet/start":
+            return 200, {"ok": True, "id": self.meet_start()}
+        if path == "/api/meet/chunk":
+            return self.meet_chunk(q, read)
+        if path == "/api/meet/stop":
+            return self.meet_stop(body())
+        if path == "/api/rec":
+            return self.rec_post(body())
+        if path == "/api/games/file":
+            return self.save_post(q, read)
+        return 404, {}
+
+    # ---- 말하기 · 사진 ----
+
+    def voice(self, pcm):
+        try:
+            return 200, {"text": stt.voice(pcm, self.cfg)}
+        except stt.SttError as e:
+            log.warning("말하기 받아쓰기 실패: %s", e)
+            return e.code, {"error": str(e)}
+
+    def _tell(self, sid, text):
+        """/api/tell 과 같은 길 (물음 · 대기열 규칙 그대로) → (코드, {"ok", "how", "error"})."""
+        return gate.api_post(self.brain, "/api/tell", {"sid": sid, "text": text})
+
+    def photo(self, q, read):
+        sid = q.get("sid", "")
+        if not gate.ok_id(sid):
+            raise ValueError("sid")                    # 본문은 안 읽고 400
+        data = read(JPEG, PHOTO_MAX)
+        if not data.startswith(b"\xff\xd8"):
+            return 400, {"ok": False, "how": "", "error": "사진 형식이 아니에요"}
+        note = " ".join(q.get("note", "").split())[:NOTE_N]
+        p = self._save_photo(data)
+        text = (note + "\n\n[Hermes 사진] %s — 기기에서 찍은 사진, 먼저 열어 보세요" % p) if note \
+            else "[Hermes 사진] 기기에서 찍은 사진이에요. 먼저 열어 보세요: %s" % p
+        code, obj = self._tell(sid, text)
+        log.info("사진 받음 %s %d 바이트 → %s", p.name, len(data), obj.get("how") or code)
+        return code, obj
+
+    def _save_photo(self, data):
+        d = self.dir("photos")
+        d.mkdir(parents=True, exist_ok=True)
+        base = self.now().strftime("%y%m%d_%H%M%S")
+        for k in range(1000):
+            p = d / ("%s%s.jpg" % (base, "_%d" % k if k else ""))
+            try:
+                with open(p, "xb") as f:               # 겹치면 다음 번호 (같은 초에 두 장)
+                    f.write(data)
+                return p.resolve()
+            except FileExistsError:
+                continue
+        raise OSError("사진 이름이 모자라요")
+
+    # ---- 회의 녹음 ----
+
+    def _meta(self, mid):
+        try:
+            m = json.loads((self.dir("meet_parts") / ("%s.json" % mid)).read_text(encoding="utf-8"))
+            return m if isinstance(m, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def meet_start(self):
+        d = self.dir("meet_parts")
+        d.mkdir(parents=True, exist_ok=True)
+        with self._mlk:
+            t = self.now()
+            while True:                                # 같은 초에 또 시작 = 1 초 뒤 이름
+                mid = t.strftime("%y%m%d_%H%M%S")
+                if not (d / ("%s.json" % mid)).exists() and not (self.dir("recordings") / ("%s.json" % mid)).exists():
+                    break
+                t += datetime.timedelta(seconds=1)
+            (d / ("%s.pcm" % mid)).write_bytes(b"")
+            write_atomic(d / ("%s.json" % mid), json.dumps({"seq": 0, "at": self.clock(), "gaps": 0}))
+        log.info("회의 녹음 시작 %s", mid)
+        self._watch()
+        return mid
+
+    def meet_chunk(self, q, read):
+        mid = q.get("id", "")
+        try:
+            seq = int(q.get("seq", ""))
+        except ValueError:
+            raise ValueError("seq")
+        if not MEET_ID.match(mid) or not 0 <= seq < 10 ** 7:
+            raise ValueError("조각 번호")             # 본문은 안 읽고 400
+        data = read(PCM, CHUNK_MAX, empty=True)
+        d = self.dir("meet_parts")
+        with self._mlk:
+            m = self._meta(mid)
+            if m is None:
+                return 409, {"ok": False, "error": "없는 녹음이에요"}
+            if seq < m["seq"]:                         # 다시 온 조각 = 이미 붙임
+                return 200, {"ok": True, "error": None}
+            m["gaps"] = int(m.get("gaps") or 0) + seq - m["seq"]   # 빠진 칸은 세기만 (무음 채우기 없음)
+            with open(d / ("%s.pcm" % mid), "ab") as f:
+                f.write(data)
+            m["seq"], m["at"] = seq + 1, self.clock()
+            write_atomic(d / ("%s.json" % mid), json.dumps(m))
+        return 200, {"ok": True, "error": None}
+
+    def meet_stop(self, d):
+        mid = d.get("id")
+        if not isinstance(mid, str) or not MEET_ID.match(mid):
+            raise ValueError("id")
+        self.spawn(lambda: self.meet_finish(mid))      # 마무리는 뒤에서 (wav 쓰기 · 받아쓰기)
+        return 200, {"ok": True}
+
+    def meet_finish(self, mid):
+        """조각 → recordings/회의 녹음_<id>.wav + 카드 → 받아쓰기. 1 초 미만 = 버림. 이미 마무리됨 = 그대로."""
+        d, out = self.dir("meet_parts"), None
+        with self._mlk:
+            pcm, meta = d / ("%s.pcm" % mid), d / ("%s.json" % mid)
+            if not meta.exists():
+                return None
+            size = pcm.stat().st_size if pcm.exists() else 0
+            size -= size % 2
+            if size >= MEET_MIN:
+                r = self.dir("recordings")
+                r.mkdir(parents=True, exist_ok=True)
+                out = r / ("회의 녹음_%s.wav" % mid)
+                tmp = out.with_name(out.name + ".tmp")
+                with open(pcm, "rb") as src, wave.open(str(tmp), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(stt.RATE)
+                    left = size
+                    while left:
+                        b = src.read(min(left, 1 << 20))
+                        if not b:
+                            break
+                        w.writeframes(b)
+                        left -= len(b)
+                _replace(tmp, out)
+            pcm.unlink(missing_ok=True)
+            meta.unlink(missing_ok=True)
+        log.info("회의 녹음 끝 %s %d 초%s", mid, size // MEET_MIN, "" if out else " (버림)")
+        if out:
+            at = datetime.datetime.strptime("20" + mid, "%Y%m%d_%H%M%S")
+            self._save({"id": mid, "kind": "회의", "who": "", "at": at.isoformat(timespec="seconds"),
+                        "dur": round(size / MEET_MIN), "status": "working", "step": "받아쓰는 중", "title": "", "gist": [],
+                        "todos": [], "decisions": [], "session": "", "sent_to": "", "err": "",
+                        "added": self.now().isoformat(timespec="seconds")})
+            self.process(mid)
+        return out
+
+    def sweep(self):
+        """끝 신호 없이 10 분 조각이 안 온 녹음 = 거기까지로 마무리. → 남은 녹음 수."""
+        left = 0
+        for f in sorted(self.dir("meet_parts").glob("*.json")):
+            m = self._meta(f.stem)
+            if MEET_ID.match(f.stem) and (m is None or self.clock() - float(m.get("at") or 0) > MEET_IDLE_S):
+                try:
+                    self.meet_finish(f.stem)
+                except Exception:
+                    log.exception("회의 녹음 마무리 실패 %s", f.stem)
+            else:
+                left += 1
+        return left
+
+    def _watch(self):
+        """감시 스레드 (하나만): 남은 녹음이 없으면 끝남."""
+        if not self.watch:
+            return
+        with self._wlk:
+            if self._watching:
+                return
+            self._watching = True
+
+        def loop():
+            try:
+                while True:
+                    time.sleep(WATCH_S)
+                    if not self.sweep():
+                        return
+            except Exception:
+                log.exception("회의 녹음 감시 오류")
+            finally:
+                with self._wlk:
+                    self._watching = False
+        _daemon(loop)
+
+    # ---- 카드 ----
+
+    def _card_path(self, cid):
+        return self.dir("recordings") / ("%s.json" % cid)
+
+    def _load(self, cid):
+        if not MEET_ID.match(str(cid or "")):
+            return None
+        try:
+            c = json.loads(self._card_path(cid).read_text(encoding="utf-8"))
+            return c if isinstance(c, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _save(self, card):
+        with self._clk:
+            write_atomic(self._card_path(card["id"]), json.dumps(card, ensure_ascii=False, indent=1))
+
+    def _mark(self, cid, **kw):
+        with self._clk:
+            c = self._load(cid)
+            if c is not None:
+                c.update(kw)
+                write_atomic(self._card_path(cid), json.dumps(c, ensure_ascii=False, indent=1))
+            return c
+
+    def _cards(self):
+        out = []
+        for f in self.dir("recordings").glob("*.json"):
+            c = self._load(f.stem)
+            if c:
+                out.append(c)
+        return sorted(out, key=lambda c: str(c.get("at") or ""), reverse=True)
+
+    def process(self, cid):
+        """카드 하나: 받아쓰기 → 요약 → ready. 오류 = failed (다시 받아 적기 가능)."""
+        card = self._load(cid)
+        if card is None:
+            return None
+        wav_p = self.dir("recordings") / ("회의 녹음_%s.wav" % cid)
+        t0 = time.monotonic()
+        try:
+            if not wav_p.is_file():
+                raise stt.SttError("녹음 파일이 없어요")
+            lines, dur = stt.transcribe(wav_p, self.cfg)
+            write_atomic(self.dir("recordings") / ("%s.txt" % cid), "\n".join(lines))
+            self._mark(cid, step="요약 중", dur=round(dur))
+            got = {"title": "회의 · 말소리 없음", "gist": [], "todos": [], "decisions": []}
+            if lines:
+                got = stt.summarize(lines, self.cfg, card.get("at", ""), dur)
+            card = self._mark(cid, status="ready", step="", err="", **got)
+            log.info("녹음 받아씀 %s %d 줄 · %.0f 초 걸림", cid, len(lines), time.monotonic() - t0)
+        except Exception as e:                         # 다음에 retry 로 다시
+            msg = str(e) if isinstance(e, stt.SttError) else "받아쓰기 오류 (%s)" % type(e).__name__
+            if not isinstance(e, stt.SttError):
+                log.exception("녹음 처리 오류 %s", cid)
+            log.warning("녹음 실패 %s: %s", cid, msg)
+            card = self._mark(cid, status="failed", step="", err=msg[:300])
+        return card
+
+    def recs(self, sessions=()):
+        """/api/state 의 recs. 보낼 대기 카드는 그 세션이 일을 마쳤으면 (대기 글이 들어감) sent 로."""
+        busy = {r.get("id") for r in sessions or () if isinstance(r, dict) and r.get("state") == "working"}
+        cut = (self.now() - datetime.timedelta(days=REC_DAYS)).isoformat(timespec="seconds")
+        out = []
+        for c in self._cards():
+            if c.get("status") == "queued" and c.get("sent_to") not in busy:
+                c = self._mark(c["id"], status="sent") or c
+            if c.get("status") in REC_SHOW and str(c.get("added") or c.get("at") or "") >= cut:
+                out.append({k: c.get(k) for k in REC_KEYS})
+        return out[:REC_N]
+
+    def with_recs(self, st):
+        """가상 기기 GET /api/state 에 recs 를 더함. 카드가 있으면 v 도 카드와 같이 바뀌게."""
+        st = dict(st)
+        try:
+            recs = self.recs(st.get("sessions") or ())
+        except Exception:
+            log.exception("녹음 카드 읽기 실패")
+            recs = []
+        st["recs"] = recs
+        if recs and isinstance(st.get("v"), str):
+            sig = json.dumps([st["v"], recs], ensure_ascii=False, sort_keys=True)
+            st["v"] = hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12]
+        return st
+
+    def rec_get(self, q):
+        c = self._load(q.get("id", ""))
+        if c is None:
+            return 404, {}
+        try:
+            lines = (self.dir("recordings") / ("%s.txt" % c["id"])).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        return 200, {"card": {k: c.get(k) for k in REC_KEYS}, "lines": lines[:LINES_N]}
+
+    def message(self, c):
+        """세션에 보낼 녹음 글."""
+        at = str(c.get("at") or "")[5:16].replace("T", " ")
+        who = " · " + c["who"] if c.get("who") else ""
+        parts = ["[녹음] %s%s · %s · %s" % (c.get("kind") or "회의", who, at, stt.fmt_ts(c.get("dur") or 0)),
+                 "전문: %s" % (self.dir("recordings") / ("%s.txt" % c["id"])).resolve()]
+        if c.get("gist"):
+            parts.append("요점: " + " / ".join(c["gist"]))
+        parts.append(ASK)
+        return "\n".join(parts)
+
+    def rec_post(self, d):
+        cid, act = d.get("id"), d.get("act")
+        c = self._load(cid)
+        if c is None:
+            return 404, {"ok": False, "error": "없는 녹음이에요", "how": ""}
+        if act == "done":
+            self._mark(cid, status="done")
+        elif act == "retry":
+            with self._clk:                            # 두 번 눌러도 한 번만
+                c = self._load(cid)
+                if c is None or c.get("status") != "failed":
+                    return 409, {"ok": False, "error": "실패한 것만 다시 해요", "how": ""}
+                c.update(status="working", step="받아쓰는 중", err="")
+                write_atomic(self._card_path(cid), json.dumps(c, ensure_ascii=False, indent=1))
+            self.spawn(lambda: self.process(cid))
+        elif act == "send":
+            sid = d.get("sid")
+            if c.get("status") != "ready" or not gate.ok_id(sid):
+                return 409, {"ok": False, "error": "아직 보낼 수 없어요", "how": ""}
+            code, obj = self._tell(sid, self.message(c))
+            if not obj.get("ok"):
+                return code, {"ok": False, "error": obj.get("error"), "how": obj.get("how") or ""}
+            self._mark(cid, status="sent" if obj.get("how") == "sent" else "queued", sent_to=sid)
+            log.info("녹음 보냄 %s → %s", cid, obj.get("how"))
+            return 200, {"ok": True, "error": None, "how": obj.get("how")}
+        else:
+            raise ValueError("act")
+        log.info("녹음 %s %s", act, cid)
+        return 200, {"ok": True, "error": None, "how": ""}
+
+    # ---- 게임 ----
+
+    def _roms(self):
+        d = self.dir("games")
+        try:
+            return sorted(p.name for p in d.iterdir() if p.name.lower().endswith(".gba") and p.is_file())
+        except OSError:
+            return []
+
+    def _rom(self, name):
+        """롬 이름 → 경로. 폴더에 실제로 있는 이름만 (경로 · 다른 이름은 None)."""
+        return self.dir("games") / name if isinstance(name, str) and name in self._roms() else None
+
+    def _save_path(self, q):
+        """세이브 칸 파일 (롬 · 칸 1~99 · 종류가 맞을 때만, 아니면 None) → (경로, 종류)."""
+        rom, slot, kind = self._rom(q.get("name")), q.get("slot", ""), q.get("kind")
+        if rom is None or kind not in SAVE_MAX or not SLOT.match(slot) or not 1 <= int(slot) <= 99:
+            return None, kind
+        return self.dir("games") / "saves" / rom.name[:-4] / ("%d.%s" % (int(slot), kind)), kind
+
+    def _slots(self, name):
+        d, slots = self.dir("games") / "saves" / name[:-4], {}
+        try:
+            files = list(d.iterdir())
+        except OSError:
+            return []
+        for f in files:
+            stem, _, kind = f.name.partition(".")
+            if SLOT.match(stem) and kind in SAVE_MAX and 1 <= int(stem) <= 99 and f.is_file():
+                n = int(stem)
+                e = slots.setdefault(n, {"n": n, "sav": False, "state": False, "at": 0})
+                e[kind] = True
+                e["at"] = max(e["at"], int(f.stat().st_mtime))
+        return [slots[n] for n in sorted(slots)]
+
+    def games(self):
+        d = self.dir("games")
+        return [{"name": n, "size": (d / n).stat().st_size, "slots": self._slots(n)} for n in self._roms()]
+
+    def games_state(self):
+        """웹앱 화면용 롬 폴더 · 롬 수."""
+        return {"dir": str(self.dir("games").resolve()), "n": len(self._roms())}
+
+    def games_open(self):
+        d = self.dir("games")
+        (d / "saves").mkdir(parents=True, exist_ok=True)
+        if self.opener is None:
+            return 409, {"ok": False, "error": "탐색기를 열 수 없어요 (윈도우만)"}
+        self.opener(str(d.resolve()))
+        return 200, {"ok": True}
+
+    def rom(self, q):
+        p = self._rom(q.get("name"))
+        try:
+            return (200, p.read_bytes()) if p else (404, {})
+        except OSError:
+            return 404, {}
+
+    def save_get(self, q):
+        p, _ = self._save_path(q)
+        try:
+            return (200, p.read_bytes()) if p else (404, {})
+        except OSError:
+            return 404, {}
+
+    def save_post(self, q, read):
+        p, kind = self._save_path(q)
+        if p is None:
+            return 409, {"ok": False, "error": NO_GAME}    # 본문은 안 읽고 연결을 닫음
+        data = read(PCM, SAVE_MAX[kind])
+        with self._glk:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            if p.is_file():
+                if p.read_bytes() == data:
+                    return 200, {"ok": True, "error": None}   # 그대로면 안 씀
+                shutil.copy2(p, p.with_name(p.name + ".bak"))  # 바로 앞 것 하나
+            tmp = p.with_name(p.name + ".tmp")
+            tmp.write_bytes(data)
+            _replace(tmp, p)
+        log.info("게임 저장 %s %s %s %d", q.get("name", "")[:40], q.get("slot"), kind, len(data))
+        return 200, {"ok": True, "error": None}
