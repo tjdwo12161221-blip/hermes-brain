@@ -1,30 +1,175 @@
 {
-  "_설명": "tools/check_web_device.py 가짜 뇌 덧자료: tests/fixtures/web_fake.json 위에 키마다 덮어씀 (사전은 안쪽 키끼리). 이름 · 글은 가짜. /api/session 응답 = {id, feed, more} 만 (제목 · 상태는 /api/state 에서). perm · ask · next = 검사 중에 세션 하나에 붙이는 물음 (허락 · 질문 · 다음 후보).",
+  "_설명": "tools/check_web_device.py 가짜 뇌 덧자료: tests/fixtures/web_fake.json 위에 키마다 덮어씀 (사전은 안쪽 키끼리). 이름 · 글은 가짜. /api/session · /api/rec 응답 = id 로 고름. perm · ask · next = 검사 중에 세션 하나에 붙이는 물음 (허락 · 질문 · 다음 후보). 녹음 카드 하나 (ready) · 말 받아쓰기 = 고정 글 · 사진 · 회의 녹음 = ok · 게임 = 가짜 롬 하나 (롬 · 세이브 · /emu 파일은 404).",
+  "GET /api/state": {
+    "recs": [
+      {
+        "id": "261218_093000",
+        "kind": "회의",
+        "who": "",
+        "at": "2026-12-18T09:30:00",
+        "dur": 754,
+        "status": "ready",
+        "step": "",
+        "title": "외벽 마감 회의",
+        "gist": [
+          "외벽은 판넬 유지",
+          "견적은 다음 주"
+        ],
+        "todos": [
+          "견적 요청"
+        ],
+        "decisions": [
+          "판넬 유지"
+        ],
+        "session": "",
+        "sent_to": "",
+        "err": ""
+      }
+    ]
+  },
   "GET /api/session": {
     "claude:aaa": {
       "id": "claude:aaa",
       "feed": [
-        { "me": "시험 돌려 줘", "items": [{ "t": "npm test 돌리는 중", "final": false }] },
-        { "me": "버튼 색 바꿔 줘", "items": [{ "t": "**버튼** 색을 바꿨어요.\n파랑 → 남색", "final": true }] }
+        {
+          "me": "시험 돌려 줘",
+          "items": [
+            {
+              "t": "npm test 돌리는 중",
+              "final": false
+            }
+          ]
+        },
+        {
+          "me": "버튼 색 바꿔 줘",
+          "items": [
+            {
+              "t": "**버튼** 색을 바꿨어요.\n파랑 → 남색",
+              "final": true
+            }
+          ]
+        }
       ],
       "more": false
     },
     "claude2:bbb": {
       "id": "claude2:bbb",
-      "feed": [{ "me": "도면 검토해 줘", "items": [{ "t": "검토 끝났어요. 고칠 곳은 세 군데예요.", "final": true }] }],
+      "feed": [
+        {
+          "me": "도면 검토해 줘",
+          "items": [
+            {
+              "t": "검토 끝났어요. 고칠 곳은 세 군데예요.",
+              "final": true
+            }
+          ]
+        }
+      ],
       "more": false
     }
   },
   "perm": {
     "sid": "claude2:bbb",
-    "req": { "id": "claude2:bbb:t1-1", "kind": "perm", "tool": "Bash", "desc": "npm run build", "why": "빌드가 되는지 확인", "always": "Bash" }
+    "req": {
+      "id": "claude2:bbb:t1-1",
+      "kind": "perm",
+      "tool": "Bash",
+      "desc": "npm run build",
+      "why": "빌드가 되는지 확인",
+      "always": "Bash"
+    }
   },
   "ask": {
     "sid": "claude2:bbb",
-    "req": { "id": "claude2:bbb:t2-1", "kind": "ask", "questions": [{ "header": "어느 안으로 갈까요?", "options": [{ "label": "1안" }, { "label": "2안" }, { "label": "둘 다" }] }] }
+    "req": {
+      "id": "claude2:bbb:t2-1",
+      "kind": "ask",
+      "questions": [
+        {
+          "header": "어느 안으로 갈까요?",
+          "options": [
+            {
+              "label": "1안"
+            },
+            {
+              "label": "2안"
+            },
+            {
+              "label": "둘 다"
+            }
+          ]
+        }
+      ]
+    }
   },
   "next": {
     "sid": "claude:aaa",
-    "req": { "id": "claude:aaa:t3-1", "kind": "next", "options": ["올려 둬", "둘 다 비교", "끝"] }
+    "req": {
+      "id": "claude:aaa:t3-1",
+      "kind": "next",
+      "options": [
+        "올려 둬",
+        "둘 다 비교",
+        "끝"
+      ]
+    }
+  },
+  "GET /api/rec": {
+    "261218_093000": {
+      "card": {
+        "id": "261218_093000",
+        "kind": "회의",
+        "who": "",
+        "at": "2026-12-18T09:30:00",
+        "dur": 754,
+        "status": "ready",
+        "step": "",
+        "title": "외벽 마감 회의",
+        "gist": [
+          "외벽은 판넬 유지",
+          "견적은 다음 주"
+        ],
+        "todos": [
+          "견적 요청"
+        ],
+        "decisions": [
+          "판넬 유지"
+        ],
+        "session": "",
+        "sent_to": "",
+        "err": ""
+      },
+      "lines": [
+        "[00:00] 외벽 마감 얘기부터 할게요.",
+        "[00:05] 판넬은 그대로 가요.",
+        "[00:12] 견적은 다음 주에 받아요."
+      ]
+    }
+  },
+  "POST /api/voice": {
+    "text": "설계 검토로 보내 줘"
+  },
+  "POST /api/photo": {
+    "ok": true,
+    "how": "sent",
+    "error": null
+  },
+  "POST /api/meet/start": {
+    "ok": true,
+    "id": "261218_101500"
+  },
+  "POST /api/rec": {
+    "ok": true,
+    "how": "sent",
+    "error": null
+  },
+  "GET /api/games": {
+    "games": [
+      {
+        "name": "Test Quest.gba",
+        "size": 4194304,
+        "slots": []
+      }
+    ]
   }
 }

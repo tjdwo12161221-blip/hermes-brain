@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react"
 
 export type Conn = "wait" | "on" | "off"
 
-/** 기기의 세션 칸 하나 (= 뇌 세션). 맨 앞 새 세션 칸은 목록에 없음 (id "" 로 고름). */
+/** 기기의 세션 칸 하나 (= 뇌 세션). 앱 칸 (녹음 · 게임 · 카메라 · 갤러리 · 설정) 은 목록에 없음. */
 export type DeviceTab = {
   id: string
   title: string
@@ -36,19 +36,19 @@ export type DevicePending = { sid: string; label: string; until: number }
 export type DeviceSnap = {
   conn: Conn
   tabs: DeviceTab[]
-  current: string // "" = 새 세션 칸
+  current: string // 바깥이 보는 세션 (기기가 앱 칸이면 마지막 세션) · "" = 세션 없음
   prompt: DevicePrompt | null
   pending: DevicePending | null
-  talk: number // L1 · 키보드 L 을 누를 때마다 +1 (글 입력칸으로)
+  talk: number // L1 · 키보드 L 을 짧게 누를 때마다 +1 (글 입력칸으로)
 }
 
-export type SendResult = { ok: boolean; error?: string }
+export type SendResult = { ok: boolean; error?: string } // error: empty · nosession · gone · perm
 
 export interface HermesDevice {
   version: number
   snapshot(): DeviceSnap
   subscribe(fn: (s: DeviceSnap) => void): () => void
-  select(id: string): void
+  select(id: string): void // 세션 id → 기기도 그 칸으로 ("" = 아무것도 안 함)
   send(text: string): SendResult
   answer(sid: string, rid: string, index: number): boolean
   cancel(): boolean

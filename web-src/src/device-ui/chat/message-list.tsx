@@ -89,7 +89,7 @@ export function MessageList({
               ) : sid ? (
                 "아직 대화가 없어요."
               ) : (
-                "할 일을 적으면 PC 에 새 세션이 열려요."
+                "PC 에서 세션을 열면 여기 생겨요."
               )}
             </EmptyDescription>
           </EmptyHeader>

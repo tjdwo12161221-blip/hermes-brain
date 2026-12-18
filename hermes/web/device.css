@@ -794,6 +794,7 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 }
 .p2-devbox { position: relative; width: 100%; height: 560px; line-height: normal; letter-spacing: normal; -webkit-font-smoothing: auto; color: #ddd; font-family: -apple-system, "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif; -webkit-tap-highlight-color: transparent }
 .p2-devbox { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation }
+.p2-devbox { overflow-x: clip }
 #pad::after { content: ""; position: absolute; inset: -14px; border-radius: 50% }
 .l1hit::after { content: ""; position: absolute; left: -14px; top: -14px; right: 0; bottom: 0 }
 #scr .hvdots i.q { background: #ff9f0a }

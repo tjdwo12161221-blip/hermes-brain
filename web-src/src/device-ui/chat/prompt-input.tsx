@@ -4,10 +4,10 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGro
 import { device } from "../bridge"
 
 // 글 입력칸 + 보내기 = shadcn.io prompt-input 꼴 (InputGroup · Textarea · 아래 줄에 둥근 보내기 단추).
-// Enter = 보내기 · Shift+Enter = 줄 바꿈 · Esc = 칸 나가기. 기기 L1 · 키보드 L = 이 칸으로 (talk).
-// 보내기 = 기기와 같은 길 (세션 칸 = /api/tell, 새 세션 칸 = /api/new). 못 보내면 글을 남겨 둠.
+// Enter = 보내기 · Shift+Enter = 줄 바꿈 · Esc = 칸 나가기. 기기 L1 · 키보드 L 짧게 = 이 칸으로 (talk).
+// 보내기 = 기기와 같은 길 (/api/tell, 3 초 되돌리기). 못 보내면 글을 남겨 둠. 세션이 없으면 칸을 막음.
 
-export function PromptInput({ placeholder, talk }: { placeholder: string; talk: number }) {
+export function PromptInput({ placeholder, talk, disabled }: { placeholder: string; talk: number; disabled?: boolean }) {
   const [text, setText] = useState("")
   const ta = useRef<HTMLTextAreaElement>(null)
   const seen = useRef(talk)
@@ -64,6 +64,7 @@ export function PromptInput({ placeholder, talk }: { placeholder: string; talk: 
           aria-label={placeholder}
           maxLength={2000}
           rows={1}
+          disabled={disabled}
           className="max-h-40 min-h-11 p-3 text-base select-text"
         />
         <InputGroupAddon align="block-end">
@@ -75,7 +76,7 @@ export function PromptInput({ placeholder, talk }: { placeholder: string; talk: 
             pill
             className="ms-auto max-md:size-11"
             aria-label="보내기"
-            disabled={!text.trim()}
+            disabled={disabled || !text.trim()}
           >
             <ArrowUpIcon aria-hidden="true" strokeWidth={2.5} />
           </InputGroupButton>
