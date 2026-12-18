@@ -286,6 +286,13 @@ def test_committed_device_bridge():
         assert re.search(r"\b%s\(" % k, src), k
 
 
+def test_committed_device_logo_by_kind():
+    # 더한 클로드 계정 (id = claude2:…) 도 클로드 로고: 줄의 agent (종류) 를 먼저, 없을 때만 id 앞부분
+    js = _files()["device.js"]
+    assert re.search(r"function hvKind\(id\) \{[^\n]*s\.agent", js)
+    assert "function hvAi(id) { const k = hvKind(id);" in js
+
+
 def _css_names(css):
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     cls = set()

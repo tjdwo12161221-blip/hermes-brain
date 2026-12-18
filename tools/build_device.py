@@ -438,8 +438,9 @@ BRAIN_HEAD = r'''
 const HV = { v2: true, last: {}, jump: null, aik: "", order: [], st: {}, ids: new Set(), wantNew: 0 };
 const HV_AIK = { claude: ["C", "#d97757"], gemini: ["G", "#ffffff"] };
 const HV_LOGO = { claude: "__HV_LOGO_CLAUDE__", gemini: "__HV_LOGO_GEMINI__" };
-function hvAi(id) { const k = String(id || "").split(":")[0]; return Object.keys(HV_AIK).includes(k) ? k : "x" }
-function hvMark(id) { return (String(id || "").split(":")[0].charAt(0) || "?").toUpperCase() }
+function hvKind(id) { const s = data ? find(id) : null; return String((s && s.agent) || String(id || "").split(":")[0]) }
+function hvAi(id) { const k = hvKind(id); return Object.keys(HV_AIK).includes(k) ? k : "x" }
+function hvMark(id) { return (hvKind(id).charAt(0) || "?").toUpperCase() }
 function hvLogoEl(T, cls) {
   if (HV_LOGO[T.ai]) { const im = document.createElement("img"); im.alt = ""; im.src = HV_LOGO[T.ai]; if (cls) im.className = cls; return im }
   return el("b", cls || null, T.mark || "?");
