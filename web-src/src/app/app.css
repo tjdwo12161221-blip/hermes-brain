@@ -1,0 +1,7 @@
+/* 컨트롤 앱 전용. Base UI 가 CSP 때문에 못 넣는 <style> (CSPProvider disableStyleElements) 대신 같은 규칙 */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}

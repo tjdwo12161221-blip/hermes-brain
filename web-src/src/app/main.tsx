@@ -1,16 +1,14 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import "@/index.css"
+import "./app.css"
 import { followSystemTheme } from "@/lib/theme"
-import { Button } from "@/components/ui/button"
+import { App } from "./App"
 
-// 준비 단계 자리표시 (갈래 2 가 컨트롤 앱으로 바꿈)
+// 컨트롤 앱 (127.0.0.1:47621). 서버 글은 React 글로만 넣음 (innerHTML 안 씀). QR 은 그림 (data: 주소) 으로만.
 followSystemTheme()
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <main className="mx-auto max-w-xl p-6">
-      <h1 className="text-2xl font-bold">Hermes</h1>
-      <Button className="mt-4">준비 중</Button>
-    </main>
+    <App />
   </StrictMode>,
 )

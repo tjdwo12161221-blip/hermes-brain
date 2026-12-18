@@ -1,0 +1,571 @@
+"""컨트롤 앱 (/) 누르며 검사 (개발용, 윈도우 파이썬 + Playwright · 창 없음).
+
+check_web.py 는 첫 화면만 봄. 팝오버 · 대화창 · 시트는 눌러야 그려지니 여기서 하나씩 열고
+(폰 QR · 계정 이름 · 빼기 · 더하기 · 제미나이 동의 · 새 세션 · 세션 탭 · 검색 · 이름 · 고르기 ·
+실물 기기 짝 QR · 끊기 · 허락 · 펌웨어 · 판 · 확인 · 잠김 401 · 뇌 끊김)
+CSP 위반 · 콘솔 오류 · 페이지 오류 · 가로 넘침 (344 · 412) · 누르는 자리 44 px 를 세고 캡처를 남김.
+뇌에 간 요청은 모두 머리말 X-Hermes-Web: 1 · POST 는 JSON 인지도 봄. 하나라도 틀리면 종료 코드 1.
+
+  py tools/check_web_app.py --out <캡처 폴더> [--schemes light,dark]
+
+가짜 뇌 = tests/fixtures/web_fake.json (계약) + web-src/dev/web_fake_more.json (덧붙임). 실명 · 토큰 없음.
+"""
+import argparse
+import copy
+import json
+import re
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_web as cw  # noqa: E402  (webapp 머리말 · 크기 · CSP 기록 스크립트)
+
+ROOT = cw.ROOT
+LOCKED = "터미널에서 hermes open 으로 여세요"
+DOWN = "뇌에 연결이 안 돼요"
+# 일부러 401 · 503 을 주는 장면에서만 넘기는 브라우저 기본 글
+RESOURCE = re.compile(r"Failed to load resource: the server responded with a status of (401|503)")
+
+
+def merge(a, b):
+    """b 를 a 위에 (dict 는 안으로, 나머지는 바꿈)."""
+    out = copy.deepcopy(a)
+    for k, v in b.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+class Fake:
+    """가짜 뇌 (상태 있음). POST 를 적어 두고 몇 가지는 상태에 반영."""
+
+    def __init__(self):
+        self.lk = threading.Lock()
+        self.reset({})
+
+    def reset(self, fx):
+        with self.lk:
+            fx = copy.deepcopy(fx)
+            extra = fx.pop("_sessions_extra", [])
+            if extra:
+                fx["GET /api/web/sessions"]["sessions"] += extra
+            now = time.time()
+            ses = fx.get("GET /api/web/sessions", {}).get("sessions", [])
+            top = max([s.get("mtime") or 0 for s in ses] or [0])
+            for s in ses:                                      # 캡처가 「n 분 전」 으로 보이게 시각만 지금 쪽으로
+                if s.get("mtime"):
+                    s["mtime"] = now - 60 - (top - s["mtime"])
+            for d in fx.get("GET /api/web/state", {}).get("devices", []):
+                if d.get("seen"):
+                    d["added"], d["seen"] = now - 86400, now - 600
+            self.fx, self.posts, self.bad, self.mode, self.expires = fx, [], [], "ok", None
+
+    @property
+    def state(self):
+        return self.fx["GET /api/web/state"]
+
+    def agent(self, key):
+        return next((a for a in self.state["agents"] if a["key"] == key), None)
+
+    def post(self, name, d):
+        st = self.state
+        if name == "pair":
+            st["devices"].append({"name": d.get("name"), "added": time.time(), "seen": None})
+            r = dict(self.fx.get("POST /api/web/pair") or {}, name=d.get("name"))
+            if self.expires:
+                r["expires_s"] = self.expires
+            return r
+        if name == "phone":
+            r = dict(self.fx.get("POST /api/web/phone") or {})
+            if self.expires:
+                r["expires_s"] = self.expires
+            return r
+        if name == "unpair":
+            st["devices"] = [x for x in st["devices"] if x["name"] != d.get("name")]
+        elif name == "gemini":
+            st["gemini"]["consent"] = bool(d.get("on"))
+        elif name == "agent" and self.agent(d.get("key")):
+            self.agent(d["key"])["on"] = bool(d.get("on"))
+        elif name == "allow_all":
+            st["allow_all"] = bool(d.get("on"))
+        elif name == "new_agent":
+            st["new_agent"] = d.get("key")
+        elif name == "account" and self.agent(d.get("key")):
+            self.agent(d["key"])["name"] = d.get("name")
+        elif name in ("pick", "rename"):
+            for s in self.fx["GET /api/web/sessions"]["sessions"]:
+                if s["id"] == d.get("id"):
+                    if name == "pick":
+                        s["picked"] = bool(d.get("on"))
+                    else:
+                        s["name"] = d.get("title") or ""
+        return {"ok": True}
+
+    def seen(self, name):
+        with self.lk:
+            for x in self.state["devices"]:
+                if x["name"] == name:
+                    x["seen"] = time.time()
+
+
+def serve(fake, web_dir):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype, base=cw.webapp.HEADERS):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in base:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, code, obj):
+            self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _api(self, method):
+            u = urllib.parse.urlsplit(self.path)
+            body = {}
+            if method == "POST":
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                    fake.bad.append("POST JSON 아님 " + u.path)
+                try:
+                    body = json.loads(raw or b"{}")
+                except ValueError:
+                    fake.bad.append("POST 본문 JSON 아님 " + u.path)
+            if self.headers.get("X-Hermes-Web") != "1":
+                fake.bad.append("머리말 없음 %s %s" % (method, u.path))
+            with fake.lk:
+                if fake.mode == "locked":
+                    return self._json(401, {"error": LOCKED})
+                if fake.mode == "down":
+                    return self._json(503, {})
+                if method == "POST" and u.path.startswith("/api/web/"):
+                    name = u.path[len("/api/web/"):]
+                    fake.posts.append((name, body))
+                    return self._json(200, fake.post(name, body))
+                v = fake.fx.get("%s %s" % (method, u.path))
+                if u.path == "/api/session" and isinstance(v, dict):
+                    v = v.get(urllib.parse.parse_qs(u.query).get("id", [""])[0])
+                    return self._json(200, v) if v else self._json(404, {})
+                self._json(200, copy.deepcopy(v) if v is not None else ({"ok": True} if method == "POST" else {}))
+
+        def do_GET(self):
+            p = urllib.parse.urlsplit(self.path).path
+            if p in cw.webapp.FILES:
+                f = web_dir / cw.webapp.FILES[p][0]
+                if not f.is_file():
+                    return self._json(404, {})
+                base = cw.webapp.DEV_HEADERS if p == "/device" else cw.webapp.HEADERS
+                return self._send(200, f.read_bytes(), cw.webapp.FILES[p][1], base)
+            if p.startswith("/api/"):
+                return self._api("GET")
+            self._json(404, {})
+
+        def do_POST(self):
+            if urllib.parse.urlsplit(self.path).path.startswith("/api/"):
+                return self._api("POST")
+            self._json(404, {})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, "http://127.0.0.1:%d" % srv.server_address[1]
+
+
+# 화면 안 누르는 것 중 44 px 보다 작은 것 (보이지 않는 가장자리 · 가상 요소까지 elementFromPoint 로 잼)
+TOUCH_JS = r"""(root) => {
+  const sel = 'button, a[href], input:not([type=hidden]), [role=switch], [role=tab], [role=combobox], [role=menuitem], [role=option]';
+  const bad = [];
+  for (const el of document.querySelector(root || 'body').querySelectorAll(sel)) {
+    const r0 = el.getBoundingClientRect();
+    if (r0.width <= 2 || r0.height <= 2 || getComputedStyle(el).visibility === 'hidden') continue;
+    if (el.closest('[inert], [aria-hidden=true]')) continue;
+    el.scrollIntoView({block: 'center', inline: 'nearest'});
+    const r = el.getBoundingClientRect();
+    const hit = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && (e === el || el.contains(e)); };
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let up = 0, dn = 0, lf = 0, rt = 0;
+    while (up < 30 && hit(cx, r.top - 1 - up)) up++;
+    while (dn < 30 && hit(cx, r.bottom + dn)) dn++;
+    while (lf < 30 && hit(r.left - 1 - lf, cy)) lf++;
+    while (rt < 30 && hit(r.right + rt, cy)) rt++;
+    const h = Math.round(r.height + up + dn), w = Math.round(r.width + lf + rt);
+    if (h < 44 || w < 44) bad.push((el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 30) + ' ' + w + 'x' + h);
+  }
+  window.scrollTo(0, 0);
+  return bad;
+}"""
+
+
+class Run:
+    def __init__(self, browser, base, out, fake):
+        self.b, self.base, self.out, self.fake = browser, base, out, fake
+        self.report, self.fails = [], []
+
+    def page(self, scheme, size, tag, allow=None):
+        return Pg(self, scheme, size, tag, allow)
+
+    def fail(self, where, msg):
+        self.fails.append("%s: %s" % (where, msg))
+
+
+class Pg:
+    """한 장면 = 창 하나. 나올 때 CSP · 오류를 모아 report 에."""
+
+    def __init__(self, run, scheme, size, tag, allow):
+        self.run, self.scheme, self.size, self.tag, self.allow = run, scheme, size, tag, allow
+        self.name = "%s_%s_%s" % (tag, scheme, size)
+        self.shots = []
+
+    def __enter__(self):
+        w, h = cw.SIZES[self.size]
+        self.ctx = self.run.b.new_context(viewport={"width": w, "height": h}, color_scheme=self.scheme, device_scale_factor=2,
+                                          has_touch=self.size != "pc", is_mobile=self.size != "pc")
+        self.ctx.add_init_script(cw.INIT)
+        self.p = self.ctx.new_page()
+        self.p.set_default_timeout(6000)
+        self.errs = []
+
+        def con(m):
+            if m.type in ("error", "warning") and not (self.allow and self.allow.search(m.text)):
+                self.errs.append("console %s: %s" % (m.type, m.text))
+        self.p.on("console", con)
+        self.p.on("pageerror", lambda x: self.errs.append("pageerror: %s" % x))
+        return self
+
+    def go(self, wait_text="Hermes 디자인"):
+        self.p.goto(self.run.base + "/")
+        if wait_text:
+            self.p.get_by_text(wait_text).first.wait_for()
+        self.p.wait_for_timeout(300)
+
+    def shot(self, step, full=False):
+        n = "%s_%s.png" % (self.name, step)
+        self.p.wait_for_timeout(250)                          # 여는 움직임 (100~200 ms) 끝난 뒤
+        self.p.screenshot(path=str(self.run.out / n), full_page=full)
+        self.shots.append(n)
+
+    def no_overflow(self, step):
+        sw = self.p.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
+        if sw[0] > sw[1]:
+            self.run.fail(self.name, "%s 가로 넘침 %d > %d" % (step, sw[0], sw[1]))
+        # 카드 · 시트 안 (overflow hidden 이라 안 보여도 포커스가 옆으로 밀 수 있음)
+        inner = self.p.evaluate("""() => [...document.querySelectorAll('[data-slot=card], [data-slot=sheet-content], [data-slot=dialog-content]')]
+            .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.dataset.slot + ' ' + e.scrollWidth + '>' + e.clientWidth)""")
+        if inner:
+            self.run.fail(self.name, "%s 안쪽 가로 넘침: %s" % (step, ", ".join(inner)))
+
+    def touch(self, step, root=None):
+        bad = self.p.evaluate(TOUCH_JS, root)
+        if bad:
+            self.run.fail(self.name, "%s 44px 안 됨: %s" % (step, ", ".join(bad[:8])))
+
+    def post(self, name, want=None, timeout=4.0):
+        """가짜 뇌가 name 요청을 (want 를 포함한 본문으로) 받았나."""
+        end = time.time() + timeout
+        while time.time() < end:
+            for n, body in list(self.run.fake.posts):
+                if n == name and all(body.get(k) == v for k, v in (want or {}).items()):
+                    return True
+            self.p.wait_for_timeout(100)
+        self.run.fail(self.name, "POST %s %s 안 옴 (온 것: %s)" % (name, want, [n for n, _ in self.run.fake.posts][-6:]))
+        return False
+
+    def __exit__(self, et, ev, tb):
+        if et is not None:
+            self.run.fail(self.name, "%s: %s" % (et.__name__, str(ev).splitlines()[0][:300]))
+            try:
+                self.p.screenshot(path=str(self.run.out / ("%s_FAIL.png" % self.name)))
+            except Exception:
+                pass
+        try:
+            csp = self.p.evaluate("window.__csp || []")
+        except Exception:
+            csp = ["(못 읽음)"]
+        self.run.report.append({"scene": self.name, "csp": csp, "errors": self.errs, "shots": self.shots})
+        self.ctx.close()
+        return True                                            # 다음 장면은 계속
+
+
+# ---- 장면 ----
+
+def pc_main(r, scheme):
+    with r.page(scheme, "pc", "app") as g:
+        p = g.p
+        g.go()
+        g.no_overflow("첫 화면")
+        g.shot("main", full=True)
+
+        # 폰에서 열기 → QR (그림 · data: 주소) → 60 초 (여기선 3 초) 뒤 지움 → 다시 만들기 → 닫으면 지움
+        r.fake.expires = 3
+        p.get_by_role("button", name="폰에서 열기").click()
+        img = p.get_by_alt_text("폰에서 열기 QR")
+        img.wait_for()
+        if not (img.get_attribute("src") or "").startswith("data:image/svg+xml;base64,"):
+            r.fail(g.name, "폰 QR 이 data: 그림이 아님")
+        g.post("phone")
+        g.shot("phone_qr")
+        p.get_by_text("시간이 지나 QR 을 지웠어요").wait_for(timeout=6000)
+        if img.count():
+            r.fail(g.name, "폰 QR 이 시간이 지나도 남음")
+        g.shot("phone_qr_gone")
+        r.fake.expires = None
+        p.get_by_role("button", name="다시 만들기").click()
+        img.wait_for()
+        p.keyboard.press("Escape")
+        img.wait_for(state="detached")
+
+        # 제미나이: 켜기 → 그 줄 아래 경고 · 동의 (Confirmation) → 동의 = gemini {on, agree} + agent {key, on}
+        p.get_by_role("switch", name="제미나이 켜기").click()
+        ask = p.get_by_role("alertdialog", name="제미나이를 켤까요?")
+        ask.get_by_text("가짜 경고 글").wait_for()
+        g.shot("gemini_consent")
+        ask.get_by_role("button", name="동의하고 켜기").click()
+        g.post("gemini", {"on": True, "agree": True})
+        g.post("agent", {"key": "gemini", "on": True})
+        ask.wait_for(state="detached")
+        dlg = p.get_by_role("dialog")
+
+        # 계정 메뉴 (메인은 빼기 없음)
+        p.get_by_role("button", name="클로드 코드 · 메인 메뉴").click()
+        p.get_by_role("menuitem", name="이름 바꾸기").wait_for()
+        if p.get_by_role("menuitem", name="빼기").count():
+            r.fail(g.name, "메인 계정에 빼기가 있음")
+        p.keyboard.press("Escape")
+        p.get_by_role("button", name="클로드 코드 · 회사 메뉴").click()
+        p.get_by_role("menuitem", name="빼기").wait_for()
+        g.shot("account_menu")
+        p.get_by_role("menuitem", name="이름 바꾸기").click()
+        dlg.wait_for()
+        dlg.get_by_label("이름").fill("회사2")
+        g.shot("account_rename")
+        dlg.get_by_role("button", name="저장").click()
+        g.post("account", {"key": "claude2", "name": "회사2"})
+        dlg.wait_for(state="detached")
+        p.get_by_role("button", name="클로드 코드 · 회사2 메뉴").click()
+        p.get_by_role("menuitem", name="빼기").click()
+        dlg.wait_for()
+        g.shot("account_remove")
+        dlg.get_by_role("button", name="빼기").click()
+        g.post("account_remove", {"key": "claude2"})
+        dlg.wait_for(state="detached")
+
+        # 클로드 계정 더하기 → 찾은 로그인 → 이름 → account_add {dir, name}
+        p.get_by_role("button", name=re.compile("클로드 계정 더하기")).click()
+        p.get_by_text(".claude-side").wait_for()
+        g.shot("account_found")
+        p.get_by_role("button", name="더하기", exact=True).click()
+        dlg.wait_for()
+        if dlg.get_by_label("이름").input_value() != "side":
+            r.fail(g.name, "더하기 이름 기본값이 side 가 아님")
+        g.shot("account_add")
+        dlg.get_by_role("button", name="더하기").click()
+        side = next(f["dir"] for f in r.fake.fx["GET /api/web/accounts"]["found"] if not f.get("added"))
+        g.post("account_add", {"dir": side, "name": "side"})
+        dlg.wait_for(state="detached")
+
+        # 기기 「새 세션」
+        p.get_by_role("combobox", name="새 세션 AI").click()
+        p.get_by_role("option", name="클로드 코드 · 회사2").wait_for()
+        g.shot("new_session")
+        p.get_by_role("option", name="클로드 코드 · 회사2").click()
+        g.post("new_agent", {"key": "claude2"})
+
+        # 세션: 계정 탭 · 검색 · 이름 · 고르기
+        p.get_by_role("tab", name="회사2").click()
+        p.get_by_text("병원 프로그램").wait_for()
+        if p.get_by_text("Hermes 디자인", exact=True).count():
+            r.fail(g.name, "회사 탭에 메인 세션이 보임")
+        p.get_by_role("tab", name="전체").click()
+        p.get_by_role("searchbox", name="세션 검색").fill("배포")
+        p.wait_for_timeout(200)
+        if p.get_by_role("switch", name=re.compile("^기기에 보이기")).count() != 1:
+            r.fail(g.name, "검색 「배포」 결과가 한 줄이 아님")
+        g.shot("session_search")
+        p.get_by_role("button", name="기기에 보일 이름: 배포 준비").click()
+        dlg.wait_for()
+        dlg.get_by_label("이름").fill("배포")
+        g.shot("session_rename")
+        dlg.get_by_role("button", name="저장").click()
+        g.post("rename", {"agent": "claude", "id": "22222222-2222-4222-8222-222222222222", "title": "배포"})
+        dlg.wait_for(state="detached")
+        p.get_by_role("searchbox", name="세션 검색").fill("")
+        p.get_by_role("switch", name="기기에 보이기: 병원 프로그램").click()
+        g.post("pick", {"agent": "claude2", "id": "44444444-4444-4444-8444-444444444444", "on": True})
+
+        # 실물 기기: 끊기 (두 번) · 더하기 → 짝 QR → 연결됨
+        p.get_by_role("button", name=re.compile("^실물 기기")).click()
+        sheet = p.get_by_role("dialog")
+        sheet.get_by_text("책상").wait_for()
+        g.shot("devices")
+        sheet.get_by_role("button", name="끊기", exact=True).click()
+        sheet.get_by_role("button", name="끊기 확인").click()
+        g.post("unpair", {"name": "책상"})
+        sheet.get_by_role("button", name="기기 더하기").click()
+        sheet.locator("#a-name").fill("새 기기")
+        sheet.locator("#a-pw").fill("pw-test")
+        g.shot("pair_form")
+        sheet.get_by_role("button", name="QR 만들기").click()
+        g.post("pair", {"name": "새 기기", "ssid": "", "pw": "pw-test"})
+        qr = sheet.get_by_alt_text("짝 맞추기 QR")
+        qr.wait_for()
+        if sheet.locator("#a-pw").count():
+            r.fail(g.name, "QR 뒤에도 비밀번호 칸이 남음")
+        g.shot("pair_qr")
+        r.fake.seen("새 기기")
+        sheet.get_by_text("연결됨 ✓").wait_for(timeout=8000)
+        if qr.count():
+            r.fail(g.name, "연결된 뒤에도 짝 QR 이 남음")
+        g.shot("pair_done")
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+
+        # 허락: 켤 때 한 번 더
+        p.get_by_role("button", name=re.compile("^허락")).click()
+        p.get_by_role("switch", name="다 허용").click()
+        sheet.get_by_role("alertdialog", name="다 허용을 켤까요?").wait_for()
+        g.shot("allow_ask")
+        sheet.get_by_role("button", name="켜기", exact=True).click()
+        g.post("allow_all", {"on": True})
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+
+        p.get_by_role("button", name=re.compile("^펌웨어")).click()
+        sheet.get_by_text("고장 기록").wait_for()
+        g.shot("firmware")
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+
+        p.get_by_role("button", name=re.compile("^판 · 확인")).click()
+        sheet.get_by_text("와이파이가 공용 네트워크").wait_for()
+        g.shot("version")
+        sheet.get_by_role("button", name="다시 확인").click()
+        g.post("recheck")
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+
+
+def phone(r, scheme, size):
+    with r.page(scheme, size, "app") as g:
+        p = g.p
+        g.go()
+        g.no_overflow("첫 화면")
+        g.touch("첫 화면")
+        g.shot("main", full=True)
+        p.get_by_role("button", name=re.compile("^실물 기기")).click()
+        sheet = p.get_by_role("dialog")
+        sheet.get_by_role("button", name="기기 더하기").click()
+        sheet.locator("#a-name").wait_for()
+        g.no_overflow("실물 기기 시트")
+        g.shot("devices_sheet")
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+        p.get_by_role("button", name="기기에 보일 이름: 설계 검토").click()
+        g.no_overflow("세션 이름 대화창")
+        g.shot("session_rename")
+        p.keyboard.press("Escape")
+        p.get_by_role("button", name="클로드 코드 · 회사 메뉴").click()
+        p.get_by_role("menuitem", name="빼기").wait_for()
+        p.wait_for_timeout(300)                                # 여는 움직임 (zoom-in-95) 끝난 뒤 잼
+        g.touch("계정 메뉴", "[role=menu]")
+        p.keyboard.press("Escape")
+
+
+def more(r, scheme, size):
+    """덧붙인 자료: 세션 14 개 (더 보기) · 로그인 풀림 · 새 판 · 고장 기록 · 다 허용 켜짐 · 기기 없음."""
+    with r.page(scheme, size, "more") as g:
+        p = g.p
+        g.go()
+        more_btn = p.get_by_role("button", name=re.compile(r"^더 보기 \(\d+ 개\)"))
+        more_btn.wait_for()
+        g.shot("main", full=True)
+        g.no_overflow("첫 화면")
+        more_btn.click()
+        p.get_by_role("button", name="접기").wait_for()
+        p.get_by_text("터미널에서 claude 로 다시 로그인").wait_for()
+        p.get_by_role("button", name=re.compile("^판 · 확인")).click()
+        p.get_by_role("dialog").get_by_text("PC 터미널에서 hermes update").wait_for()
+        g.shot("version")
+        p.keyboard.press("Escape")
+
+
+def locked(r, scheme):
+    r.fake.mode = "locked"
+    with r.page(scheme, "phone", "locked", allow=RESOURCE) as g:
+        g.go(wait_text=LOCKED)
+        if g.p.get_by_text("기기에 보일 세션").count():
+            r.fail(g.name, "잠겼는데 화면이 남음")
+        g.shot("lock")
+    r.fake.mode = "ok"
+
+
+def down(r, scheme):
+    with r.page(scheme, "pc", "down", allow=RESOURCE) as g:
+        g.go()
+        r.fake.mode = "down"
+        g.p.get_by_text(DOWN).wait_for(timeout=8000)
+        g.p.get_by_text("연결 안 됨").wait_for()
+        g.shot("down")
+    r.fake.mode = "ok"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--fixtures", default=str(ROOT / "tests" / "fixtures" / "web_fake.json"))
+    ap.add_argument("--more", default=str(ROOT / "web-src" / "dev" / "web_fake_more.json"))
+    ap.add_argument("--web", default=str(cw.webapp.WEB_DIR))
+    ap.add_argument("--schemes", default="light,dark")
+    a = ap.parse_args(argv)
+    from playwright.sync_api import sync_playwright
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    base_fx = json.loads(Path(a.fixtures).read_text(encoding="utf-8"))
+    more_fx = merge(base_fx, json.loads(Path(a.more).read_text(encoding="utf-8")))
+    fake = Fake()
+    srv, url = serve(fake, Path(a.web))
+    try:
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(headless=True)
+            r = Run(b, url, out, fake)
+            for scheme in a.schemes.split(","):
+                fake.reset(base_fx)
+                pc_main(r, scheme)
+                for size in ("phone", "small"):
+                    fake.reset(base_fx)
+                    phone(r, scheme, size)
+                for size in ("pc", "small"):
+                    fake.reset(more_fx)
+                    more(r, scheme, size)
+                fake.reset(base_fx)
+                locked(r, scheme)
+                down(r, scheme)
+            b.close()
+    finally:
+        srv.shutdown()
+    bad = len(r.fails) + len(fake.bad)
+    for x in r.report:
+        n = len(x["csp"]) + len(x["errors"])
+        bad += n
+        print("%-22s CSP %d · 오류 %d · 캡처 %d" % (x["scene"], len(x["csp"]), len(x["errors"]), len(x["shots"] or [])))
+        for e in (x["csp"] + x["errors"])[:5]:
+            print("    ", e[:200])
+    for f in r.fails + fake.bad:
+        print("  틀림:", f)
+    (out / "report_app.json").write_text(json.dumps({"scenes": r.report, "fails": r.fails, "requests": fake.bad},
+                                                    ensure_ascii=False, indent=1), encoding="utf-8")
+    print("합계: 문제 %d 건" % bad)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
