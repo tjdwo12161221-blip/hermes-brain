@@ -716,6 +716,9 @@ html, body { background: #f5f5f7 }
 #scr .mu.hear::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 4px var(--blue); border-radius: 2px }
 #scr .mu .mufeed .md.fold { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; padding-bottom: 0; border-bottom: 9px solid transparent }
 #scr .mu .mufeed .md.fold.old { -webkit-line-clamp: 2; opacity: .8 }
+#scr .mu .mufeed .md.sel { opacity: 1; box-shadow: 0 0 0 2.5px var(--blue) }
+#scr .mu .mufeed .md.fold, #scr .mu .mufeed .md.sel { cursor: pointer }
+#scr .mu .mufeed .hvmore.top { margin: 0 0 10px; text-align: center; color: var(--tx3) }
 #scr .mu .mufeed .hvmore { margin: -6px 0 10px 8px; font-size: 13px; font-weight: 600; color: var(--blue) }
 #scr .mu .mufeed .me.pic::before { content: "사진"; display: inline-block; margin-right: 7px; padding: 1px 7px; border-radius: 8px; background: rgba(255,255,255,.25); font-size: 13px; font-weight: 700; vertical-align: 2px }
 .cammodes { left: auto; right: 8px; top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; align-items: stretch; text-align: center }

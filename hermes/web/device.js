@@ -235,7 +235,10 @@ function pdfZoom(c, ax, ay) {
 }
 const MUSE = (() => {
   const PURPLE = "#af52de", GREEN = "#34c759", ORANGE = "#ff9f0a", RED = "#ff3b30", BLUE = "#0a84ff", FEED_N = 3;
-  const M = { off: 0, osid: undefined, osel: 0, fsel: -1, fkey: "", open: {}, sig: {}, at: {}, busy: {}, sent: {}, ask: null };
+  const M = { off: 0, osid: undefined, osel: 0, fsel: -1, fkey: "", open: {}, sig: {}, at: {}, busy: {}, sent: {}, ask: null, n: {}, akey: "", ain: 0, aend: false };
+  // 긴 답 = 앞부분만 (접힘). 휠로 답을 하나씩 고르고 (akey) 가운데 = 펼치기 · 접기, 펼친 답이 화면보다 길면 휠이 그 안을 내림 (ain)
+  const akeyOf = (s, t) => s.id + ":" + t.a.length + ":" + t.a.slice(0, 24);
+  const longs = (s, L) => s ? L.filter(t => t.a && isLong(t.a)).map(t => akeyOf(s, t)) : [];
   const here = () => !game && stack.length === 1 && stack[0].v === "home" && tabNow().k === "muse";
   const sess = () => { const T = tabNow(); return T && T.k === "muse" && T.sid ? find(T.sid) || null : null };
   const isLong = a => a.length > 90 || a.split("\n").length > 3;
@@ -253,7 +256,7 @@ const MUSE = (() => {
   async function load(id) {
     M.busy[id] = true;
     try {
-      const r = await fetch("/api/session?id=" + encodeURIComponent(id) + "&n=" + FEED_N, { cache: "no-store" });
+      const r = await fetch("/api/session?id=" + encodeURIComponent(id) + "&n=" + (M.n[id] || FEED_N), { cache: "no-store" });
       if (r.ok) feeds[id] = await r.json();
     } catch (e) {}
     M.at[id] = Date.now(); M.busy[id] = false;
@@ -318,7 +321,7 @@ const MUSE = (() => {
   function unsent(p) { const id = p && (p.rid || (p.body && p.body.id)); if (id) { delete M.sent[id]; if (M.ask && M.ask.rid === id) M.ask = null } }
   function view(v, hint) {
     const T = tabNow(), s = sess(), [txt, col] = stateText(s);
-    if (M.osid !== T.sid) { M.osid = T.sid; M.off = 0; M.osel = 0; M.fsel = -1 }
+    if (M.osid !== T.sid) { M.osid = T.sid; M.off = 0; M.osel = 0; M.fsel = -1; M.akey = ""; M.ain = 0 }
     const box = el("div", "mu v2"), hd = el("div", "muhd"), av = el("div", "muav hvai ai-" + T.ai);
     av.appendChild(hvLogoEl(T)); hd.appendChild(av); hd.appendChild(el("div", "mun", T.n));
     const st = el("div", "must"); st.appendChild(el("i")); st.appendChild(document.createTextNode(txt)); hd.appendChild(st);
@@ -328,10 +331,21 @@ const MUSE = (() => {
     if (s) want(s);
     const L = turns(s), O = opts(s), F = files(s), working = !!s && s.state === "working";
     if (!L.length && !O && !working) box.classList.add("hvempty");
+    if (M.akey && !longs(s, L).includes(M.akey)) { M.akey = ""; M.ain = 0 }
+    const f0 = s && feeds[s.id];
+    if (f0 && f0.more && L.length) fd.appendChild(el("div", "hvmore top", M.busy[s.id] ? "이전 대화 불러오는 중…" : "▲ 위로 돌리면 이전 대화"));
+    let selEl = null;
     L.forEach((t, i) => {
-      const last = i === L.length - 1, key = s.id + ":" + L.length;
+      const last = i === L.length - 1;
       if (t.me) fd.appendChild(el("div", "me", t.me));
-      if (t.a) { const fold = isLong(t.a) && !(last && M.open[key]); const b = el("div", "md" + (fold ? (last ? " fold" : " fold old") : ""), t.a); if (last) b.id = "muLast"; fd.appendChild(b) }
+      if (t.a) {
+        const long = isLong(t.a), k = akeyOf(s, t), open = long && M.open[k], sel = long && k === M.akey;
+        const b = el("div", "md" + (long && !open ? (last ? " fold" : " fold old") : "") + (sel ? " sel" : ""), t.a);
+        if (last) b.id = "muLast";
+        if (long) b.onclick = () => { M.akey = k; M.fsel = -1; M.open[k] = !M.open[k]; M.ain = 0; M.aend = false; tick(); draw() };   // 폰 화면에선 눌러도 펼침
+        fd.appendChild(b);
+        if (sel) { selEl = b; fd.appendChild(el("div", "hvmore", open ? "가운데 = 접기" : "가운데 = 펼쳐 보기")) }
+      }
       else if (t.mid) fd.appendChild(el("div", "md", t.mid));
     });
     F.forEach((f, i) => {
@@ -346,34 +360,62 @@ const MUSE = (() => {
       if (r.kind === "perm") { const c = el("div", "hvcard"); c.appendChild(el("div", "ct", (r.tool || "도구") + " 허락 요청")); c.appendChild(el("div", "cx", r.desc || r.tool || "")); if (r.why) c.appendChild(el("div", "ca", r.why)); b2.appendChild(c) }
       M.osel = Math.max(0, Math.min(O.list.length - 1, M.osel));
       const ob = el("div", "hvopts"); ob.appendChild(el("div", "hvoh", O.head));
-      O.list.forEach((o, i) => { const x = el("div", "hvopt" + (i === M.osel && M.fsel < 0 ? " sel" : "")); x.appendChild(el("b", null, String(i + 1))); x.appendChild(el("span", null, o.t)); ob.appendChild(x) });
-      b2.appendChild(ob); fd.scrollTop = fd.scrollHeight;
-      hint(["위아래", "고르기"], ["가운데", M.fsel >= 0 ? "열기" : O.go || "보내기"]);
-    } else if (M.fsel >= 0) hint(["위아래", "고르기"], ["가운데", "열기"]);
+      O.list.forEach((o, i) => { const x = el("div", "hvopt" + (i === M.osel && M.fsel < 0 && !selEl ? " sel" : "")); x.appendChild(el("b", null, String(i + 1))); x.appendChild(el("span", null, o.t)); ob.appendChild(x) });
+      b2.appendChild(ob); if (!selEl) fd.scrollTop = fd.scrollHeight;
+    }
+    if (selEl) {                                                    // 고른 답을 화면 위쪽에 · 펼친 긴 답은 ain 만큼 내려서
+      const k = (fd.getBoundingClientRect().height / fd.offsetHeight) || 1, top = (selEl.getBoundingClientRect().top - fd.getBoundingClientRect().top) / k + fd.scrollTop;
+      const vh = fd.clientHeight, inMax = Math.max(0, selEl.offsetHeight + 34 - vh);
+      if (M.aend) { M.ain = inMax; M.aend = false }
+      M.ain = Math.max(0, Math.min(M.ain, inMax)); M.inMax = inMax;
+      const max = Math.max(0, fd.scrollHeight - vh), st = Math.max(0, Math.min(max, top - 10 + M.ain));
+      fd.scrollTop = st; M.off = max - st;
+      hint(["위아래", inMax ? "내리기 · 고르기" : "고르기"], ["가운데", M.open[M.akey] ? "접기" : "펼치기"]);
+    } else if (O) hint(["위아래", "고르기"], ["가운데", M.fsel >= 0 ? "열기" : O.go || "보내기"]);
+    else if (M.fsel >= 0) hint(["위아래", "고르기"], ["가운데", "열기"]);
     else hint(["L1", "누른 채 말하기"], ["좌우", "칸"]);
   }
+  function older(s) {                                               // 맨 위 답에서 더 올리면 이전 대화 5 차례씩 더
+    const f = s && feeds[s.id];
+    if (!f || !f.more || M.busy[s.id]) { edge(); return true }
+    M.n[s.id] = Math.min(200, (M.n[s.id] || FEED_N) + 5); tick(); load(s.id); draw(); return true;
+  }
+  function pickAns(k, fromBelow) { M.akey = k; M.fsel = -1; M.ain = 0; M.aend = !!fromBelow; tick(); draw(); return true }
+  // 휠 순서 (위 → 아래): 긴 답들 (옛 → 새) · 파일 · 선택지 (없으면 맨 아래 = 아무것도 안 고름)
   function roll(d) {
-    const s = sess(), O = opts(s), F = files(s), nf = F.length;
-    if (O) {
-      if (M.fsel >= 0) { const n = M.fsel + d; if (n < 0) { edge(); return true } if (n >= nf) { M.fsel = -1; M.osel = 0 } else M.fsel = n; tick(); draw(); return true }
-      const n = M.osel + d; if (n < 0 && nf) { M.fsel = nf - 1; tick(); draw(); return true }
-      if (n < 0 || n >= O.list.length) { edge(); return true } M.osel = n; tick(); draw(); return true;
+    const s = sess(), O = opts(s), F = files(s), nf = F.length, A = longs(s, turns(s)), ai = M.akey ? A.indexOf(M.akey) : -1;
+    if (ai >= 0) {
+      if (M.open[M.akey] && M.inMax) {                              // 펼친 긴 답 안을 90 씩 내리고 올림
+        const n = Math.max(0, Math.min(M.inMax, M.ain + d * 90));
+        if (n !== M.ain) { M.ain = n; tick(); draw(); return true }
+      }
+      if (d < 0) return ai > 0 ? pickAns(A[ai - 1], true) : older(s);
+      if (ai < A.length - 1) return pickAns(A[ai + 1], false);
+      M.akey = ""; M.ain = 0; M.off = 0; if (nf) M.fsel = 0; else if (O) M.osel = 0; tick(); draw(); return true;
     }
-    if (nf && (M.fsel >= 0 || (d > 0 && !M.off))) {
-      const n = M.fsel + d; if (n >= nf) { edge(); return true }
+    const up = () => A.length ? pickAns(A[A.length - 1], true) : older(s);
+    if (M.fsel >= 0) {
+      const n = M.fsel + d; if (n < 0) { M.fsel = -1; return up() }
+      if (n >= nf) { M.fsel = -1; if (O) M.osel = 0; tick(); draw(); return true }
       M.fsel = n; tick(); draw(); return true;
     }
+    if (O) {
+      const n = M.osel + d; if (n < 0) { if (nf) { M.fsel = nf - 1; tick(); draw(); return true } return up() }
+      if (n >= O.list.length) { edge(); return true } M.osel = n; tick(); draw(); return true;
+    }
+    if (d < 0 && (nf || A.length)) { if (nf) { M.fsel = nf - 1; tick(); draw(); return true } return up() }
     const fd = document.querySelector("#scr .mufeed"); if (!fd) { edge(); return true }
     const max = Math.max(0, fd.scrollHeight - fd.clientHeight), off = Math.max(0, Math.min(max, M.off - d * 90));
-    if (off === M.off) { edge(); return true }
+    if (off === M.off) { if (d < 0) return older(s); edge(); return true }
     M.off = off; fd.scrollTop = max - off; tick(); return true;
   }
   function click() {
     const s = sess(), O = opts(s), F = files(s);
+    if (s && M.akey) { M.open[M.akey] = !M.open[M.akey]; M.ain = 0; M.aend = false; tick(); draw(); return true }
     if (s && M.fsel >= 0 && F[M.fsel]) { tick(); docOpen(s.id, F[M.fsel]); return true }
     if (O) { tick(); pick(s, O.list[Math.max(0, Math.min(O.list.length - 1, M.osel))]); return true }
-    const L = turns(s), e = L[L.length - 1], key = s ? s.id + ":" + L.length : "";
-    if (e && e.a && isLong(e.a)) { M.open[key] = !M.open[key]; M.off = 0; tick(); draw(); return true }
+    const L = turns(s), e = L[L.length - 1];
+    if (e && e.a && isLong(e.a)) { const k = akeyOf(s, e); M.akey = k; M.open[k] = !M.open[k]; M.ain = 0; M.aend = false; tick(); draw(); return true }
     tick(); hdTalk(); return true;
   }
   function hold() {
@@ -381,7 +423,7 @@ const MUSE = (() => {
     if (s && s.state === "working" && !s.stopping) { stopSession(s); return true }
     edge(); return true;
   }
-  function sent() { M.off = 0 }
+  function sent() { M.off = 0; M.akey = ""; M.ain = 0 }
   return { here, view, roll, click, hold, talk: () => false, led: () => null, turns, opts, files, pick, unsent, sent, stateText };
 })();
 const BODY = { w: 70.22, h: 78.18 };
