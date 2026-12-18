@@ -79,6 +79,12 @@
     ]
    ],
    "busy": false
+  },
+  "stt": {
+   "key": ""
+  },
+  "games": {
+   "n": 0
   }
  },
  "_sessions_extra": [

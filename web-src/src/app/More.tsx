@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon, ClockIcon, CpuIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, XIcon } from "lucide-react"
+import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, MicIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,9 +15,9 @@ import { useBrain } from "./brain"
 import { ago, size } from "./format"
 import type { QrData } from "./types"
 
-type Which = "dev" | "allow" | "fw" | "ver" | null
+type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | null
 
-/** 아래 작은 카드 넷: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 (누르면 시트) */
+/** 아래 작은 카드: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 · 게임 롬 (누르면 시트) */
 export function More() {
   const { S } = useBrain()
   const [open, setOpen] = useState<Which>(null)
@@ -44,12 +44,16 @@ export function More() {
       title: "판 · 확인",
       sub: !S ? "" : u.newer && u.latest ? <span className="text-info-foreground">새 판 {u.latest}</span> : !lines ? ver + " · 확인 중" : bad ? <Bad>{ver} · 확인 {bad} 건</Bad> : ver + " · 모두 정상",
     },
+    { k: "stt", icon: <MicIcon />, title: "받아쓰기", sub: !S?.stt ? "" : S.stt.key ? STT_SHORT[S.stt.key] : <Bad>키 없음</Bad> },
+    { k: "games", icon: <Gamepad2Icon />, title: "게임 롬", sub: !S?.games ? "" : S.games.n ? "롬 " + S.games.n + " 개" : "롬 없음" },
   ]
+  // 뇌가 아직 안 주는 칸 (받아쓰기 · 게임 롬) 은 숨김. 읽기 전에는 자리만 (카드 수가 안 바뀌게)
+  const shown = cards.filter((c) => !S || ((c.k !== "stt" || !!S.stt) && (c.k !== "games" || !!S.games)))
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 lg:grid-cols-4">
-        {cards.map((c) => (
+      <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 lg:grid-cols-3">
+        {shown.map((c) => (
           <Card key={c.k} className="py-0">
             <button type="button" onClick={() => setOpen(c.k)} disabled={!S} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-muted/50 focus-visible:bg-muted disabled:opacity-60">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4.5">{c.icon}</span>
@@ -63,11 +67,13 @@ export function More() {
         ))}
       </div>
       <Sheet open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
-        <SheetContent side={side} showCloseButton={false} className={SHEET_CLS}>
+        <SheetContent side={side} showCloseButton={false} className={SHEET_CLS} initialFocus={open === "stt" && side === "bottom" ? sheetFocus : undefined}>
           {open === "dev" && <DevicesPane />}
           {open === "allow" && <AllowPane />}
           {open === "fw" && <FwPane />}
           {open === "ver" && <VerPane />}
+          {open === "stt" && <SttPane />}
+          {open === "games" && <GamesPane />}
           <SheetClose render={<Button variant="ghost" size="icon" className="absolute top-2 right-2 size-11" />}>
             <XIcon />
             <span className="sr-only">닫기</span>
@@ -78,6 +84,11 @@ export function More() {
   )
 }
 
+/** 폰 (아래 시트) 받아쓰기: 처음 포커스를 키 입력칸 말고 시트 자체에 (자판이 바로 떠서 시트를 가리지 않게) */
+function sheetFocus() {
+  return document.querySelector<HTMLElement>("[data-slot=sheet-content]")
+}
+
 function Bad({ children }: { children: ReactNode }) {
   return <span className="text-destructive">{children}</span>
 }
@@ -86,7 +97,7 @@ function Head({ title, desc }: { title: string; desc?: ReactNode }) {
   return (
     <SheetHeader className="pr-14">
       <SheetTitle className="text-lg">{title}</SheetTitle>
-      {desc && <SheetDescription>{desc}</SheetDescription>}
+      {desc && <SheetDescription className="break-keep">{desc}</SheetDescription>}
     </SheetHeader>
   )
 }
@@ -374,6 +385,158 @@ function VerPane() {
           {d.busy || busy ? "확인 중…" : "다시 확인"}
         </Button>
       </Group>
+    </>
+  )
+}
+
+// ---- 받아쓰기 (제미나이 API 키) ----
+
+const STT_SHORT: Record<string, string> = { set: "직접 넣은 키", env: "환경 변수 키" }
+const STT_LINE: Record<string, string> = {
+  set: "직접 넣은 키 사용 중",
+  env: "PC 환경 변수 GEMINI_API_KEY 사용 중",
+  "": "키 없음 — 가상 기기 말하기 · 녹음 받아쓰기가 안 돼요",
+}
+const KEY_N = 200
+const KEY_RE = /^[A-Za-z0-9_-]{20,200}$/ // 뇌와 같은 규칙 (20~200 자 · 영숫자 · - _)
+
+function SttPane() {
+  const { S, act, flash } = useBrain()
+  const [key, setKey] = useState("") // 입력칸에만 있고 저장하면 바로 비움 (뇌도 원문을 다시 안 줌)
+  const [busy, setBusy] = useState<"" | "save" | "clear" | "check">("")
+  const [armed, setArmed] = useState(false)
+  const armT = useRef<number | undefined>(undefined)
+  const [got, setGot] = useState<{ ok: boolean; text: string; at: string } | null>(null)
+  useEffect(() => () => window.clearTimeout(armT.current), [])
+  if (!S?.stt) return null
+  const st = S.stt
+  const res = got && got.at === st.key ? got : null // 키가 바뀌면 지난 확인 결과는 안 보임
+
+  async function save() {
+    const k = key.trim()
+    if (!KEY_RE.test(k)) return flash("키 모양이 아니에요 · 제미나이 API 키를 그대로 붙여 넣으세요")
+    setBusy("save")
+    if (await act("stt_key", { key: k })) setKey("")
+    setBusy("")
+  }
+
+  async function clear() {
+    if (!armed) {
+      // 한 번 더 눌러야 지움
+      setArmed(true)
+      window.clearTimeout(armT.current)
+      armT.current = window.setTimeout(() => setArmed(false), ARM_MS)
+      return
+    }
+    setArmed(false)
+    setBusy("clear")
+    await act("stt_key", { key: "" })
+    setBusy("")
+  }
+
+  async function check() {
+    const at = st.key
+    setBusy("check")
+    setGot(null)
+    try {
+      const d = await api<{ ok?: boolean; error?: string }>("stt_check", {})
+      setGot(d.ok ? { ok: true, text: "키가 맞아요 · 받아쓰기 돼요", at } : { ok: false, text: d.error || "확인이 안 됐어요", at })
+    } catch (e) {
+      setGot({ ok: false, text: errText(e), at })
+    }
+    setBusy("")
+  }
+
+  const label = st.key === "set" ? "다른 키로 바꾸기" : st.key === "env" ? "직접 넣기 (환경 변수보다 먼저 써요)" : "키 넣기"
+  return (
+    <>
+      <Head title="받아쓰기" desc="녹음 · 말하기를 제미나이로 받아 써요. 키는 이 PC 자료 폴더에만 저장" />
+      <Group>
+        <Row
+          title="제미나이 API 키"
+          sub={<span className={cn("break-keep", !st.key && "text-destructive")}>{STT_LINE[st.key] ?? STT_LINE[""]}</span>}
+          right={
+            st.key ? (
+              <Button variant="outline" className="h-11" onClick={check} isLoading={busy === "check"} disabled={!!busy}>
+                확인
+              </Button>
+            ) : null
+          }
+        />
+        {res && (
+          <div role="status" className={cn("border-t px-4 py-2.5 text-sm [overflow-wrap:anywhere]", res.ok ? "text-success-foreground" : "text-destructive")}>
+            {res.ok ? "✓ " : ""}
+            {res.text}
+          </div>
+        )}
+        {st.model && <Row title="모델" right={st.model} className="border-t" />}
+      </Group>
+      <Group className="p-4">
+        <Field>
+          <FieldLabel htmlFor="stt-key">{label}</FieldLabel>
+          <Input
+            id="stt-key"
+            className="h-11"
+            type="password"
+            maxLength={KEY_N}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="제미나이 API 키 붙여 넣기"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && key.trim() && save()}
+          />
+        </Field>
+        <div className="mt-4 flex gap-2">
+          {st.key === "set" && (
+            <Button variant={armed ? "destructive" : "ghost"} className="h-11 text-destructive" onClick={clear} isLoading={busy === "clear"} disabled={!!busy}>
+              {armed ? "지우기 확인" : "지우기"}
+            </Button>
+          )}
+          <Button className="ml-auto h-11" onClick={save} isLoading={busy === "save"} disabled={!key.trim() || !!busy}>
+            저장
+          </Button>
+        </div>
+      </Group>
+      <p className="mx-4 mb-4 text-xs text-muted-foreground">키는 Google AI Studio 에서 받아요 · 넣은 키는 다시 보여 주지 않아요</p>
+    </>
+  )
+}
+
+// ---- 게임 롬 ----
+
+function GamesPane() {
+  const { S, flash, load } = useBrain()
+  const [busy, setBusy] = useState(false)
+  const [opened, setOpened] = useState(false)
+  if (!S?.games) return null
+  const g = S.games
+
+  async function open() {
+    setBusy(true)
+    try {
+      await api("games_open", {})
+      setOpened(true)
+    } catch (e) {
+      flash(errText(e))
+    }
+    await load()
+    setBusy(false)
+  }
+
+  return (
+    <>
+      <Head title="게임 롬" desc=".gba 롬을 넣으면 가상 기기 게임 칸에 떠요. 롬은 직접 구한 것만" />
+      <Group>
+        <Row title="폴더" sub={<span className="[overflow-wrap:anywhere]">{g.dir}</span>} />
+        <Row title="롬" right={g.n ? g.n + " 개" : "없음"} />
+        <Separator />
+        <Button variant="ghost" className="h-12 w-full gap-2 rounded-none text-info-foreground" onClick={open} isLoading={busy}>
+          <FolderOpenIcon />
+          폴더 열기
+        </Button>
+      </Group>
+      {opened && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">PC 에 탐색기로 열었어요</p>}
     </>
   )
 }

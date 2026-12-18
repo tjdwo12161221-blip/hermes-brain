@@ -563,7 +563,10 @@ def test_contract_shapes_match_fixture(app):
     add_work(app)
     st = app.jcall("GET", "/api/web/state")[1]
     fx = FIXTURE["GET /api/web/state"]
-    assert set(st) == set(fx)
+    # 1.3 웹앱 설정 칸 (stt · games) 은 뇌 갈래가 채움 → 화면 갈래만으로는 없음. 있으면 모양까지 같아야 함
+    later = {"stt", "games"} - set(st)
+    assert set(st) == set(fx) - later
+    assert all(set(st[k]) == set(fx[k]) for k in {"stt", "games"} - later)
     assert all(set(a) == set(fx["agents"][0]) for a in st["agents"])
     assert all(set(a["account"]) == set(fx["agents"][0]["account"]) for a in st["agents"] if a["account"])
     rows = app.jcall("GET", "/api/web/sessions")[1]

@@ -46,6 +46,14 @@ export interface WebState {
   update?: { current?: string; latest?: string | null; newer?: boolean }
   doctor?: { lines?: [boolean, string][] | null; at?: number | null; busy?: boolean }
   device?: boolean
+  stt?: Stt // 1.3: 받아쓰기 (제미나이 API 키)
+  games?: { dir: string; n: number } // 1.3: 게임 롬 폴더
+}
+
+/** 받아쓰기 키: set = 웹앱에서 넣은 키 · env = PC 환경 변수 GEMINI_API_KEY · "" = 없음 (키 원문은 안 옴) */
+export interface Stt {
+  key: "set" | "env" | ""
+  model?: string
 }
 
 export interface Session {

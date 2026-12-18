@@ -2,7 +2,8 @@
 
 check_web.py 는 첫 화면만 봄. 팝오버 · 대화창 · 시트는 눌러야 그려지니 여기서 하나씩 열고
 (폰 QR · 계정 이름 · 빼기 · 더하기 · 제미나이 동의 · 새 세션 · 세션 탭 · 검색 · 이름 · 고르기 ·
-실물 기기 짝 QR · 끊기 · 허락 · 펌웨어 · 판 · 확인 · 잠김 401 · 뇌 끊김)
+실물 기기 짝 QR · 끊기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 키 (없음 · 환경 변수 · 넣음 · 확인 됨 · 안 됨) ·
+게임 롬 (0 · 2 개) · 잠김 401 · 뇌 끊김)
 CSP 위반 · 콘솔 오류 · 페이지 오류 · 가로 넘침 (344 · 412) · 누르는 자리 44 px 를 세고 캡처를 남김.
 뇌에 간 요청은 모두 머리말 X-Hermes-Web: 1 · POST 는 JSON 인지도 봄. 하나라도 틀리면 종료 코드 1.
 
@@ -27,6 +28,9 @@ import check_web as cw  # noqa: E402  (webapp 머리말 · 크기 · CSP 기록 
 ROOT = cw.ROOT
 LOCKED = "터미널에서 hermes open 으로 여세요"
 DOWN = "뇌에 연결이 안 돼요"
+KEY_RE = re.compile(r"[A-Za-z0-9_-]{20,200}")                  # 뇌 stt_key 규칙
+FAKE_KEY = "FAKE_test_key_0000000000000000"                    # 가짜 (진짜 키 아님)
+NO_KEY = "키 없음 — 가상 기기 말하기 · 녹음 받아쓰기가 안 돼요"
 # 일부러 401 · 503 을 주는 장면에서만 넘기는 브라우저 기본 글
 RESOURCE = re.compile(r"Failed to load resource: the server responded with a status of (401|503)")
 
@@ -65,6 +69,9 @@ class Fake:
                 if d.get("seen"):
                     d["added"], d["seen"] = now - 86400, now - 600
             self.fx, self.posts, self.bad, self.mode, self.expires = fx, [], [], "ok", None
+            stt = fx.get("GET /api/web/state", {}).get("stt") or {}
+            self.env_key = stt.get("key") == "env"             # PC 환경 변수 키가 있는 PC 흉내 (지우면 env 로 돌아감)
+            self.check = {"ok": True, "error": ""}             # stt_check 답 (장면에서 바꿈)
 
     @property
     def state(self):
@@ -94,6 +101,14 @@ class Fake:
             self.agent(d["key"])["on"] = bool(d.get("on"))
         elif name == "allow_all":
             st["allow_all"] = bool(d.get("on"))
+        elif name == "stt_key":
+            k = d.get("key")
+            if not isinstance(k, str) or (k and not KEY_RE.fullmatch(k)):
+                return {"ok": False, "error": "키 모양이 아니에요"}
+            st["stt"]["key"] = "set" if k else ("env" if self.env_key else "")
+            return {"ok": True, "stt": copy.deepcopy(st["stt"])}  # 키 원문은 안 돌려줌
+        elif name == "stt_check":
+            return dict(self.check)
         elif name == "new_agent":
             st["new_agent"] = d.get("key")
         elif name == "account" and self.agent(d.get("key")):
@@ -498,6 +513,97 @@ def more(r, scheme, size):
         p.keyboard.press("Escape")
 
 
+def stt_games(r, scheme, size, case):
+    """받아쓰기 키 · 게임 롬 시트. case = none (키 없음 · 롬 0 → 넣기 · 확인 됨 · 안 됨 · 지우기 · 폴더 열기) /
+    env (환경 변수 키 · 롬 2) / set (넣은 키 · 롬 2)."""
+    with r.page(scheme, size, "set_" + case) as g:
+        p = g.p
+        g.go()
+        card = p.get_by_role("button", name=re.compile("^받아쓰기"))
+        want = {"none": "키 없음", "env": "환경 변수 키", "set": "직접 넣은 키"}[case]
+        if want not in card.inner_text():
+            r.fail(g.name, "받아쓰기 카드에 %s 없음: %r" % (want, card.inner_text()))
+        n = r.fake.state["games"]["n"]
+        gcard = p.get_by_role("button", name=re.compile("^게임 롬"))
+        if ("롬 %d 개" % n if n else "롬 없음") not in gcard.inner_text():
+            r.fail(g.name, "게임 롬 카드 글이 틀림: %r" % gcard.inner_text())
+        if case != "set":
+            gcard.scroll_into_view_if_needed()
+            g.shot("cards")
+
+        card.click()
+        sheet = p.get_by_role("dialog")
+        sheet.get_by_text("녹음 · 말하기를 제미나이로 받아 써요").wait_for()
+        line = {"none": NO_KEY, "env": "PC 환경 변수 GEMINI_API_KEY 사용 중", "set": "직접 넣은 키 사용 중"}[case]
+        sheet.get_by_text(line).wait_for()
+        if size != "pc" and sheet.locator("#stt-key").evaluate("e => e === document.activeElement"):
+            r.fail(g.name, "폰에서 시트를 열자마자 키 입력칸에 포커스 (자판이 뜸)")
+        if sheet.get_by_role("button", name="지우기", exact=True).count() != (case == "set"):
+            r.fail(g.name, "지우기 단추는 넣은 키일 때만")
+        if sheet.get_by_role("button", name="확인", exact=True).count() != (case != "none"):
+            r.fail(g.name, "확인 단추는 키가 있을 때만")
+        if sheet.locator("#stt-key").get_attribute("type") != "password":
+            r.fail(g.name, "키 입력칸이 password 가 아님")
+        g.no_overflow("받아쓰기 시트")
+        if size != "pc":
+            g.touch("받아쓰기 시트", "[data-slot=sheet-content]")
+        g.shot("stt_" + case)
+
+        if case == "none":
+            # 모양이 틀린 키 = 뇌에 안 보내고 글
+            sheet.locator("#stt-key").fill("short")
+            sheet.get_by_role("button", name="저장").click()
+            p.get_by_text("키 모양이 아니에요").wait_for()
+            if any(nm == "stt_key" for nm, _ in r.fake.posts):
+                r.fail(g.name, "모양이 틀린 키를 뇌에 보냄")
+            # 넣기 → 저장 → 입력칸 비움 · 키 원문은 화면 어디에도 없음
+            sheet.locator("#stt-key").fill(FAKE_KEY)
+            g.shot("stt_typing")
+            sheet.get_by_role("button", name="저장").click()
+            g.post("stt_key", {"key": FAKE_KEY})
+            sheet.get_by_text("직접 넣은 키 사용 중").wait_for()
+            if sheet.locator("#stt-key").input_value():
+                r.fail(g.name, "저장한 뒤에도 키 입력칸이 남음")
+            if FAKE_KEY in p.content():
+                r.fail(g.name, "저장한 키 원문이 화면에 남음")
+            # 확인 됨 · 안 됨
+            sheet.get_by_role("button", name="확인", exact=True).click()
+            g.post("stt_check")
+            sheet.get_by_text("키가 맞아요").wait_for()
+            g.shot("stt_check_ok")
+            r.fake.check = {"ok": False, "error": "키가 맞지 않아요 (가짜 400)"}
+            sheet.get_by_role("button", name="확인", exact=True).click()
+            sheet.get_by_text("키가 맞지 않아요 (가짜 400)").wait_for()
+            if sheet.get_by_text("키가 맞아요").count():
+                r.fail(g.name, "안 됨 뒤에도 됨 글이 남음")
+            g.no_overflow("확인 안 됨")
+            g.shot("stt_check_error")
+            # 지우기 (두 번) → 키 없음
+            sheet.get_by_role("button", name="지우기", exact=True).click()
+            sheet.get_by_role("button", name="지우기 확인").click()
+            g.post("stt_key", {"key": ""})
+            sheet.get_by_text(NO_KEY).wait_for()
+            if sheet.get_by_text("키가 맞지 않아요").count():
+                r.fail(g.name, "키를 지운 뒤에도 지난 확인 결과가 남음")
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+
+        gcard.click()
+        sheet.get_by_text("롬은 직접 구한 것만").wait_for()
+        sheet.get_by_text(r.fake.state["games"]["dir"]).wait_for()
+        sheet.get_by_text("%d 개" % n if n else "없음", exact=True).wait_for()
+        g.no_overflow("게임 롬 시트")
+        if size != "pc":
+            g.touch("게임 롬 시트", "[data-slot=sheet-content]")
+        g.shot("games_%d" % n)
+        if case == "none":
+            sheet.get_by_role("button", name="폴더 열기").click()
+            g.post("games_open")
+            sheet.get_by_text("PC 에 탐색기로 열었어요").wait_for()
+        p.keyboard.press("Escape")
+        sheet.wait_for(state="detached")
+
+
 def locked(r, scheme):
     r.fake.mode = "locked"
     with r.page(scheme, "phone", "locked", allow=RESOURCE) as g:
@@ -516,6 +622,14 @@ def down(r, scheme):
         g.p.get_by_text("연결 안 됨").wait_for()
         g.shot("down")
     r.fake.mode = "ok"
+
+
+# 받아쓰기 · 게임 롬 장면 자료 (계약 자료 위에 덮어씀)
+SETTINGS = {
+    "none": {"GET /api/web/state": {"stt": {"key": ""}, "games": {"n": 0}}},
+    "env": {"GET /api/web/state": {"stt": {"key": "env"}, "games": {"n": 2}}},
+    "set": {"GET /api/web/state": {"stt": {"key": "set"}, "games": {"n": 2}}},
+}
 
 
 def main(argv=None):
@@ -546,6 +660,10 @@ def main(argv=None):
                 for size in ("pc", "small"):
                     fake.reset(more_fx)
                     more(r, scheme, size)
+                for size in ("pc", "phone"):
+                    for case, over in SETTINGS.items():
+                        fake.reset(merge(base_fx, over))
+                        stt_games(r, scheme, size, case)
                 fake.reset(base_fx)
                 locked(r, scheme)
                 down(r, scheme)

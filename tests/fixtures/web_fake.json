@@ -114,7 +114,15 @@
       "at": 1765500000,
       "busy": false
     },
-    "device": true
+    "device": true,
+    "stt": {
+      "key": "set",
+      "model": "gemini-flash-latest"
+    },
+    "games": {
+      "dir": "C:\\Users\\me\\hermes-brain\\games",
+      "n": 2
+    }
   },
   "GET /api/web/sessions": {
     "sessions": [
@@ -198,6 +206,20 @@
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 29 29\"><path d=\"M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4z\"/></svg>",
     "expires_s": 60,
     "name": "새 기기"
+  },
+  "POST /api/web/stt_key": {
+    "ok": true,
+    "stt": {
+      "key": "set",
+      "model": "gemini-flash-latest"
+    }
+  },
+  "POST /api/web/stt_check": {
+    "ok": true,
+    "error": ""
+  },
+  "POST /api/web/games_open": {
+    "ok": true
   },
   "GET /api/state": {
     "v": "fake0001",
