@@ -32,7 +32,7 @@ FAKE_DEV = """<!doctype html><html><head>
 const $ = id => document.getElementById(id);
 const ME = ["나", "홍길동", "Hong Gildong"];
 function go() { return fetch("/api/state?dev=1&on=1&idle=0").then(r => r.json()) }
-function rec() { return fetch("/api/rec", { method: "POST", body: "{}" }) }   /* 뺄 기능 */
+function rec() { return fetch("/api/push", { method: "POST", body: "{}" }) }   /* 뺄 기능 */
 function useRec() { return rec() }
 const S = "a // 글 안의 빗금", R = /\\/\\*x/g, T = `회사컴 ${1 + 2} /* 템플릿 */`;
 setInterval(rec, 1000);
@@ -134,7 +134,7 @@ def test_build_fake_source(scrub):
     assert "function hvKeep() { return useRec() + 1 }" in js and "hvGone" not in js and "createElement" not in js
     assert 'const LOGO = "data:image/png;base64,iVBORw0KGgpmYWtl";' in js and "__HV_LOGO_" not in js
     # 뇌에 없는 /api 는 빠지고 감싸기가 들어감 · 내부 낱말은 바뀜
-    assert "/api/rec" not in js and "/api/state?dev=1" in js
+    assert "/api/push" not in js and "/api/state?dev=1" in js
     assert js.index("hermesFetch") < js.index("function go()") < js.index("hvKeep") < js.index('$("go").addEventListener')
     assert "X-Hermes-Web" in js
     assert "관제탑" not in html and "뇌 열기" in html and "PC ${1 + 2}" in js
@@ -153,7 +153,7 @@ def test_build_stops_on_leftovers(scrub):
     # onclick 을 안 지우면 · 뇌에 없는 /api 가 남으면 · 실명 목록이 없으면 실패
     with pytest.raises(bd.BuildError, match="on\\* 속성"):
         _build(scrub, html_edits=())
-    with pytest.raises(bd.BuildError, match="/api/rec"):
+    with pytest.raises(bd.BuildError, match="/api/push"):
         bd.build(FAKE_DEV, FAKE_PAGE, {}, scrub, dict(FAKE_SPEC, drop={"ME"}, drop_stmt=(), edits=(), head="function none() {}\n", logos=()))
     with pytest.raises(bd.BuildError) as e:          # 바꿀 말에 낱말이 그대로 들어 있으면 남음 → 실패
         bd.build(FAKE_DEV, FAKE_PAGE, LOGO, [("홍길동", "홍길동 님")], FAKE_SPEC)
@@ -237,6 +237,45 @@ def test_committed_device_js_only_brain_api():
     assert used and used <= set(bd.BRAIN_API)
     assert 'h.set("X-Hermes-Web", "1")' in js and "window.fetch = function hermesFetch" in js
     assert bd.LOCKED in _files()["device.html"]
+    # 1.3 약속: 새 세션 (/api/new) 없음 · 녹음 · 사진 · 말 · 게임 경로 · 옛 X-Hermes 머리말은 감싸기에서 지움 (다른 곳에서 안 붙임)
+    assert set(bd.BRAIN_API) == {"/api/state", "/api/session", "/api/settings", "/api/tell", "/api/stop", "/api/answer",
+                                 "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
+                                 "/api/rec", "/api/games", "/api/games/rom", "/api/games/file"}
+    assert "/api/new" not in js and 'h.delete("X-Hermes")' in js
+    assert not re.search(r'"X-Hermes"\s*[:\]]', js) and js.count('"X-Hermes"') == 1
+    # 이진 본문 (말 · 사진 · 녹음 조각 · 세이브) 은 제 Content-Type 그대로: json 은 본문이 있고 Content-Type 이 없을 때만
+    assert 'if (o.body != null && !h.has("Content-Type")) h.set("Content-Type", "application/json");' in js
+
+
+def test_committed_device_apps():
+    # 기기 칸 = [PC 세션들..., 녹음, 게임, 카메라, 갤러리, 설정] · 「새 세션」 칸 없음 · 세션 0 개면 첫 칸 = 녹음
+    js = _files()["device.js"]
+    kinds = re.search(r"const TABS = \[\n((?:  \{ k: \"\w+\".*\n)+)\];", js)
+    assert kinds and re.findall(r'k: "(\w+)"', kinds.group(1)) == ["rec", "game", "cam", "gal", "set"]
+    sync = js[js.index("function hvAiSync() {"):]
+    sync = sync[:sync.index("\n}\n")]
+    assert 'apps = TABS.filter(t => t.k !== "muse")' in sync and "...mid" in sync and "...apps" in sync
+    # 「새 세션」 줄은 옛 claude 칸 목록에만 있음 (그 칸이 없어 안 그려짐) · 사진 보낼 세션 고르기에도 없음
+    assert 'k: "new"' not in js and 'k: "claude"' not in js and "새 세션으로" not in js
+    assert "newSession = none" in js and not re.search(r"function newSession\(", js)
+    # 시안 2 의 네 앱 코드가 살아 있음
+    for k in ("function recStart(", "function recStop(", "function fetchRec(", "function recAct(",
+              'import("/emu/mgba.js")', "function camShoot(", "function photoSendSess(", "indexedDB.open("):
+        assert k in js, k
+    # 뺀 것: 스캔 · QR · 폰 · PC 로 보내기 · 받은 일 · 카톡 · 메일 카드 · 사용량 (그리는 코드의 갈래는 남아도 들어갈 길이 없음)
+    for gone in ("function qrLoop(", "function photoToPc(", "function photoToPhone(", "function chatFeed(", "function mailHead(",
+                 "function usageList(", "function multiSend("):
+        assert gone not in js, gone
+    assert 'const CAM_MODES = [["photo", "사진"]],' in js
+    assert re.search(r"const usageList = nothing\b", js) and re.search(r"\bqrLoop = none\b", js)
+
+
+def test_committed_device_l1():
+    # L1 (키보드 L) = 누른 채 말하기 · 0.45 초보다 짧게 = 바깥 글 입력칸
+    js = _files()["device.js"]
+    assert "l1.t = Date.now();" in js and "if (Date.now() - (l1.t || 0) < 450) hdTalk();" in js
+    assert "function hvTell(sid, text, spoken)" in js
+    assert re.search(r'post\("/api/voice"|"/api/voice"', js)
 
 
 def test_committed_device_files_no_private():
@@ -279,11 +318,19 @@ def test_committed_device_bridge():
     assert js.count("window.HermesDevice = Object.freeze({") == 1
     for k in ("snapshot()", "subscribe(fn)", "select(id)", "send: hdSend", "answer: hdAnswer", "cancel()", "logo(kind)"):
         assert k in js, k
+    # tabs = 세션만 (select("") = 새 세션 없음) · 세션이 없으면 보내기 = nosession · 앱 칸이면 옆 칸 = 마지막 세션
+    assert "select(id) { if (id) hvGo(hdStr(id)) }" in js
+    assert 'error: "nosession"' in js and "HD.lastSid" in js
     assert 'window.dispatchEvent(new Event("hermesdevice"))' in js
     assert not re.search(r"\b(HV|HV_\w+)\s*=\s*window\.HermesDevice", js)
     src = (WEB.parent.parent / "web-src" / "src" / "device-ui" / "bridge.ts").read_text(encoding="utf-8")
     for k in ("snapshot", "subscribe", "select", "send", "answer", "cancel", "logo"):
         assert re.search(r"\b%s\(" % k, src), k
+    ui = WEB.parent.parent / "web-src" / "src" / "device-ui"
+    tabs = (ui / "session-tabs.tsx").read_text(encoding="utf-8")
+    assert "PlusIcon" not in tabs and 'select("")' not in tabs and "새 세션" not in tabs
+    for f in ui.rglob("*.ts*"):
+        assert "/api/new" not in f.read_text(encoding="utf-8"), f.name
 
 
 def test_committed_device_logo_by_kind():

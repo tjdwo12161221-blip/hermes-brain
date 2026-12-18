@@ -16,7 +16,7 @@ export function SidePanel() {
   const tab = currentTab(snap)
   const { turns, loading } = useSessionFeed(tab)
   const prompt = snap.prompt && snap.prompt.sid === snap.current ? snap.prompt : null
-  const title = tab ? tab.title : "새 세션"
+  const title = tab ? tab.title : "PC 세션 없음"
   const state = tab ? [STATE[tab.state] ?? "", tab.state === "working" ? tab.note : ""].filter(Boolean).join(" · ") : ""
   return (
     <div onKeyDown={guardKeys} onKeyUp={guardKeys}>
@@ -42,7 +42,7 @@ export function SidePanel() {
         </div>
         {prompt ? <PromptCard prompt={prompt} /> : null}
         {snap.pending ? <PendingBar pending={snap.pending} /> : null}
-        <PromptInput placeholder={tab ? `${tab.title} 에 할 말` : "새 세션에 맡길 일"} talk={snap.talk} />
+        <PromptInput placeholder={tab ? `${tab.title} 에 할 말` : "PC 세션이 열리면 여기서 말해요"} talk={snap.talk} disabled={!tab} />
       </Card>
     </div>
   )

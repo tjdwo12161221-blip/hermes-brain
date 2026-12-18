@@ -1,20 +1,27 @@
-"""가상 기기 화면 (/device) 누르기 검사 (개발용, 윈도우 파이썬 + Playwright): tools/check_web.py 와 같은 가짜 뇌 ·
-같은 CSP 머리말로 띄우고 바깥 화면 (React) 과 기기 (device.js) 를 실제로 눌러 봄. 창은 안 띄움 (headless).
+"""가상 기기 화면 (/device) 누르기 검사 (개발용, 윈도우 파이썬 + Playwright): tools/check_web.py 와 같은 가짜 뇌 위에
+1.3 약속 머리말 (CSP · COOP/COEP/CORP) 로 띄우고 바깥 화면 (React) 과 기기 (device.js) 를 실제로 눌러 봄. 창은 안 띄움 (headless,
+가짜 카메라 · 마이크).
 
   py tools/check_web_device.py --out <캡처 폴더> [--sizes pc,phone,small] [--schemes light,dark] [--compare <옛 hermes/web 폴더>]
 
-가짜 자료 = tests/fixtures/web_fake.json (공용 약속) 위에 web-src/dev/device_fake.json 을 덮어씀.
-보는 것: 세션 탭 ↔ 기기 칸 (양쪽으로) · 대화 (GET /api/session, X-Hermes-Web: 1) · 글 보내기 (Enter · Shift+Enter ·
-3 초 막대 → POST /api/tell) · 새 세션 (POST /api/new) · 글 칸 키가 기기로 안 감 · 기기 L 키 → 글 칸 · 허락 물음 카드
-(취소 → 안 보냄, 거부 → POST /api/answer) · 질문 칩 · 다음 후보 칩 (→ POST /api/tell) · 폰 = 기기 위 · 옆 칸 아래 · 가로 스크롤 없음 · 누를 곳 44 px ·
-CSP 위반 · 콘솔 오류 · 페이지 오류 0. --compare = 기기 상자 그림을 옛 빌드와 비교 (그림 차이 비율).
-하나라도 틀리면 종료 코드 1.
+가짜 자료 = tests/fixtures/web_fake.json (공용 약속) 위에 web-src/dev/device_fake.json 을 덮어씀. 가짜 뇌 포트 = 47660~47669.
+보는 것: 칸 = 세션들 + 앱 칸 (새 세션 칸 없음, 처음 = 첫 세션) · crossOriginIsolated · 세션 탭 ↔ 기기 칸 (양쪽으로) · 대화
+(GET /api/session, X-Hermes-Web: 1) · 글 보내기 (Enter · Shift+Enter · 3 초 막대 → POST /api/tell) · 글 칸 키가 기기로 안 감 ·
+기기 L 짧게 → 글 칸 · 전환 → 앱 칸 (옆 칸은 마지막 세션 그대로) · 녹음 칸 (카드 목록 → 카드 → L 길게 말하기 → POST /api/voice →
+말한 세션으로 POST /api/rec · 회의 녹음 시작 · 끝 → /api/meet/*) · 세션 칸에서 L 길게 → /api/voice → /api/tell · 게임 칸
+(별 받기 · 롬 칸 → 해 보기 → 메뉴로 나가기) · 카메라 칸 (찍기 → 갤러리) · 갤러리 (사진 → 세션으로 보내기 → POST /api/photo?sid=) ·
+허락 물음 카드 (취소 → 안 보냄, 거부 → POST /api/answer) · 질문 칩 · 다음 후보 칩 (→ POST /api/tell) · 폰 = 기기 위 · 옆 칸 아래 ·
+가로 스크롤 없음 · 누를 곳 44 px · CSP 위반 · 콘솔 오류 · 페이지 오류 0.
+--compare = 기기 상자 그림을 옛 빌드와 비교 (그림 차이 비율). 하나라도 틀리면 종료 코드 1.
 """
 import argparse
 import copy
 import io
 import json
 import sys
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,6 +32,17 @@ DEV_FX = ROOT / "web-src" / "dev" / "device_fake.json"
 TAB = '[role="tab"][data-sid="%s"]'
 SNAP = "window.HermesDevice.snapshot()"
 UNDO_S = 3.6                                         # 기기 보내기 막대 3 초 + 여유
+PORTS = range(47660, 47670)
+# 1.3 약속 (brain 쪽 webapp.py 와 같은 값): /device CSP · 기기 화면 · 자산 · /emu 의 격리 머리말
+DEV_CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; "
+           "worker-src 'self' blob:; frame-ancestors 'none'")
+ISO = (("Cross-Origin-Opener-Policy", "same-origin"), ("Cross-Origin-Embedder-Policy", "require-corp"),
+       ("Cross-Origin-Resource-Policy", "same-origin"))
+DEV_HEADERS = tuple((k, DEV_CSP if k == "Content-Security-Policy" else v) for k, v in cw.webapp.HEADERS) + ISO
+ISO_PATHS = ("/device", "/web/device.js", "/web/device.css", "/web/device-ui.js", "/web/device-ui.css")
+MEDIA_ARGS = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+# 알고 둔 경고: 시안 2 의 마이크 받기 = ScriptProcessorNode (크롬이 「낡음」 경고만 냄, 동작은 함 · AudioWorklet 은 모듈 파일이 따로 필요)
+KNOWN_WARN = ("The ScriptProcessorNode is deprecated.",)
 
 
 def fixtures(base_path, extra_path):
@@ -38,6 +56,76 @@ def fixtures(base_path, extra_path):
     return fx
 
 
+def serve(fx, web_dir):
+    """가짜 뇌 (47660~47669): 웹 파일 · /api (fx 값, /api/session · /api/rec 는 id 로) · /emu = 404. 머리말 = 1.3 약속.
+    srv.log = 받은 POST [{path, query, ctype, body}] (Blob 본문은 브라우저 쪽 기록에 안 남아서 여기서 봄)."""
+    log = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype, base):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in base:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, code, obj, base=cw.webapp.HEADERS):
+            self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", base)
+
+        def _api(self, method):
+            u = urllib.parse.urlsplit(self.path)
+            if method == "POST":
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                log.append({"path": u.path, "query": urllib.parse.parse_qs(u.query), "ctype": self.headers.get("Content-Type"),
+                            "web": self.headers.get("X-Hermes-Web"), "old": self.headers.get("X-Hermes"), "body": body})
+            v = fx.get("%s %s" % (method, u.path))
+            if u.path in ("/api/session", "/api/rec") and method == "GET":
+                v = (v or {}).get(urllib.parse.parse_qs(u.query).get("id", [""])[0])
+                return self._json(200, v) if v else self._json(404, {})
+            if u.path in ("/api/games/rom", "/api/games/file") and method == "GET":
+                return self._json(404, {})
+            if v is None:
+                v = {"ok": True} if method == "POST" else {}
+            self._json(200, v)
+
+        def do_GET(self):
+            p = urllib.parse.urlsplit(self.path).path
+            if p in cw.webapp.FILES:
+                name, ctype = cw.webapp.FILES[p]
+                f = web_dir / name
+                if not f.is_file():
+                    return self._json(404, {})
+                base = DEV_HEADERS if p == "/device" else cw.webapp.HEADERS + (ISO if p in ISO_PATHS else ())
+                return self._send(200, f.read_bytes(), ctype, base)
+            if p.startswith("/emu/"):
+                return self._json(404, {}, cw.webapp.HEADERS + ISO)
+            if p.startswith("/api/"):
+                return self._api("GET")
+            self._json(404, {})
+
+        def do_POST(self):
+            if urllib.parse.urlsplit(self.path).path.startswith("/api/"):
+                return self._api("POST")
+            self._json(404, {})
+
+    for port in PORTS:
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+            break
+        except OSError:
+            continue
+    else:
+        raise SystemExit("47660~47669 포트가 다 쓰는 중")
+    srv.log = log
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, "http://127.0.0.1:%d" % port
+
+
 class Run:
     def __init__(self, pg, name):
         self.pg, self.name, self.bad, self.reqs = pg, name, [], []
@@ -45,7 +133,9 @@ class Run:
 
     def _req(self, r):
         if "/api/" in r.url:
-            self.reqs.append({"method": r.method, "url": r.url, "headers": r.headers, "body": r.post_data})
+            buf = r.post_data_buffer or b""
+            self.reqs.append({"method": r.method, "url": r.url, "headers": r.headers, "raw": buf,
+                              "body": buf.decode("utf-8", "replace") if buf else None})
 
     def need(self, ok, what):
         if not ok:
@@ -62,7 +152,16 @@ class Run:
             return False
 
     def posts(self, path):
-        return [r for r in self.reqs if r["method"] == "POST" and r["url"].split("?")[0].endswith(path)]
+        return [r for r in self.reqs if r["method"] == "POST" and urllib.parse.urlsplit(r["url"]).path == path]
+
+    def key(self, k, wait=250):
+        self.pg.keyboard.press(k)
+        self.pg.wait_for_timeout(wait)
+
+    def hold(self, k, ms):
+        self.pg.keyboard.down(k)
+        self.pg.wait_for_timeout(ms)
+        self.pg.keyboard.up(k)
 
 
 def brain_asks(fx, key, state="question"):
@@ -83,23 +182,39 @@ def small_targets(pg):
       .filter(([, w, h]) => w < 44 || h < 44)""")
 
 
-def check_page(pg, fx, run, size, shots, shot):
+def scr_has(t):
+    return "document.querySelector('#scr').innerText.includes(%s)" % json.dumps(t, ensure_ascii=False)
+
+
+def tab_kind():
+    return "document.querySelector('#scr').dataset.hk"
+
+
+def check_page(pg, fx, run, size, shot):
     phone = size != "pc"
+    sid_a, sid_b = "claude:aaa", "claude2:bbb"
+    card = fx["GET /api/state"]["recs"][0]
+    voice = fx["POST /api/voice"]["text"]
     pg.goto(run.base + "/device")
     run.wait("document.querySelector('#hd-head [data-conn=on]')", "머리 「뇌 연결됨」")
-    run.wait("document.querySelectorAll('#hd-side [role=tab]').length === 3", "세션 탭 셋 (새 세션 + 둘)")
+    run.wait("document.querySelectorAll('#hd-side [role=tab]').length === 2", "세션 탭 둘 (새 세션 탭 없음)")
     snap = pg.evaluate(SNAP)
-    run.need(snap["current"] == "" and [t["id"] for t in snap["tabs"]] == ["claude:aaa", "claude2:bbb"], "다리: 처음 칸 · 칸 목록 %r" % snap)
+    run.need(snap["current"] == sid_a and [t["id"] for t in snap["tabs"]] == [sid_a, sid_b], "다리: 처음 = 첫 세션 · 칸 목록 %r" % snap)
     run.need(snap["tabs"][1]["acct"] == "회사" and snap["tabs"][0]["kind"] == "claude", "다리: kind · acct")
-    run.need(pg.locator(TAB % "").get_attribute("aria-selected") == "true", "처음 = 새 세션 탭")
-    run.need("회사" in pg.locator(TAB % "claude2:bbb").inner_text(), "탭에 계정 이름 (회사)")
+    run.need(pg.locator(TAB % sid_a).get_attribute("aria-selected") == "true", "처음 = 첫 세션 탭")
+    run.need(pg.locator('[role="tab"][data-sid=""]').count() == 0, "새 세션 탭이 남음")
+    run.need("회사" in pg.locator(TAB % sid_b).inner_text(), "탭에 계정 이름 (회사)")
     run.need(pg.locator("#hd-head").inner_text().startswith("Hermes"), "머리 글")
+    run.need(pg.evaluate("window.crossOriginIsolated") is True, "crossOriginIsolated 아님 (COOP · COEP)")
+    run.wait(scr_has("Hermes 디자인"), "기기 처음 칸 = 첫 세션")
     shot("1_start")
 
     # 탭 → 기기 칸 · 대화 (같은 fetch 감싸기)
-    pg.locator(TAB % "claude:aaa").click()
-    run.wait("window.HermesDevice.snapshot().current === 'claude:aaa'", "탭 → 기기 칸 (Hermes 디자인)")
-    run.wait("document.querySelector('#scr').innerText.includes('Hermes 디자인')", "기기 화면 제목")
+    pg.locator(TAB % sid_b).click()
+    run.wait("window.HermesDevice.snapshot().current === %s" % json.dumps(sid_b), "탭 → 기기 칸 (설계 검토)")
+    pg.locator(TAB % sid_a).click()
+    run.wait("window.HermesDevice.snapshot().current === %s" % json.dumps(sid_a), "탭 → 기기 칸 (Hermes 디자인)")
+    run.wait(scr_has("Hermes 디자인"), "기기 화면 제목")
     run.wait("document.querySelector('[data-slot=message-list]').innerText.includes('버튼 색을 바꿨어요.')", "대화 목록 (굵게 표시 지움)")
     run.need(pg.locator("[data-slot=message-list] [data-role=working]").count() == 1, "일하는 중 표시")
     got = [r for r in run.reqs if "/api/session?id=claude%3Aaaa&n=20" in r["url"]]
@@ -110,7 +225,7 @@ def check_page(pg, fx, run, size, shots, shot):
     ta.click()
     ta.press("l")
     ta.press("ArrowRight")
-    run.need(pg.evaluate("!document.getElementById('kL1').dataset.down") and pg.evaluate(SNAP)["current"] == "claude:aaa",
+    run.need(pg.evaluate("!document.getElementById('kL1').dataset.down") and pg.evaluate(SNAP)["current"] == sid_a,
              "글 칸 키 (L · →) 가 기기로 감")
     ta.fill("")
     ta.type("첫 줄")
@@ -123,49 +238,138 @@ def check_page(pg, fx, run, size, shots, shot):
     shot("2_chat")
     pg.wait_for_timeout(UNDO_S * 1000)
     tell = run.posts("/api/tell")
-    run.need(len(tell) == 1 and json.loads(tell[0]["body"]) == {"sid": "claude:aaa", "text": "첫 줄\n둘째 줄"}
-             and tell[0]["headers"].get("x-hermes-web") == "1", "POST /api/tell %r" % tell)
+    run.need(len(tell) == 1 and json.loads(tell[0]["body"]) == {"sid": sid_a, "text": "첫 줄\n둘째 줄"}
+             and tell[0]["headers"].get("x-hermes-web") == "1" and "x-hermes" not in tell[0]["headers"], "POST /api/tell %r" % tell)
 
-    # 기기 → 탭 (Esc 로 글 칸 나간 뒤 기기 키 →) · 기기 L → 글 칸
+    # 기기 → 탭 (Esc 로 글 칸 나간 뒤 기기 키 →) · 기기 L 짧게 → 글 칸
     ta.press("Escape")
     run.need(pg.evaluate("document.activeElement !== document.querySelector('[data-slot=prompt-input] textarea')"), "Esc = 글 칸 나감")
-    pg.keyboard.press("ArrowRight")
+    run.key("ArrowRight")
     run.wait("document.querySelector('[role=tab][data-sid=\"claude2:bbb\"]').getAttribute('aria-selected') === 'true'", "기기 → 탭 (설계 검토)")
-    pg.keyboard.press("l")
-    run.wait("document.activeElement === document.querySelector('[data-slot=prompt-input] textarea')", "기기 L → 글 칸")
+    run.key("l", 0)
+    run.wait("document.activeElement === document.querySelector('[data-slot=prompt-input] textarea')", "기기 L 짧게 → 글 칸")
     run.need(ta.input_value() == "", "L 글자가 글 칸에 안 들어감")
+    run.need(not run.posts("/api/voice"), "L 짧게인데 /api/voice 를 보냄")
     ta.press("Escape")
 
-    # 새 세션: 탭 → 단추로 보내기 → /api/new
-    pg.locator(TAB % "").click()
-    run.wait("window.HermesDevice.snapshot().current === ''", "새 세션 탭 → 기기 맨 앞 칸")
-    ta.fill("새 일 하나")
-    pg.locator("[data-slot=prompt-input] button[type=submit]").click()
-    run.wait("document.querySelector('[data-slot=prompt-input] textarea').value === ''", "새 세션 보낸 뒤 비움")
-    pg.wait_for_timeout(500)
-    new = run.posts("/api/new")
-    run.need(len(new) == 1 and json.loads(new[0]["body"]) == {"text": "새 일 하나"}, "POST /api/new %r" % new)
+    # 전환 → 앱 칸 (녹음): 옆 칸은 마지막 세션 그대로
+    run.key("Tab", 400)
+    run.wait("%s === 'rec'" % tab_kind(), "전환 → 녹음 칸")
+    snap = pg.evaluate(SNAP)
+    run.need(snap["current"] == sid_b and [t["id"] for t in snap["tabs"]] == [sid_a, sid_b]
+             and pg.locator(TAB % sid_b).get_attribute("aria-selected") == "true", "앱 칸인데 옆 칸이 바뀜 %r" % snap)
+    run.wait(scr_has(card["title"]) + " && !!document.querySelector('#scr .recb')", "녹음 카드 목록 · 회의 녹음 단추")
+    shot("3_rec")
+
+    # 녹음 카드 → 상세 (GET /api/rec) → L 길게 말하기 → POST /api/voice → 말한 세션으로 POST /api/rec
+    run.key("Enter", 400)
+    run.wait(scr_has("어느 세션에 보낼까") + " && " + scr_has("받아 적은 글"), "녹음 카드 상세 (요점 · 받아 적은 글 · 세션 고르기)")
+    shot("4_rec_card")
+    run.hold("l", 1300)
+    run.wait("!!window.HermesDevice.snapshot().pending", "녹음 → 세션 보내기 막대", 8000)
+    v = run.posts("/api/voice")
+    run.need(len(v) == 1 and v[0]["headers"].get("content-type") == "application/octet-stream" and len(v[0]["raw"]) > 3200
+             and len(v[0]["raw"]) % 2 == 0 and v[0]["headers"].get("x-hermes-web") == "1",
+             "POST /api/voice (octet-stream PCM16) %r" % [(r["headers"].get("content-type"), len(r["raw"])) for r in v])
+    pg.wait_for_timeout(UNDO_S * 1000)
+    rec = [json.loads(r["body"]) for r in run.posts("/api/rec")]
+    run.need(rec == [{"id": card["id"], "act": "send", "sid": sid_b}], "POST /api/rec (말한 세션) %r" % rec)
+
+    # 회의 녹음: 시작 → 1 초 → 끝 (조각 · 끝 신호)
+    run.wait("%s === 'rec' && window.HermesDevice.snapshot().current === %s" % (tab_kind(), json.dumps(sid_b)), "녹음 칸으로 돌아옴")
+    run.key("ArrowDown")
+    run.key("Enter", 1500)
+    run.need(len(run.posts("/api/meet/start")) == 1, "POST /api/meet/start")
+    run.wait("document.querySelector('#scr .recb.on')", "회의 녹음 중 표시")
+    shot("5_meet")
+    run.key("Enter", 300)
+    run.key("Enter", 1200)
+    stop = [json.loads(r["body"]) for r in run.posts("/api/meet/stop")]
+    ch = run.posts("/api/meet/chunk")
+    run.need(stop == [{"id": fx["POST /api/meet/start"]["id"]}], "POST /api/meet/stop %r" % stop)
+    run.need(ch and all(r["headers"].get("content-type") == "application/octet-stream" and len(r["raw"]) % 2 == 0 for r in ch)
+             and "seq=0" in ch[0]["url"], "POST /api/meet/chunk %r" % [(r["url"].split("?")[-1], len(r["raw"])) for r in ch])
+
+    # 세션 칸에서 L 길게 = 그 세션에 말하기 (/api/voice → 3 초 → /api/tell)
+    run.key("Tab", 400)
+    run.wait("window.HermesDevice.snapshot().current === %s && %s" % (json.dumps(sid_b), scr_has("설계 검토")), "전환 → 마지막 세션 칸")
+    run.hold("l", 1300)
+    run.wait("!!document.querySelector('[data-slot=pending-bar]')", "말하기 → 보내기 막대", 8000)
+    pg.wait_for_timeout(UNDO_S * 1000)
+    tell = [json.loads(r["body"]) for r in run.posts("/api/tell")]
+    run.need(len(tell) == 2 and tell[1] == {"sid": sid_b, "text": voice}, "말하기 → POST /api/tell %r" % tell)
+
+    # 게임 칸: 별 받기 + 롬 → 별 받기 해 보기 → 메뉴 (Esc) → 나가기 (x)
+    run.key("Tab", 400)
+    run.key("ArrowRight", 600)
+    run.wait("%s === 'game' && %s && %s" % (tab_kind(), scr_has("별 받기"), "document.querySelectorAll('#scr .sgrid .gi').length === 2"),
+             "게임 칸 (롬 하나 · 별 받기)")
+    run.need(pg.evaluate("document.querySelector('#scr .gi.sel .sl').innerText") == "Test Quest", "롬 칸 (처음 고른 칸)")
+    shot("6_game")
+    run.key("ArrowDown", 300)
+    run.wait("(document.querySelector('#scr .gi.sel .sl') || {}).innerText === '별 받기'", "별 받기 고름")
+    run.key("Enter", 600)
+    run.wait("!!document.querySelector('#scr .gm canvas')", "별 받기 시작")
+    for _ in range(3):
+        run.key("x", 120)
+    pg.wait_for_timeout(1300)                        # #dev 돌림 transition 1.2 초
+    # 눕힌 기기 (L1 귀 포함, 안 보이는 누름 자리 l1hit 빼고) 가 가로로 넘치지 않고 상자 가운데에 있음
+    g = pg.evaluate("""() => { const d = document.getElementById("dev"), b = document.getElementById("p2-devbox").getBoundingClientRect();
+        let x0 = 1e9, x1 = -1e9; for (const e of [d, ...d.children]) { if (e.classList.contains("l1hit")) continue; const r = e.getBoundingClientRect(); if (r.width) { x0 = Math.min(x0, r.left); x1 = Math.max(x1, r.right) } }
+        return { x0, x1, b0: b.left, b1: b.right, sw: document.documentElement.scrollWidth, iw: innerWidth } }""")
+    run.need(g["sw"] <= g["iw"] and g["x0"] >= g["b0"] - 1 and g["x1"] <= g["b1"] + 1
+             and abs((g["x0"] + g["x1"]) / 2 - (g["b0"] + g["b1"]) / 2) < 3, "눕힌 기기 자리 %r" % g)
+    shot("7_game_play")
+    run.key("Escape", 300)
+    run.key("x", 600)
+    run.wait("!document.querySelector('#scr .gm') && %s === 'game'" % tab_kind(), "메뉴 → 나가기 → 게임 칸")
+
+    # 카메라 칸: 켜기 → 가짜 카메라 → 찍기 → 갤러리에 저장
+    run.key("ArrowRight", 600)
+    run.wait("%s === 'cam'" % tab_kind(), "카메라 칸")
+    run.key("Enter", 600)
+    run.wait("(() => { const v = document.querySelector('#camLayer video'); return v && v.videoWidth > 0 })()", "가짜 카메라 화면", 8000)
+    run.key("Enter", 900)
+    run.wait("(() => { const i = document.querySelector('#scr .camlast'); return i && i.src.startsWith('blob:') })()", "찍은 사진 (갤러리 썸네일)")
+    shot("8_cam")
+
+    # 갤러리 칸 (사진 하나) → 크게 → 메뉴 → 세션으로 보내기 → 세션 고르기 → POST /api/photo?sid=
+    run.key("ArrowRight", 800)
+    run.wait("document.querySelectorAll('#scr .galgrid img').length === 1 && " + scr_has("갤러리"), "갤러리 (사진 한 장)")
+    shot("9_gal")
+    run.key("Enter", 400)
+    run.key("Enter", 400)
+    run.wait(scr_has("세션으로 보내기") + " && !" + scr_has("뮤즈") + " && !" + scr_has("폰으로"), "사진 메뉴 (세션으로 보내기 · 지우기)")
+    run.key("Enter", 400)
+    run.wait(scr_has("어느 세션에 보낼까") + " && !" + scr_has("새 세션"), "세션 고르기 (새 세션 줄 없음)")
+    shot("10_photo_send")
+    run.key("Enter", 1500)
+    ph = [r for r in run.log if r["path"] == "/api/photo"]
+    run.need(len(ph) == 1 and ph[0]["query"].get("sid") == [sid_a] and ph[0]["ctype"] == "image/jpeg" and ph[0]["body"][:2] == b"\xff\xd8"
+             and ph[0]["web"] == "1" and ph[0]["old"] is None,
+             "POST /api/photo?sid= %r" % [(r["query"], r["ctype"], len(r["body"])) for r in ph])
+    run.wait("!" + scr_has("세션으로 보내기"), "보낸 뒤 사진 메뉴 닫힘")
 
     # 허락 물음 (confirmation 꼴): 가짜 뇌가 세션 하나에 perm 을 붙임 → 카드 · 기기 선택지 → 취소 (안 보냄) → 거부 (보냄)
     p = brain_asks(fx, "perm")
     pg.locator(TAB % p["sid"]).click()
     run.wait("!!document.querySelector('[data-slot=prompt-card]')", "허락 카드")
-    card = pg.locator("[data-slot=prompt-card]")
-    txt = card.inner_text() if card.count() else ""
+    card_el = pg.locator("[data-slot=prompt-card]")
+    txt = card_el.inner_text() if card_el.count() else ""
     run.need("Bash 허락 요청" in txt and "npm run build" in txt and "빌드가 되는지 확인" in txt, "허락 카드 글 %r" % txt)
-    opts = dict((int(b.get_attribute("data-option")), b.inner_text().strip()) for b in card.locator("button[data-option]").all())
+    opts = dict((int(b.get_attribute("data-option")), b.inner_text().strip()) for b in card_el.locator("button[data-option]").all())
     run.need([opts.get(i) for i in range(3)] == ["허용", "항상 허용 · Bash", "거부"], "허락 단추 %r" % opts)
-    run.need(card.locator("button").last.get_attribute("data-option") == "0", "confirmation 꼴: 허용 단추가 끝")
+    run.need(card_el.locator("button").last.get_attribute("data-option") == "0", "confirmation 꼴: 허용 단추가 끝")
     if phone:
         run.need(not small_targets(pg), "허락 카드 44 px %r" % small_targets(pg))
     run.need(pg.locator("#scr .hvopts").count() == 1, "기기 화면에도 선택지")
-    shot("3_perm")
+    shot("11_perm")
     ta.fill("지금 말고")
     ta.press("Enter")
     pg.wait_for_timeout(300)
     run.need(ta.input_value() == "지금 말고" and not pg.evaluate(SNAP)["pending"], "허락 기다릴 땐 글을 안 보냄 (글 남김)")
     ta.fill("")
-    card.locator('button[data-option="0"]').click()
+    card_el.locator('button[data-option="0"]').click()
     run.wait("!!document.querySelector('[data-slot=pending-bar]') && !document.querySelector('[data-slot=prompt-card]')", "허용 → 막대")
     pg.locator("[data-slot=pending-bar] button").click()
     run.wait("!!document.querySelector('[data-slot=prompt-card]') && !document.querySelector('[data-slot=pending-bar]')", "취소 → 카드 다시")
@@ -182,7 +386,7 @@ def check_page(pg, fx, run, size, shots, shot):
     run.wait("document.querySelector('[data-slot=prompt-card][data-kind=ask]')", "질문 카드")
     chips = [c.inner_text().strip() for c in pg.locator("[data-slot=prompt-card][data-kind=ask] [data-slot=suggestion]").all()]
     run.need(chips == [o["label"] for o in q["req"]["questions"][0]["options"]], "질문 칩 %r" % chips)
-    shot("4_ask")
+    shot("12_ask")
 
     # 다음 후보 (next) = 글 칸 위 suggestion 칩 → 고르면 그 글을 보냄 (/api/tell)
     n = brain_asks(fx, "next", state="done")
@@ -190,12 +394,12 @@ def check_page(pg, fx, run, size, shots, shot):
     run.wait("document.querySelectorAll('[data-slot=prompt-card][data-kind=next] [data-slot=suggestion]').length === %d" % len(n["req"]["options"]), "다음 후보 칩")
     if phone:
         run.need(not small_targets(pg), "다음 후보 칩 44 px %r" % small_targets(pg))
-    shot("5_next")
+    shot("13_next")
     pick = n["req"]["options"][1]
     pg.locator("[data-slot=prompt-card][data-kind=next] [data-slot=suggestion]", has_text=pick).click()
     pg.wait_for_timeout(UNDO_S * 1000)
     tell = [json.loads(r["body"]) for r in run.posts("/api/tell")]
-    run.need(len(tell) == 2 and tell[1].get("sid") == n["sid"] and tell[1].get("text") == pick, "다음 후보 → POST /api/tell %r" % tell)
+    run.need(len(tell) == 3 and tell[2].get("sid") == n["sid"] and tell[2].get("text") == pick, "다음 후보 → POST /api/tell %r" % tell)
 
     # 자리 · 손가락
     box = pg.evaluate("""() => { const r = id => document.getElementById(id).getBoundingClientRect();
@@ -207,12 +411,20 @@ def check_page(pg, fx, run, size, shots, shot):
         run.need(box["dev"]["bottom"] <= box["side"]["top"] <= box["keys"]["top"], "폰 = 기기 위 · 옆 칸 · 키 안내 차례")
         run.need(not small_targets(pg), "44 px 안 되는 누를 곳 %r" % small_targets(pg))
     run.need(box["sw"] <= box["iw"], "가로 스크롤 (%s > %s)" % (box["sw"], box["iw"]))
+    other = sorted({urllib.parse.urlsplit(r["url"]).path for r in run.reqs} - set(cw_api()))
+    run.need(not other, "약속 밖 /api 요청 %r" % other)
+
+
+def cw_api():
+    """기기 페이지가 부를 수 있는 /api (빌드의 BRAIN_API 와 같음)."""
+    import build_device
+    return build_device.BRAIN_API
 
 
 def compare(b, old_dir, new_base, fx_base, out):
     """기기 상자 그림: 옛 빌드 ↔ 새 빌드 (같은 가짜 자료 · 같은 배경). → [(크기, 단계, 다른 점 비율)]"""
     from PIL import Image, ImageChops
-    srv, old_base = cw.serve(copy.deepcopy(fx_base), Path(old_dir))
+    srv, old_base = serve(copy.deepcopy(fx_base), Path(old_dir))
     res = []
     try:
         for size in ("pc", "phone", "small"):
@@ -263,11 +475,11 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     fx0 = fixtures(a.fixtures, a.extra)
     fx = copy.deepcopy(fx0)
-    srv, base = cw.serve(fx, Path(a.web))
+    srv, base = serve(fx, Path(a.web))
     report, total = [], 0
     try:
         with sync_playwright() as p:
-            b = p.chromium.launch(headless=True)
+            b = p.chromium.launch(headless=True, args=MEDIA_ARGS)
             for scheme in a.schemes.split(","):
                 for size in a.sizes.split(","):
                     fx.clear()
@@ -275,13 +487,16 @@ def main(argv=None):
                     w, h = cw.SIZES[size]
                     ctx = b.new_context(viewport={"width": w, "height": h}, color_scheme=scheme, device_scale_factor=2,
                                         has_touch=size != "pc", is_mobile=size != "pc")
+                    ctx.grant_permissions(["camera", "microphone"], origin=base)
                     ctx.add_init_script(cw.INIT)
                     pg = ctx.new_page()
                     errs = []
-                    pg.on("console", lambda m, e=errs: e.append("console %s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
+                    pg.on("console", lambda m, e=errs: e.append("console %s: %s" % (m.type, m.text))
+                          if m.type in ("error", "warning") and not m.text.startswith(KNOWN_WARN) else None)
                     pg.on("pageerror", lambda x, e=errs: e.append("pageerror: %s" % x))
                     run = Run(pg, "%s_%s" % (scheme, size))
-                    run.base = base
+                    run.base, run.log = base, srv.log
+                    srv.log.clear()
                     names = []
 
                     def shot(tag, pg=pg, run=run, names=names):
@@ -289,7 +504,7 @@ def main(argv=None):
                         pg.screenshot(path=str(out / n), full_page=True)
                         names.append(n)
                     try:
-                        check_page(pg, fx, run, size, (), shot)
+                        check_page(pg, fx, run, size, shot)
                     except Exception as e:
                         run.bad.append("멈춤: %s" % str(e).splitlines()[0][:200])
                     csp = pg.evaluate("window.__csp") or []

@@ -10,12 +10,13 @@
 다시 돌리면 같은 결과. 하는 일:
   1. 기기 화면을 한 문서 틀 (머리 · 기기 · 옆 칸) 에 (틀에 못 넣음 = frame-ancestors 'none'). 스타일 · 스크립트는 바깥 파일로,
      주석 지움. 머리 · 옆 칸 = React 자리 (/web/device-ui.js · device-ui.css 가 채움)
-  2. 뇌 세션 하나 = 옆으로 넘기는 칸 하나 (맨 앞 = 새 세션 칸) · 전환 키 = 설정. 뮤즈 · 앱 칸 (녹음 · 게임 · 카메라 · 갤러리) 은 뺌
+  2. 칸 = [뇌 세션 하나에 칸 하나..., 녹음, 게임, 카메라, 갤러리, 설정] (세션이 없으면 맨 앞 = 녹음) · 전환 키 = 세션 칸 ↔ 앱 칸.
+     뮤즈 · 음악 · 받은 일 · 사용량 · 스캔 · QR · 폰으로 · PC 로 · 푸시 · 통화 숨기기는 뺌
      = 맨 위 수준 선언째 빼고 빈 껍데기 (STUBS) 로. 남은 코드가 부르는 이름은 다 껍데기에 있어야 함 (빌드가 셈)
   3. 꼬리 스크립트의 맨 위 묶음은 하나하나 남김 / 뺌 중 하나로 정해 둠 (모르는 묶음 = 멈춤)
-  4. 바깥 화면과 잇는 다리 = window.HermesDevice 하나 (칸 목록 · 지금 칸 · select · send · answer · cancel · subscribe).
-     말하기 = 바깥 글 입력칸 (L1 · 키보드 L 이 그 칸으로) → 세션 칸이면 /api/tell, 새 세션 칸이면 /api/new
-  5. 같은 곳 /api/ 요청 = 머리말 X-Hermes-Web: 1 (fetch 감싸기 하나) · 뇌에 없는 /api 는 안 보냄 · 401 = 안내 한 줄
+  4. 바깥 화면과 잇는 다리 = window.HermesDevice 하나 (세션 목록 · 지금 세션 · select · send · answer · cancel · subscribe).
+     글 = 바깥 글 입력칸 → /api/tell. L1 · 키보드 L = 누르는 동안 말하기 (/api/voice → 시안 2 규칙), 짧게 = 그 글 입력칸으로
+  5. 같은 곳 /api/ 요청 = 머리말 X-Hermes-Web: 1 (fetch 감싸기 하나, X-Hermes 는 지움) · 뇌에 없는 /api 는 안 보냄 · 401 = 안내 한 줄
   6. device.css 는 통째로 @layer hermes-device (Tailwind base 뒤 · utilities 앞). 기기 상자 안은 all: revert 로
      Tailwind 기본값 (preflight) 을 걷어 내 예전 모양 그대로, 기기의 * 규칙은 기기 상자 안으로만,
      Tailwind 와 겹치는 애니메이션 이름 (pulse) 은 바꿈
@@ -34,11 +35,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "hermes" / "web"
 MADE = "tools/build_device.py 로 만든 파일, 손으로 고치지 말 것"
-BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer")
+BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/stop", "/api/answer",
+             "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec",
+             "/api/games", "/api/games/rom", "/api/games/file")
 LOCKED = "터미널에서 hermes open 으로 여세요"
 LOGOS = ("claude", "gemini")
-# 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패
-WORDS = (("회사컴 관제탑", "뇌"), ("회사컴이", "PC가"), ("관제탑", "뇌"), ("회사컴", "PC"), ("카톡", "톡"))
+# 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패. 뇌와의 연결 = 「뇌」, 그 밖 = PC
+WORDS = (("회사컴 관제탑", "뇌"), ("회사컴이", "PC가"), ("관제탑", "뇌"), ("회사컴에 못", "뇌에 못"), ("회사컴 응답", "뇌 응답"),
+         ("회사컴 연결", "뇌 연결"), ("회사컴", "PC"), ("카톡", "톡"))
 FORBID = ("관제탑", "회사컴", "카톡", "뮤즈")
 
 
@@ -338,39 +342,36 @@ def between(s, a, b, where):
 # 뺄 맨 위 이름 (한 묶음에 여러 이름이면 다 들어 있어야 함)
 DROP = set("""
 DEMO FEAT SETTINGS TABS MUSE
-MUSMODE MUS musSave musTitle mmss musPos musNext musPrev musGo musStep musRowText musOpen musRow musView musRoll musClick musLong musPad
-recWhen recLine APP appCls recItem
-SKIN ME chatParse kClock kTime PERSON_SVG TG_GRAD avatar dayText whenLong durLong FILE_SVG fileBox busyLine chatRow mailRow wave memoRow
-recBtn miniRow PHOTOS_SVG starGrid appRows chatFeed mailHead memoHead
-camStream camBusy camVid camBox camOpen camStart camStop camErrText CAM_MODES ZOOMS qrT camMode camSide camZoom camFrame thumbOf toBlobP
-blobToCanvas newId galAdd camShoot qrLoop qrParse qrItems qrAct GAL galOpen galStore galPut galFind galUrl galDel galView markSent photoItems
-sessItems photoAct photoErr photoPost noteQ photoSendSess photoToPc photoToPhone multiItems multiSend qrSendSess
-recDetail openRec DEMO_LINES DRAFT_APP drafts findDraft DEMO_ATT RU DEMO_TR DEMO_ROOMS FILE_ACTS PANEL TR trFor demoKaRead draftRow agoLong
+MUSMODE MUS musSave musTitle musPos musNext musPrev musGo musStep musRowText musOpen musRow musView musRoll musClick musLong musPad
+recItem SKIN ME chatParse PERSON_SVG TG_GRAD avatar dayText FILE_SVG fileBox busyLine chatRow mailRow chatFeed mailHead
+blobToCanvas qrLoop qrParse qrItems qrAct noteQ photoToPc photoToPhone multiItems multiSend qrSendSess newSession
+DEMO_LINES DRAFT_APP drafts findDraft DEMO_ATT RU DEMO_TR DEMO_ROOMS FILE_ACTS PANEL TR trFor demoKaRead draftRow agoLong
 draftBody confBody filePreview panelHead panelOps panelView panelDraw panelAct PDFC fileOf pdfFile pdfPage demoPage pdfThumb pdfDraw pdfMove
-pdfZoom fetchRec recTargets recItems recAct recSpoken
+pdfZoom
 ACCT_T ugWarn ugColor ugNow resetText usageList usageTop ringSvg usagePill USAGE_OLD usageAsked usageWant agoText usageItem usageAlert demoUsage
-recLeave callHide attLoad photoStep SPEEDS gameSpeed
+recLeave callHide attLoad
 CONN connSave LINK_T bigSendOk batText PC_MOCK pcT pcText pcRow camOpenQr pcHere pcState pcRead pcGo lstOpen lstBack lstSpec qrMock
-GAMES newRound EMU_BTN loadGames emuInit gfile emuStart emuUp noteSlot savSig emuSave emuState emuAll saveItems whenText gameStart gameStop
-GAME_LONG_MS GAME_MENU_MS GMENU gameMenu menuClose menuShow menuHd slotItems listAct menuAct gtap gpad gameStep gameRender gameDraw gameHud
-gameLoop toPcm16 MEET_SLICE_S meetClock meetStart meetTick meetFlush meetSend meetStop recStart recStop l1Down l1Up
 demoDrafts demoData u8 pushSetup imgEl
+camShoot photoItems sessItems photoAct photoSendSess fetchRec recItems recAct
 """.split())
+# 이름이 두 번 선언된 것 중 뺄 한 묶음 = 이 글로 시작하는 묶음 (음악의 mmss · 녹음 카드의 mmss 는 남김)
+DROP_UNIT = ("function mmss(s) {",)
 # 뺄 맨 위 문장 (이름 없는 것) = 이 글이 든 묶음 하나씩
-DROP_STMT = ("setInterval(musStep", "--tgpatL", 'galOpen().then(() => { if (cur().v === "home"', "hermesConnMock",
+DROP_STMT = ("setInterval(musStep", "--tgpatL", "hermesConnMock",
              'QS.get("pc")', 'if (DEMO) { $("demo")', 'addEventListener("resize"', "loadSettings(); loadGames();",
              "navigator.getBattery", "poll(); setInterval(poll", "(function toChrome()")
 
 # 꼬리 스크립트 (시안 2 의 꼬리 둘) 맨 위 묶음: 남김 / 뺌. 이름 있는 묶음 = 이름, 없는 문장 = 첫 글
 TAIL_KEEP = ("hvIsMuse", "hvLayer0", "hvLayer", "HV_MS", "hvSlide", "hvDots", "hvHead", "hvLockLine", "hvScreen",
-             "hvAutoK", "hvIsAuto", "hvAuto", "hvSide0", "hvDraw0", "hvGo")
+             "hvAutoK", "hvIsAuto", "hvAuto", "hvSide0", "hvDraw0", "hvPadSide0", "hvGo")
 TAIL_KEEP_STMT = ("S.dimMin = 0;", 'try { localStorage.setItem("helpSeen"', 'addEventListener("pointerdown"',
-                  "side = function", "draw = function")
+                  "side = function", "draw = function", "padSide = function")
+# 꼬리의 roll 덮어쓰기 (카메라 위아래 = 모드) 는 뺌 → 사진 모드 하나뿐이라 위아래 = 줌 (정본 roll0)
 TAIL_DROP = ("kNow", "hvLeds0", "hvBuzz", "hvApply", "hvBase", "hvPoll", "hvNames", "hvPill", "hvSeen", "hvUnseen",
-             "hvSessLed", "hvSaid", "hvPadSide0", "hvRoll0", "hvAskPhoto", "HV_AIK", "hvLogo", "hvAiSync", "hvApply0")
+             "hvSessLed", "hvSaid", "hvRoll0", "hvAskPhoto", "HV_AIK", "hvLogo", "hvAiSync", "hvApply0")
 TAIL_DROP_STMT = ("leds = function", "hvPoll(); setInterval", "setInterval(() => { if (!sleeping && MUSE.here() && HV.s",
                   "layout(); draw();", "HV.v2 = true;", 'S.theme = "light";', "kNow = function", "if (data) { data.sessions",
-                  "setInterval(() => {\n  if (!sleeping && MUSE.here()) {", "padSide = function", "roll = function",
+                  "setInterval(() => {\n  if (!sleeping && MUSE.here()) {", "roll = function",
                   '(() => { const st = document.createElement("style");', "hvApply = function", "hvNames(); layout(); draw();")
 # 뺀 꼬리 묶음에서 가져올 CSS (시안 2 가 스크립트로 붙이던 로고 크기 규칙) + AI 색
 TAIL_CSS = ('(() => { const st = document.createElement("style");', "st.textContent = `", "` + Object.entries(HV_AIK)")
@@ -380,11 +381,14 @@ TAIL_EDITS = (
     ("  if (game) return;\n  if (stack.length > 1 && !hvIsAuto())",
      "  if (game) return;\n  if (pendingSend) { cancelSend(); return }\n  if (stack.length > 1 && !hvIsAuto())"),
     ('(x ? (x[1] === "breathe" ? " w" : " u") : "")', '(x ? " " + x[2] : "")'),
+    # 세션이 하나도 없으면 전환 키로 갈 세션 칸이 없음
+    ("TABS.findIndex((t, i) => hvIsMuse(i) !== m);\n",
+     'TABS.findIndex((t, i) => hvIsMuse(i) !== m);\n  if (to < 0) { edge(); toast("PC 세션 없음"); return }\n'),
 )
 
-# 맨 위 (use strict 바로 뒤): fetch 감싸기 · 401 안내 한 줄
+# 맨 위 (use strict 바로 뒤): fetch 감싸기 · 401 안내 한 줄. 본문 Content-Type 은 부른 쪽 것을 지킴 (사진 · PCM · 세이브 = 이진)
 SHIM = r'''
-const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer"];
+const BRAIN_API = [@@API@@];
 const fetchRaw = window.fetch.bind(window);
 function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (p) p.hidden = !on }
 window.fetch = function hermesFetch(url, opt) {
@@ -397,7 +401,7 @@ window.fetch = function hermesFetch(url, opt) {
   o.headers = h; o.credentials = "same-origin";
   return fetchRaw(u.pathname + u.search, o).then(r => { lockLine(r.status === 401); return r });
 };
-'''
+'''.replace("@@API@@", ", ".join('"%s"' % x for x in BRAIN_API))
 
 # 뺀 이름 중 남은 코드가 부르는 것 = 빈 껍데기 · 뇌용 값
 STUBS = r'''
@@ -411,31 +415,26 @@ const SETTINGS = [
   { key: "hapWheel", label: "방향 누름 톡", opts: [[true, "켬"], [false, "끔"]], def: true },
   { key: "_help", label: "조작 안내", action: () => { stack.push({ v: "help" }); draw() } },
 ];
-const MUS = { list: [] }, GAL = { list: [] }, CONN = { rekey: false }, recDetail = {}, PANEL = [], GAMES = [];
-const GAME_LONG_MS = 1500, GAME_MENU_MS = 3000;
+const MUS = { list: [] }, CONN = { rekey: false }, PANEL = [];
 function none() {}
 function no() { return false }
 function nothing() { return [] }
 function blank() { return el("span") }
-const appRows = no, usageList = nothing, drafts = nothing, findDraft = none, usagePill = none, usageAlert = none, usageItem = blank;
-const recItem = blank, fileBox = blank, musRowText = () => "", meetClock = () => "", recLeave = none, openRec = none, loadGames = none;
-const pushSetup = none, camStop = none, gameSpeed = none, gameMenu = none, menuClose = none, menuAct = none, gpad = none, gtap = none;
-const gameDraw = none, gameStart = none, emuAll = none, emuSave = none, meetStart = none, meetStop = none;
-const SKIN = {}, DRAFT_APP = {}, ACCT_T = {}, USAGE_OLD = 600, CAM_MODES = [["photo", ""]], ZOOMS = [1], PHOTOS_SVG = "";
-let camStream = null, camBusy = false;
-const camVid = null, galFind = none, demoData = none, demoKaRead = none, usageWant = none, lstSpec = () => ({ title: "", rows: [] });
+const usageList = nothing, drafts = nothing, findDraft = none, usagePill = none, usageAlert = none, usageItem = blank;
+const recItem = blank, fileBox = blank, musRowText = () => "", recLeave = none, pushSetup = none, newSession = none, bigSendOk = () => true;
+const SKIN = { rec: "vm", game: "star", cam: "star", gal: "star" }, DRAFT_APP = {}, ACCT_T = {}, USAGE_OLD = 600;
+const demoData = none, demoKaRead = none, usageWant = none, lstSpec = () => ({ title: "", rows: [] });
 const musOpen = none, musView = none, musRoll = none, musClick = none, musLong = none, musPad = none;
-const camOpen = none, camStart = none, camSide = none, camZoom = none, camShoot = none, qrLoop = none, galView = none, photoStep = none;
-const photoAct = none, photoSendSess = none, multiSend = none, qrSendSess = none, panelAct = none, pdfMove = none, pdfZoom = none, recAct = none;
-const qrItems = nothing, photoItems = nothing, sessItems = nothing, multiItems = nothing, panelOps = nothing, recItems = nothing, saveItems = nothing;
-const kTime = () => "", camErrText = () => "", camMode = () => "photo", galUrl = () => "", ugColor = () => "", ugNow = none;
-const resetText = () => "", ringSvg = () => "", whenText = () => "", recWhen = () => "", recLine = () => "", appCls = () => "";
-const imgEl = blank, avatar = blank, chatFeed = blank, mailHead = blank, memoHead = blank, qrMock = blank;
+const qrLoop = none, multiSend = none, qrSendSess = none, panelAct = none, pdfMove = none, pdfZoom = none;
+const qrItems = nothing, multiItems = nothing, panelOps = nothing;
+const ugColor = () => "", ugNow = none, resetText = () => "", ringSvg = () => "";
+const imgEl = blank, avatar = blank, chatFeed = blank, mailHead = blank, qrMock = blank;
 '''
 
-# 뇌 칸: 칸 목록 (TABS) · 세션 칸 화면 (MUSE 자리, 시안 2 의 칸 모양 그대로) · 불빛 · L1
+# 뇌 칸: 칸 목록 (TABS = 세션들 + 앱 칸) · 세션 칸 화면 (MUSE 자리, 시안 2 의 칸 모양 그대로) · 불빛 · 말 보내기 ·
+# 뇌에 없는 길을 뺀 앱 함수 (카메라 찍기 = 사진만 · 사진 메뉴 · 세션 고르기 · 녹음 카드 일)
 BRAIN_HEAD = r'''
-const HV = { v2: true, last: {}, jump: null, aik: "", order: [], st: {}, ids: new Set(), wantNew: 0 };
+const HV = { v2: true, last: {}, jump: null, aik: "", order: [], st: {} };
 const HV_AIK = { claude: ["C", "#d97757"], gemini: ["G", "#ffffff"] };
 const HV_LOGO = { claude: "__HV_LOGO_CLAUDE__", gemini: "__HV_LOGO_GEMINI__" };
 function hvKind(id) { const s = data ? find(id) : null; return String((s && s.agent) || String(id || "").split(":")[0]) }
@@ -446,10 +445,22 @@ function hvLogoEl(T, cls) {
   return el("b", cls || null, T.mark || "?");
 }
 const TABS = [
-  { k: "muse", sid: null, t: "NEW", n: "새 세션", ai: "claude", mark: "C", cls: "a-mu", led: "#e6d9c2" },
+  { k: "rec", t: "RC", n: "녹음", cls: "a-mt", led: "#ff5a5f" },
+  { k: "game", t: "GM", n: "게임", cls: "a-gm", led: "#9be15d" },
+  { k: "cam", t: "CM", n: "카메라", cls: "a-cam", led: "#5ac8fa" },
+  { k: "gal", t: "GL", n: "갤러리", cls: "a-cam", led: "#ffd60a" },
   { k: "set", t: "ST", n: "설정", cls: "a-st", led: "#d1d1d6" },
 ];
-function hvPill(T) { return T.k === "set" ? (data && Date.now() - lastOk < 10000 ? "연결됨" : "끊김") : "" }
+function hvPill(T) {
+  try {
+    if (T.k === "rec") return meet ? "녹음 중" : recs().filter(r => !r.card.inbox).length + "건";
+    if (T.k === "game") return tabItems(T).length + "개";
+    if (T.k === "cam") return camStream ? "켜짐" : "꺼짐";
+    if (T.k === "gal") return GAL.list.length + "장";
+    if (T.k === "set") return data && Date.now() - lastOk < 10000 ? "연결됨" : "끊김";
+  } catch (e) {}
+  return "";
+}
 function hvUnseen(sid) { const s = sid ? find(sid) : null; return s && unseen(s) ? 1 : 0 }
 function hvSessLed(sid) {
   const s = sid ? find(sid) : null; if (!s) return null;
@@ -459,8 +470,7 @@ function hvSessLed(sid) {
 }
 function hvAiSync() {
   if (!data) return;
-  const L = all(), ids = L.map(s => s.id), born = ids.filter(id => !HV.ids.has(id));
-  ids.forEach(id => HV.ids.add(id));
+  const L = all(), ids = L.map(s => s.id);
   L.forEach(s => {
     const was = HV.st[s.id]; HV.st[s.id] = s.state;
     if (was === "working" && (s.state === "done" || s.state === "question") && (sleeping || !MUSE.here() || tabNow().sid !== s.id)) HV.jump = s.id;
@@ -468,22 +478,81 @@ function hvAiSync() {
   HV.order = HV.order.filter(id => ids.includes(id)).concat(ids.filter(id => !HV.order.includes(id)));
   const k = JSON.stringify(HV.order.map(id => [id, find(id).title]));
   if (k !== HV.aik) {
-    HV.aik = k;
+    const first = !HV.aik; HV.aik = k;
     const h = stack[0], cur0 = TABS[h.tab || 0], lm = HV.last.muse != null ? TABS[HV.last.muse] : null, la = HV.last.app != null ? TABS[HV.last.app] : null;
-    const by = new Map(TABS.filter(t => t.sid).map(t => [t.sid, t])), first = TABS.find(t => t.k === "muse" && !t.sid), set = TABS.find(t => t.k === "set");
+    const by = new Map(TABS.filter(t => t.sid).map(t => [t.sid, t])), apps = TABS.filter(t => t.k !== "muse");
     const mid = HV.order.map(id => {
       const t = by.get(id) || { k: "muse", sid: id, ai: hvAi(id), mark: hvMark(id), cls: "a-mu", led: "#e6d9c2" };
       t.n = String(find(id).title || "세션").slice(0, 16); t.t = t.n; return t;
     });
-    TABS.length = 0; TABS.push(first, ...mid, set);
+    TABS.length = 0; TABS.push(...mid, ...apps);
     const fix = T => { const i = T ? TABS.indexOf(T) : -1; return i < 0 ? null : i };
-    const i = fix(cur0); if (i == null) { h.tab = 0; h.key = null; h.sel = 0; stack = [h] } else h.tab = i;
+    let i = fix(cur0);
+    if (first && stack.length === 1 && cur0 === apps[0]) i = 0;                  // 처음 = 첫 세션 (세션이 없으면 녹음)
+    if (i == null) { h.tab = 0; h.key = null; h.sel = 0; stack = [h] } else h.tab = i;
     HV.last.muse = fix(lm); HV.last.app = fix(la); h.keys = {};
   }
-  if (HV.wantNew && born.length && Date.now() - HV.wantNew < 120000) { HV.wantNew = 0; hvGo(born[born.length - 1]) }
 }
-function l1Down() { $("kL1").dataset.down = "1"; leds(); if (!sleeping) hap("tick"); input(); hdTalk() }
-function l1Up() { delete $("kL1").dataset.down; leds() }
+// 세션에 말 · 글 넣기 (3 초 되돌리기). 말이 「1번」 꼴이고 선택지가 있으면 그 선택지로
+function hvTell(sid, text, spoken) {
+  const s = find(sid);
+  if (!s) { edge(); toast("세션이 목록에서 빠짐"); return { ok: false, error: "gone" } }
+  const O = spoken ? MUSE.opts(s) : null, no = O ? matchNo(text) : null, o = no ? O.list[no - 1] : null;
+  if (o && o.act === "text") { MUSE.pick(s, o); return { ok: true } }
+  if (s.req && s.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); return { ok: false, error: "perm" } }
+  MUSE.sent(); queueSend({ tell: true, sid: s.id, text, stay: true, msg: "보냄 · " + text });
+  return { ok: true };
+}
+async function camShoot(c) {
+  if (c.err || !camStream || !camVid.videoWidth) { edge(); return }
+  if (c.busy) return;
+  const cv = camFrame(c, 1600);
+  beep([1800, 1200], 0.03, 0.12); hap("click"); c.flash = Date.now() + 250; draw(); setTimeout(() => { if (cur() === c) draw() }, 300);
+  const ph = await galAdd(cv); if (!ph) { edge(); toast("못 찍었어요"); return }
+  c.shots = (c.shots || 0) + 1; toast("갤러리에 저장 · " + GAL.list.length + "장");
+}
+function photoItems(c) {
+  return [{ t: "세션으로 보내기", act: "sess" }, { t: c.armed ? "한 번 더 누르면 지움" : "지우기", act: "del", cls: "sub" + (c.armed ? " warn" : "") }];
+}
+function sessItems() {
+  const A = all().filter(x => !(x.req && x.req.kind === "perm"));
+  return A.filter(x => x.state !== "done").concat(A.filter(x => x.state === "done")).slice(0, 5).map((x, i) => ({ t: x.title, no: String(i + 1), sid: x.id }));
+}
+function photoAct(c, it) {
+  const ph = galFind(c.id); if (!ph || c.sending) return;
+  if (it.act === "sess") { if (!sessItems().length) { edge(); toast("보낼 PC 세션 없음"); return } stack.push({ v: "gsend", id: ph.id, sel: 0, note: ph.note || "" }); tick(); draw(); return }
+  if (!c.armed) { c.armed = true; tick(); draw(); return }
+  galDel(ph.id); stack.pop(); const g = cur(); if (g.v === "gal") g.sel = Math.min(g.sel || 0, Math.max(0, GAL.list.length - 1)); beep([392], 0.06, 0.1); toast("지움");
+}
+async function photoSendSess(c, it) {
+  const ph = galFind(c.id); if (!ph || c.sending || !it.sid) return;
+  const x = find(it.sid), name = x ? x.title : "세션";
+  c.sending = true; draw();
+  try {
+    const j = await photoPost("sid=" + encodeURIComponent(it.sid) + (c.note ? "&note=" + encodeURIComponent(c.note) : ""), ph.blob);
+    markSent(ph, name); beep([880, 1175], 0.06, 0.14); hap("tick"); c.sending = false;
+    if (cur() === c) stack.pop();
+    const pv = cur(); if (pv.v === "photo") pv.menu = false;
+    toast(j.how === "queued" ? "사진 → " + name + " · 차례 끝나면" : "사진 → " + name);
+    setTimeout(poll, 300);
+  } catch (e) { c.sending = false; edge(); toast(photoErr(e)) }
+}
+async function fetchRec(cid) {
+  try { const r = await fetch("/api/rec?id=" + encodeURIComponent(cid), { cache: "no-store" }); if (r.ok) { recDetail[cid] = await r.json(); if (cur().v === "rec" && cur().id === cid) draw() } } catch (e) {}
+}
+function recItems(c) {
+  if (c.inbox) return [];
+  if (c.status === "ready") return recTargets(c).map((s, i) => ({ t: s.title, no: String(i + 1), ds: s.id === c.session ? "추천 · 이 녹음과 같은 일" : "", act: "send", sid: s.id }))
+    .concat([{ t: "그냥 둬", act: "done", cls: "sub" }]);
+  if (c.status === "failed") return [{ t: "다시 받아 적기", act: "retry" }, { t: "그냥 둬", act: "done", cls: "sub" }];
+  return [];
+}
+function recAct(c, it) {
+  const v = cur(); if (v.v === "rec") v.acted = true;
+  if (it.act === "send") { const s = find(it.sid); return queueSend({ rec: c.id, act: "send", sid: it.sid, home: true, msg: "녹음 → " + (s ? s.title : "세션") }) }
+  if (it.act === "retry") return queueSend({ rec: c.id, act: "retry", now: true, home: true, msg: "다시 받아 적는 중" });
+  queueSend({ rec: c.id, act: "done", home: true, msg: "녹음 카드 치움" });
+}
 const MUSE = (() => {
   const PURPLE = "#af52de", GREEN = "#34c759", ORANGE = "#ff9f0a", RED = "#ff3b30", BLUE = "#0a84ff", FEED_N = 3;
   const M = { off: 0, osid: undefined, osel: 0, open: {}, sig: {}, at: {}, busy: {}, sent: {} };
@@ -565,7 +634,7 @@ const MUSE = (() => {
       O.list.forEach((o, i) => { const x = el("div", "hvopt" + (i === M.osel ? " sel" : "")); x.appendChild(el("b", null, String(i + 1))); x.appendChild(el("span", null, o.t)); ob.appendChild(x) });
       b2.appendChild(ob); fd.scrollTop = fd.scrollHeight;
       hint(["위아래", "고르기"], ["가운데", "보내기"]);
-    } else hint(["L1", s ? "글로 말하기" : "할 일 적기"], ["좌우", "칸"]);
+    } else hint(["L1", "누른 채 말하기"], ["좌우", "칸"]);
   }
   function roll(d) {
     const s = sess(), O = opts(s);
@@ -580,7 +649,7 @@ const MUSE = (() => {
     if (O) { tick(); pick(s, O.list[Math.max(0, Math.min(O.list.length - 1, M.osel))]); return true }
     const L = turns(s), e = L[L.length - 1], key = s ? s.id + ":" + L.length : "";
     if (e && e.a && isLong(e.a)) { M.open[key] = !M.open[key]; M.off = 0; tick(); draw(); return true }
-    tick(); l1Down(); l1Up(); return true;
+    tick(); hdTalk(); return true;
   }
   function hold() {
     const s = sess();
@@ -608,12 +677,31 @@ leds = function () {
 };
 const hvDraw1 = draw;
 draw = function () { hvAiSync(); hvDraw1(); hdNotify() };
+function hdFit() {                                      // 눕힌 기기 (게임 · 가로) = 상자 너비에 맞게 줄이고 가운데로
+  // #dev 는 transform 이 1.2 초 동안 바뀜 (transition) → 돌린 뒤 모양을 재지 않고, 안 돌린 자리 (offset*) 로 셈.
+  // 가운데 축 90° 돌림: 가로 = 세로 범위 (y), 세로 = 가로 범위 (x). L1 귀처럼 몸통 밖 조각도 넣음 (안 보이는 누름 자리 l1hit 는 뺌).
+  const box = $("p2-devbox"), k = kNow(), dev = $("dev"), W = box.clientWidth, w = BODY.w * k, h = BODY.h * k;
+  let x0 = 0, x1 = w, y0 = 0, y1 = h;
+  for (const e of dev.children) {
+    if (e.classList.contains("l1hit") || !e.offsetWidth) continue;
+    x0 = Math.min(x0, e.offsetLeft); x1 = Math.max(x1, e.offsetLeft + e.offsetWidth);
+    y0 = Math.min(y0, e.offsetTop); y1 = Math.max(y1, e.offsetTop + e.offsetHeight);
+  }
+  devScale = Math.min(1, (W - 8) / (y1 - y0)); devXf();
+  dev.style.left = (W / 2 - w / 2 + devScale * ((y0 + y1) / 2 - h / 2)) + "px";
+  dev.style.top = (52 - h / 2 - devScale * (x0 - w / 2)) + "px";
+  box.style.height = Math.round((x1 - x0) * devScale + 64) + "px";
+}
 const hvLayout1 = layout;
 layout = function () {
   hvLayout1();
-  const box = $("p2-devbox"), k = kNow(), dev = $("dev");
+  const box = $("p2-devbox"), k = kNow(), dev = $("dev"), W = box.clientWidth;
+  if (game || land) {                                    // 게임 = 기기를 눕힘 (가운데 축으로 90°) · 그린 뒤 (draw) 한 번 더 맞춤
+    hdFit(); requestAnimationFrame(() => { if (game || land) hdFit() });
+    return;
+  }
   box.style.height = Math.round(BODY.h * k + 64) + "px";
-  dev.style.left = ((box.clientWidth - CONTENT_W * k) / 2 - CONTENT_X0 * k) + "px"; dev.style.top = "52px";
+  dev.style.left = ((W - CONTENT_W * k) / 2 - CONTENT_X0 * k) + "px"; dev.style.top = "52px";
 };
 const hvCancel0 = cancelSend;
 cancelSend = function () { const p = pendingSend; hvCancel0(); MUSE.unsent(p) };
@@ -622,8 +710,12 @@ function hvSeenTick() {
   const T = tabNow(), s = T.sid ? find(T.sid) : null;
   if (s && unseen(s)) { seen.add(qkey(s)); leds(); draw() }
 }
-const HD = { subs: new Set(), snap: null, sig: "", talk: 0, w: -1 };
-function hdTab() { const T = tabNow(); if (T && T.k === "muse") return T; const L = HV.last.muse != null ? TABS[HV.last.muse] : null; return L && L.k === "muse" ? L : TABS[0] }
+const HD = { subs: new Set(), snap: null, sig: "", talk: 0, w: -1, lastSid: null };
+// 바깥 화면이 보는 세션 = 기기가 세션 칸이면 그 칸, 앱 칸이면 마지막으로 본 세션 (없으면 첫 세션, 세션이 없으면 null)
+function hdTab() {
+  const T = tabNow(); if (T && T.k === "muse") { HD.lastSid = T.sid; return T }
+  return TABS.find(t => t.k === "muse" && t.sid === HD.lastSid) || TABS.find(t => t.k === "muse") || null;
+}
 function hdStr(v) { return v == null ? "" : String(v) }
 function hdSnap() {
   const T = hdTab(), sid = hdStr(T && T.sid), s = sid ? find(sid) : null, O = s ? MUSE.opts(s) : null, r = s ? s.req : null, p = pendingSend;
@@ -651,12 +743,8 @@ function hdTalk() { HD.talk++; hdNotify() }
 function hdSend(text) {
   const t = hdStr(text).trim(), T = hdTab();
   if (!t) { edge(); return { ok: false, error: "empty" } }
-  if (!T.sid) { newSession(t); return { ok: true } }
-  const s = find(T.sid);
-  if (!s) { edge(); toast("세션이 목록에서 빠짐"); return { ok: false, error: "gone" } }
-  if (s.req && s.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); return { ok: false, error: "perm" } }
-  MUSE.sent(); queueSend({ tell: true, sid: s.id, text: t, stay: true, msg: "보냄 · " + t });
-  return { ok: true };
+  if (!T || !T.sid) { edge(); toast("PC 세션 없음"); return { ok: false, error: "nosession" } }
+  return hvTell(T.sid, t);
 }
 function hdAnswer(sid, rid, i) {
   const s = find(hdStr(sid)), O = s ? MUSE.opts(s) : null, it = O ? O.list[i] : null;
@@ -667,7 +755,7 @@ window.HermesDevice = Object.freeze({
   version: 1,
   snapshot() { if (!HD.snap) hdNotify(); return HD.snap },
   subscribe(fn) { if (typeof fn !== "function") return () => {}; HD.subs.add(fn); return () => { HD.subs.delete(fn) } },
-  select(id) { hvGo(id ? hdStr(id) : null) },
+  select(id) { if (id) hvGo(hdStr(id)) },
   send: hdSend,
   answer: hdAnswer,
   cancel() { if (!pendingSend) return false; cancelSend(); return true },
@@ -675,7 +763,8 @@ window.HermesDevice = Object.freeze({
 });
 S.theme = "light";
 addEventListener("resize", () => { layout(); draw() });
-layout(); draw(); loadSettings();
+addEventListener("keydown", () => { if (!audio) try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume() } catch (e) {} }, true);
+layout(); draw(); loadSettings(); loadGames();
 if (window.ResizeObserver) new ResizeObserver(() => { const w = $("p2-devbox").clientWidth; if (w !== HD.w) { HD.w = w; layout(); draw() } }).observe($("p2-devbox"));
 poll(); setInterval(poll, 2000); setInterval(leds, 2000); setInterval(hvSeenTick, 300);
 window.dispatchEvent(new Event("hermesdevice"));
@@ -687,18 +776,14 @@ JS_EDITS = (
     ('    out.push({ t: "PC에서 답하기", act: "pc", cls: "sub" });\n', ""),
     ('out.push({ t: "거부", act: "deny", cls: "deny" }, { t: "PC에서 답하기", act: "pc", cls: "sub" });',
      'out.push({ t: "거부", act: "deny", cls: "deny" });'),
-    ('"말로 할 일 → 회사컴에 새 세션 (리모트 켜짐)"', '"할 일을 적으면 PC 에 새 세션"'),
-    ('"새 세션 여는 중 · 리모트 켜짐"', '"새 세션 여는 중"'),
+    ('"말로 할 일 → 회사컴에 새 세션 (리모트 켜짐)"', '""'),
     ("keepAwake(); if (!K && !guessK()) openCal();", "keepAwake();"),
-    ("else if (it.newSess) stack.push({ v: \"new\", sel: 0 });", "else if (it.newSess) { l1Down(); l1Up(); return }"),
+    ("else if (it.newSess) stack.push({ v: \"new\", sel: 0 });", "else if (it.newSess) { hdTalk(); return }"),
     ('if (it.connItem) { if (CONN.rekey) camOpenQr(); else lstOpen({ v: "lst", kind: "conn", sel: 0 }); return }',
      'if (it.connItem) { edge(); toast("뇌에 다시 붙는 중"); return }'),
     ('" · 누르면 연결 화면"', '""'),
     (' xmlns="http://www.w3.org/2000/svg"', ""),
     ('im.src = "/api/attach/img?msg=" + c.msg + "&name=" + encodeURIComponent(c.name); ', ""),
-    ('  if (DEMO) { stack = [stack[0]]; toast("보기용 예시 · 새 세션은 안 열어요"); return }\n', ""),
-    ('headers: { "Content-Type": "application/json", "X-Hermes": "1" }', 'headers: { "Content-Type": "application/json" }'),
-    ('"회사컴에 못 보냈어요"', '"뇌에 못 보냈어요"', 2),
     ('send(r, { behavior: it.act }, ', 'send(r, { behavior: it.act, always: false }, '),
     ('const NOTIFY_T = { dev: "기기 진동", phone: "폰 알림", tg: "텔레" }, NOTIFY_RO = { dev: "기기 진동으로", phone: "폰 알림으로", tg: "텔레로" }, NOTIFY_OPTS = ["", "dev", "phone", "tg"];',
      'const NOTIFY_T = { dev: "기기 진동" }, NOTIFY_RO = { dev: "기기 진동으로" }, NOTIFY_OPTS = ["", "dev"];'),
@@ -708,16 +793,46 @@ JS_EDITS = (
     ("if (d && Object.keys(d).length) { Object.assign(S, d); saveLocal();",
      'if (d && Object.keys(d).length) { Object.assign(S, d, { theme: "light", dimMin: 0 }); saveLocal();'),
     ("t = setTimeout(() => { held = true; if (!input()) toggleLand() }, LAND_MS)", "t = setTimeout(() => { held = true; input() }, LAND_MS)"),
-    ('const h = stack[0]; h.tab = TABS.findIndex(t => t.k === "claude"); h.key = null; h.sel = 0; stack = [h];', "HV.wantNew = Date.now();"),
     ("else if (p && p.sid && find(p.sid)) { stack = [stack[0]]; openSession(p.sid) }",
      "else if (p && p.sid && find(p.sid)) { stack = [stack[0]]; hvGo(p.sid) }"),
     ('"Esc 누르면 취소"', '"전환 키 = 취소"'),
     # 손가락 (12/18): 휠 가운데 누름 자리 지름 44px 이상
     ('dir = Math.hypot(dx, dy) < r.width / 2 * 0.4 ? "C"', 'dir = Math.hypot(dx, dy) < Math.max(r.width / 2 * 0.4, 22) ? "C"'),
+    # 앱 칸 (1.3): 녹음 칸 = 녹음 카드 줄만 · 카메라 = 사진만 · 갤러리 여러 장 고르기 없음
+    ('    else if (s.draft) { if (!(items[i - 1] && items[i - 1].draft)) view.appendChild(el("div", "dsec", "보낼 준비 " + items.filter(x => x.draft).length)); const d = findDraft(s.draft); if (d) view.appendChild(draftRow(d, sel, sk)) }\n', ""),
+    ('view.appendChild(sk === "ml" ? mailRow(s, sel) : sk === "vm" ? memoRow(s, sel) : chatRow(s, sel, K))', "view.appendChild(memoRow(s, sel))"),
+    ('"사진 · 스캔 · QR"', '"사진"'),
+    ('const CAM_MODES = [["photo", "사진"], ["scan", "스캔"], ["qr", "QR"]]', 'const CAM_MODES = [["photo", "사진"]]'),
+    ('["좌우", "모드"], ["위아래", "줌"]', '["좌우", "칸"], ["위아래", "줌"]'),
+    ('hint(["가운데", "크게"], ["길게", "여러 장"], ["Esc", "뒤로"])', 'hint(["가운데", "크게"], ["Esc", "뒤로"])'),
+    ('    if (!c.multi) { c.multi = new Set([ph.id]); tick(); draw(); return }\n'
+     '    if (!c.multi.size) { edge(); toast("먼저 사진을 골라 줘"); return }\n'
+     '    stack.push({ v: "gmulti", ids: [...c.multi], sel: 0 }); tick(); draw();\n', "    edge();\n"),
+    ('galOpen().then(() => { if (cur().v === "home" && tabNow().k === "game") draw() });', 'galOpen().then(() => { if (cur().v === "home") draw() });'),
+    ('d: "가로로 돌려서 · 진짜 게임은 기기 microSD"', 'd: "가로로 돌려서 · 롬은 PC 의 games 폴더"'),
+    # 세션 열기 = 그 세션 칸으로
+    ("} else openSession(it.id); tick(); draw();", "} else { hvGo(it.id); tick(); return } tick(); draw();"),
+    ("if (hits.length === 1) { openSession(hits[0].id); tick(); draw(); return }", "if (hits.length === 1) { hvGo(hits[0].id); tick(); return }"),
+    # 머리말 X-Hermes 는 안 씀 (감싸기가 지우기도 함)
+    ('headers: { "X-Hermes": "1", "Content-Type": "application/octet-stream" }', 'headers: { "Content-Type": "application/octet-stream" }'),
+    ('headers: { "Content-Type": "image/jpeg", "X-Hermes": "1" }', 'headers: { "Content-Type": "image/jpeg" }'),
+    # L1 (1.3): 누르는 동안 = 말하기, 0.45 초 미만 = 바깥 글 입력칸 · 세션 칸에서 말하면 그 세션에
+    ("if (l1.down) return; l1.down = true;", "if (l1.down) return; l1.down = true; l1.t = Date.now();"),
+    ('voiceHeld = false; if (rec) recStop(); else { const c = cur(); if (c.v === "voice" && c.phase === "rec") { stack.pop(); draw() } }',
+     'voiceHeld = false; if (rec) recStop(); else { const c = cur(); if (c.v === "voice" && c.phase === "rec") { stack.pop(); draw() } }\n'
+     '  if (Date.now() - (l1.t || 0) < 450) hdTalk();'),
+    ('target = cur().v === "read" ? cur().id : null;', 'target = cur().v === "read" ? cur().id : MUSE.here() ? tabNow().sid : null;'),
+    ('  if (c.target) {\n    const s = voiceTarget({ id: c.target });\n    if (s) return sendSpoken(s, text);\n    const s2 = find(c.target);\n'
+     '    if (!s2) { edge(); toast("세션이 목록에서 빠짐"); draw(); return }\n'
+     '    if (s2.req && s2.req.kind === "perm") { edge(); toast("허락 요청에 먼저 답해 줘"); draw(); return }\n'
+     '    if (s2.state === "stalled" && /^오류/.test(s2.note || "")) { edge(); toast("오류로 멈춘 세션이라 못 넣어요"); draw(); return }\n'
+     '    return queueSend({ tell: true, sid: s2.id, text, msg: "보냄 · " + text });\n  }\n',
+     '  if (c.target) { hvTell(c.target, text, true); draw(); return }\n'),
 )
 DOSEND = (("  if (DEMO) {\n    ok = true; const s = find(p.sid);", "  } else try {\n", "  try {\n"),
           ('    const res = p.draft ? await post("/api/draft"', ': await post("/api/answer", p.body);',
            '    const res = p.stop ? await post("/api/stop", { id: p.sid })\n'
+           '              : p.rec ? await post("/api/rec", { id: p.rec, act: p.act, sid: p.sid })\n'
            '              : p.tell ? await post("/api/tell", { sid: p.sid, text: p.text })\n'
            '              : await post("/api/answer", p.body);'))
 # 꼴로 고칠 곳 (정규식, 몇 곳) — 계정 이름처럼 이 파일에 적지 않을 글
@@ -725,9 +840,9 @@ RX_EDITS = ((r' \+ \(s\.acct === "\w+" \? " · 둘째" : ""\)', "", 1),
             (r'  if \(dup && s\.acct === "\w+" && twins\.some\(x => x\.acct !== "\w+"\)\) tt\.appendChild\(el\("span", "tag acct", "둘째"\)\);\n', "", 1))
 HELP_A, HELP_B = '[["위 · 아래", ', '["불빛", "1 · 2 · 3 = 고정 세션 · L1 = 다른 앱 새 소식"]]'
 HELP = ('[["위 · 아래", "선택지 고르기 · 지난 대화 올려 보기"], ["가운데", "고른 것 보내기 · 긴 답 펼치기 · 글 입력칸"], '
-        '["가운데 길게", "일하는 세션 멈추기"], ["왼 · 오", "세션 칸 넘기기 (맨 앞 = 새 세션)"], '
-        '["화면 (위 키)", "화면 끄기 · 켜기"], ["전환 (아래 키)", "세션 칸 ↔ 설정 · 보내기 취소"], '
-        '["L1 · 키보드 L", "글 입력칸: 세션 칸 = 그 세션에 · 새 세션 칸 = 새 세션"], '
+        '["가운데 길게", "일하는 세션 멈추기"], ["왼 · 오", "칸 넘기기 (세션 칸끼리 · 앱 칸끼리)"], '
+        '["화면 (위 키)", "화면 끄기 · 켜기"], ["전환 (아래 키)", "세션 칸 ↔ 앱 칸 (녹음 · 게임 · 카메라 · 갤러리 · 설정) · 보내기 취소"], '
+        '["L1 · 키보드 L", "누른 채 말하기: 세션 칸 = 그 세션에 · 녹음 카드 = 말한 세션으로 · 사진 = 메모 · 짧게 = 글 입력칸"], '
         '["키보드", "↑ ↓ ← → · Enter · Esc = 화면 · Tab = 전환 · H = 길게"], ["불빛", "1 · 2 · 3 = 앞 세션 칸 셋"]]')
 
 HTML_EDITS = (
@@ -778,6 +893,7 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 }
 .p2-devbox { position: relative; width: 100%; height: 560px; line-height: normal; letter-spacing: normal; -webkit-font-smoothing: auto; color: #ddd; font-family: -apple-system, "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif; -webkit-tap-highlight-color: transparent }
 .p2-devbox { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation }
+.p2-devbox { overflow-x: clip }
 #pad::after { content: ""; position: absolute; inset: -14px; border-radius: 50% }
 .l1hit::after { content: ""; position: absolute; left: -14px; top: -14px; right: 0; bottom: 0 }
 #scr .hvdots i.q { background: #ff9f0a }
@@ -786,7 +902,7 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 body.locked > :not(#locked) { display: none !important }
 """
 # 위 전부 = 이 정본용 설정 (시험은 작은 가짜 정본에 맞춘 설정을 넘김)
-SPEC = {"drop": DROP, "drop_stmt": DROP_STMT, "between": ((HELP_A, HELP_B, HELP),) + DOSEND, "edits": JS_EDITS, "rx": RX_EDITS,
+SPEC = {"drop": DROP, "drop_stmt": DROP_STMT, "drop_unit": DROP_UNIT, "between": ((HELP_A, HELP_B, HELP),) + DOSEND, "edits": JS_EDITS, "rx": RX_EDITS,
         "tail_keep": TAIL_KEEP, "tail_keep_stmt": TAIL_KEEP_STMT, "tail_drop": TAIL_DROP, "tail_drop_stmt": TAIL_DROP_STMT,
         "tail_edits": TAIL_EDITS, "tail_css": TAIL_CSS, "aik_css": AIK_CSS,
         "head": STUBS + BRAIN_HEAD, "tail": BRAIN_TAIL, "html_edits": HTML_EDITS, "below": BELOW,
@@ -929,8 +1045,14 @@ def build_js(src_js, tail_js, logos, spec=None, need_only=False):
     if miss:
         raise BuildError("뺄 이름이 정본에 없음: " + " ".join(sorted(miss)))
     kept, dropped, used_stmt = [], [], set()
+    DROP_UNIT, used_unit = tuple(sp.get("drop_unit", ())), []
     for u in us:
         names = u["names"]
+        hit = [m for m in DROP_UNIT if u["text"].startswith(m)]
+        if hit:
+            used_unit += hit
+            dropped.append(u)
+            continue
         if names and any(n in DROP for n in names):
             rest = [n for n in names if n not in DROP]
             if rest:
@@ -949,6 +1071,8 @@ def build_js(src_js, tail_js, logos, spec=None, need_only=False):
         kept.append(u)
     if set(DROP_STMT) - used_stmt:
         raise BuildError("뺄 문장을 못 찾음: " + " · ".join(sorted(set(DROP_STMT) - used_stmt)))
+    if sorted(used_unit) != sorted(DROP_UNIT):
+        raise BuildError("뺄 묶음이 꼭 한 곳씩이 아님: " + " · ".join(DROP_UNIT))
     if kept[0]["text"] != '"use strict";':
         raise BuildError('정본 스크립트 첫 줄이 "use strict"; 가 아님')
     body = "\n".join(u["text"] for u in kept[1:]) + "\n"
