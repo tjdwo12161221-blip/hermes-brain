@@ -382,7 +382,11 @@ def test_committed_device_doc_viewer():
     ui = WEB.parent.parent / "web-src" / "src" / "device-ui" / "chat" / "file-list.tsx"
     src = ui.read_text(encoding="utf-8")
     assert '@/components/ui/item"' in src and '@/components/ui/spinner"' in src and '@/components/ui/alert"' in src
-    assert "device()?.open(sid, f.path)" in src
+    # 1.4.10: 옆 칸 파일 = 큰 창 뷰어 (폰에서 기기 화면이 작아서). 쪽 그림은 X-Hermes-Web 머리말로 fetch, 기기 화면 열기는 창 안 단추
+    assert "onClick={() => setOpen(f)}" in src and "<DocViewer sid={sid} file={open}" in src
+    dv = (ui.parent / "doc-viewer.tsx").read_text(encoding="utf-8")
+    assert "device()?.open(sid, file.path)" in dv and '"X-Hermes-Web": "1"' in dv and "/api/view/page?id=" in dv
+    assert "const WIDTHS = [360, 720, 1080, 1440, 2160]" in dv and "DOC_WS = [360, 720, 1080, 1440, 2160]" in js
 
 
 def test_committed_device_ask_answers():

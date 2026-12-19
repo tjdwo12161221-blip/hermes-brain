@@ -1,18 +1,22 @@
+import { useState } from "react"
 import { ChevronRightIcon, CircleAlertIcon, FileCodeIcon, FileTextIcon, ImageIcon } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
-import { device, type DeviceView, type DocFile } from "../bridge"
+import { type DeviceView, type DocFile } from "../bridge"
+import { DocViewer } from "./doc-viewer"
 
-// 답 속 파일 줄 = shadcn Item (단추). 누르면 기기 화면에 뷰어가 열림 (뇌가 그린 쪽 그림 · 실물 기기와 같음).
+// 답 속 파일 줄 = shadcn Item (단추). 누르면 옆 칸 큰 창 뷰어 (doc-viewer.tsx) 가 열림. 기기 화면에 여는 건 그 창의 「기기 화면」.
 // 뷰어가 이 파일을 그리는 중이면 Spinner, 못 열었으면 Alert.
 
 const ICON = { pdf: FileTextIcon, html: FileCodeIcon, img: ImageIcon }
 const KIND = { pdf: "PDF", html: "HTML", img: "그림" }
 
 export function FileList({ sid, files, view }: { sid: string; files: DocFile[]; view: DeviceView | null }) {
+  const [open, setOpen] = useState<DocFile | null>(null)
   if (!files.length) return null
   return (
+    <>
     <ItemGroup className="max-w-[86%] gap-1.5 self-start" aria-label="답 속 파일" data-slot="file-list">
       {files.map((f) => {
         const Icon = ICON[f.kind] ?? FileTextIcon
@@ -23,7 +27,7 @@ export function FileList({ sid, files, view }: { sid: string; files: DocFile[]; 
               size="sm"
               variant="outline"
               className="cursor-pointer text-start hover:bg-muted max-md:min-h-11"
-              render={<button type="button" onClick={() => device()?.open(sid, f.path)} />}
+              render={<button type="button" onClick={() => setOpen(f)} />}
               data-slot="file-item"
               data-kind={f.kind}
               title={f.path}
@@ -34,7 +38,7 @@ export function FileList({ sid, files, view }: { sid: string; files: DocFile[]; 
               <ItemContent className="min-w-0">
                 <ItemTitle className="w-full truncate">{f.name}</ItemTitle>
                 <ItemDescription className="truncate">
-                  {v?.state === "ok" ? `${KIND[f.kind]} · 기기 화면 ${v.page} / ${v.pages} 쪽` : `${KIND[f.kind]} · 기기 화면에서 보기`}
+                  {v?.state === "ok" ? `${KIND[f.kind]} · 기기 화면 ${v.page} / ${v.pages} 쪽` : `${KIND[f.kind]} · 눌러서 크게 보기`}
                 </ItemDescription>
               </ItemContent>
               <ItemActions>
@@ -56,5 +60,7 @@ export function FileList({ sid, files, view }: { sid: string; files: DocFile[]; 
         )
       })}
     </ItemGroup>
+    <DocViewer sid={sid} file={open} onClose={() => setOpen(null)} />
+    </>
   )
 }

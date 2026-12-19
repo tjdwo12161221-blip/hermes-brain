@@ -724,6 +724,12 @@ html, body { background: #f5f5f7 }
 #scr .mu .mufeed .md.sumc.old { max-height: 5.6em; overflow: hidden; opacity: .8 }
 #scr .mu .mufeed .md.sumc.old.sel { max-height: none; opacity: 1 }
 #scr.light .mu .mufeed .md.sumc .sk { color: #3a3a3c }
+#scr .mu .hvcard.ask .ct { color: var(--blue) }
+#scr .mu .hvcard.ask .cx { font-size: 19px; font-weight: 600 }
+#scr .mu.v2 .hvcard.ask { box-shadow: inset 4px 0 0 var(--blue); max-height: 34% }
+#scr .mu .hvopt .ds { display: block; margin-top: 2px; font-size: 15px; font-weight: 400; font-style: normal; line-height: 1.35; color: var(--tx2) }
+#scr .mu .hvopts.nx .hvopt { padding: 8px 13px; font-size: 18px; font-weight: 500; background: transparent; box-shadow: inset 0 0 0 1.5px var(--sep) }
+#scr .mu .hvopts.nx .hvopt.sel { box-shadow: inset 0 0 0 2.5px var(--blue) }
 #scr .mu .mufeed .hvmore.top { margin: 0 0 10px; text-align: center; color: var(--tx3) }
 #scr .mu .mufeed .hvmore { margin: -6px 0 10px 8px; font-size: 13px; font-weight: 600; color: var(--blue) }
 #scr .mu .mufeed .me.pic::before { content: "사진"; display: inline-block; margin-right: 7px; padding: 1px 7px; border-radius: 8px; background: rgba(255,255,255,.25); font-size: 13px; font-weight: 700; vertical-align: 2px }

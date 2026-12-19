@@ -182,7 +182,12 @@ async function docLoad(c) {
   else Object.assign(c, { st: "err", err: DOC_ERR[code] || (code < 0 ? "뇌에 못 붙음" : "못 열었어요"), why: String((j && j.error) || "") });
   if (cur() === c) draw(); hdNotify();
 }
-function docW(c) { const n = (c.vw || 360) * c.z; return n <= 360 ? 360 : n <= 720 ? 720 : 1080 }
+const DOC_WS = [360, 720, 1080, 1440, 2160], DOC_MAXPX = 3 * 2160 * 2160;   // 뇌 viewer.py WIDTHS · MAX_PX 와 같게
+function docW(c) {                                                // 화면에 실제로 그려지는 화소 (축소 · 화소 배율) 에 맞춘 너비
+  const s = $("scr"), k = (s && s.offsetWidth ? s.getBoundingClientRect().width / s.offsetWidth : 1) * Math.min(3, window.devicePixelRatio || 1);
+  const pg = c.pages[c.p] || {}, n = (c.vw || 360) * c.z * k, ok = DOC_WS.filter(w => w * w * (+pg.h || 1) / (+pg.w || 1) <= DOC_MAXPX), L = ok.length ? ok : [360];
+  return L.find(w => w >= n) || L[L.length - 1];
+}
 function docImg(c, p, w) {
   const k = c.id + "#" + (p + 1) + "#" + w; let e = DOCI.get(k); if (e) return e;
   e = { img: new Image(), ok: false, bad: false, url: "" }; e.img.alt = ""; e.img.draggable = false; DOCI.set(k, e);
@@ -305,13 +310,14 @@ const MUSE = (() => {
     if (r.kind === "ask") {
       const A = askOf(r), q = A && r.questions[A.qi]; if (!q || !(q.options || []).length) return null;
       const n = r.questions.length, last = A.qi + 1 >= n;
-      const list = q.options.map((o, i) => ({ t: (q.multi ? (A.multi.has(i) ? "☑ " : "☐ ") : "") + String(o.label), act: "opt", i }));
+      const list = q.options.map((o, i) => ({ t: (q.multi ? (A.multi.has(i) ? "☑ " : "☐ ") : "") + String(o.label), ds: String(o.desc || ""), act: "opt", i }));
       if (q.multi) list.push({ t: "다 골랐어" + (A.multi.size ? " (" + A.multi.size + ")" : ""), act: "multiDone" });
       return { head: (q.header || q.q || "질문") + (n > 1 ? " · " + (A.qi + 1) + "/" + n : ""), desc: q.header && q.q !== q.header ? String(q.q || "") : "",
+               q: String(q.q || q.header || ""), qn: n > 1 ? (A.qi + 1) + "/" + n : "", tag: String(q.header || ""), multi: !!q.multi,
                list, go: q.multi ? "고르기" : last ? "보내기" : "다음" };
     }
     const L = r.options || [];
-    return L.length ? { head: "▸ 다음", list: L.map(t => ({ t: String(t), act: "text" })) } : null;
+    return L.length ? { head: "다음 할 일 · 고르면 바로 보냄", list: L.map(t => ({ t: String(t), act: "text" })) } : null;
   }
   function askOf(r) {
     if (!Array.isArray(r.questions) || !r.questions.length) return null;
@@ -382,9 +388,17 @@ const MUSE = (() => {
     if (O && !(selEl && M.open[M.akey])) {                       // 펼친 답을 읽는 동안엔 선택지 · 허락 칸 숨김 (화면 작음)
       const r = s.req;
       if (r.kind === "perm") { const c = el("div", "hvcard"); c.appendChild(el("div", "ct", (r.tool || "도구") + " 허락 요청")); c.appendChild(el("div", "cx", r.desc || r.tool || "")); if (r.why) c.appendChild(el("div", "ca", r.why)); b2.appendChild(c) }
+      if (r.kind === "ask" && O.q) {                                // AI 가 묻는 중 = 질문 글을 카드로 (다음 후보와 다른 모양)
+        const c = el("div", "hvcard ask"); c.appendChild(el("div", "ct", ["질문", O.qn, O.tag, O.multi ? "여럿 고르기" : ""].filter(Boolean).join(" · ")));
+        c.appendChild(el("div", "cx", O.q)); b2.appendChild(c);
+      }
       M.osel = Math.max(0, Math.min(O.list.length - 1, M.osel));
-      const ob = el("div", "hvopts"); ob.appendChild(el("div", "hvoh", O.head));
-      O.list.forEach((o, i) => { const x = el("div", "hvopt" + (i === M.osel && M.fsel < 0 && !selEl ? " sel" : "")); x.appendChild(el("b", null, String(i + 1))); x.appendChild(el("span", null, o.t)); ob.appendChild(x) });
+      const ob = el("div", "hvopts" + (r.kind === "ask" ? " ask" : r.kind === "perm" ? "" : " nx")); if (r.kind !== "ask") ob.appendChild(el("div", "hvoh", O.head));
+      O.list.forEach((o, i) => {
+        const on = i === M.osel && M.fsel < 0 && !selEl, x = el("div", "hvopt" + (on ? " sel" : "")), sp = el("span", null, o.t);
+        if (on && o.ds) sp.appendChild(el("i", "ds", o.ds));        // 고른 보기만 설명 한 줄
+        x.appendChild(el("b", null, String(i + 1))); x.appendChild(sp); ob.appendChild(x);
+      });
       b2.appendChild(ob); if (!selEl) fd.scrollTop = fd.scrollHeight;
     }
     if (selEl) {                                                    // 고른 답을 화면 위쪽에 · 펼친 긴 답은 ain 만큼 내려서

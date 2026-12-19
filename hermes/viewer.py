@@ -21,13 +21,13 @@ from .agents.runner import kill_tree
 
 log = logging.getLogger("hermes.viewer")
 KINDS = {".pdf": "pdf", ".html": "html", ".htm": "html", ".png": "img", ".jpg": "img", ".jpeg": "img"}
-WIDTHS = (360, 720, 1080)
+WIDTHS = (360, 720, 1080, 1440, 2160)   # 1440 · 2160 = 폰 · 고화소 화면에서 확대해도 글자가 보이게
 MAX_B = 80 * 1024 * 1024            # 이보다 큰 파일은 안 엶
 MAX_PAGES = 300
-MAX_PX = 3 * 1080 * 1080 * 3        # 한 쪽 그림 픽셀 상한 (아주 긴 쪽이 메모리를 다 쓰지 않게)
+MAX_PX = 3 * 2160 * 2160           # 한 쪽 그림 픽셀 상한 (아주 긴 쪽이 메모리를 다 쓰지 않게)
 EDGE_S = 40                         # HTML → PDF 인쇄 마감
 KEEP = 20                           # view/ 에 남길 보기 수
-QUALITY = 80
+QUALITY = 88                        # 글자 가장자리가 뭉개지지 않게
 EDGES = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
          r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")
 
