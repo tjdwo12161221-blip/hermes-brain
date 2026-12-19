@@ -32,7 +32,7 @@ FAKE_DEV = """<!doctype html><html><head>
 const $ = id => document.getElementById(id);
 const ME = ["나", "홍길동", "Hong Gildong"];
 function go() { return fetch("/api/state?dev=1&on=1&idle=0").then(r => r.json()) }
-function rec() { return fetch("/api/push", { method: "POST", body: "{}" }) }   /* 뺄 기능 */
+function rec() { return fetch("/api/upload", { method: "POST", body: "{}" }) }   /* 뺄 기능 */
 function useRec() { return rec() }
 const S = "a // 글 안의 빗금", R = /\\/\\*x/g, T = `회사컴 ${1 + 2} /* 템플릿 */`;
 setInterval(rec, 1000);
@@ -134,7 +134,7 @@ def test_build_fake_source(scrub):
     assert "function hvKeep() { return useRec() + 1 }" in js and "hvGone" not in js and "createElement" not in js
     assert 'const LOGO = "data:image/png;base64,iVBORw0KGgpmYWtl";' in js and "__HV_LOGO_" not in js
     # 뇌에 없는 /api 는 빠지고 감싸기가 들어감 · 내부 낱말은 바뀜
-    assert "/api/push" not in js and "/api/state?dev=1" in js
+    assert "/api/upload" not in js and "/api/state?dev=1" in js
     assert js.index("hermesFetch") < js.index("function go()") < js.index("hvKeep") < js.index('$("go").addEventListener')
     assert "X-Hermes-Web" in js
     assert "관제탑" not in html and "뇌 열기" in html and "PC ${1 + 2}" in js
@@ -153,7 +153,7 @@ def test_build_stops_on_leftovers(scrub):
     # onclick 을 안 지우면 · 뇌에 없는 /api 가 남으면 · 실명 목록이 없으면 실패
     with pytest.raises(bd.BuildError, match="on\\* 속성"):
         _build(scrub, html_edits=())
-    with pytest.raises(bd.BuildError, match="/api/push"):
+    with pytest.raises(bd.BuildError, match="/api/upload"):
         bd.build(FAKE_DEV, FAKE_PAGE, {}, scrub, dict(FAKE_SPEC, drop={"ME"}, drop_stmt=(), edits=(), head="function none() {}\n", logos=()))
     with pytest.raises(bd.BuildError) as e:          # 바꿀 말에 낱말이 그대로 들어 있으면 남음 → 실패
         bd.build(FAKE_DEV, FAKE_PAGE, LOGO, [("홍길동", "홍길동 님")], FAKE_SPEC)
@@ -241,7 +241,8 @@ def test_committed_device_js_only_brain_api():
     assert set(bd.BRAIN_API) == {"/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer",
                                  "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
                                  "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
-                                 "/api/pc/sessions", "/api/pc/pick"}      # 1.4.7: 옆 칸 「세션 더하기」 (가상 기기만)
+                                 "/api/pc/sessions", "/api/pc/pick",      # 1.4.7: 옆 칸 「세션 더하기」 (가상 기기만)
+                                 "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test"}   # 1.4.12: 폰 알림 (가상 기기만)
     assert js.count("/api/pc/sessions") == 1 and js.count("/api/pc/pick") == 1
     assert js.count("/api/new") == 1 and 'h.delete("X-Hermes")' in js     # 허용 목록에만 (기기 화면 코드는 안 부름)
     assert not re.search(r'"X-Hermes"\s*[:\]]', js) and js.count('"X-Hermes"') == 1

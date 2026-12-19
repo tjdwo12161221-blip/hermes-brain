@@ -59,7 +59,12 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/web/device-ui.js": ("device-ui.js", "text/javascript; charset=utf-8"),
          "/web/device-ui.css": ("device-ui.css", "text/css; charset=utf-8"),
          "/emu/mgba.js": ("emu/mgba.js", "text/javascript; charset=utf-8"),       # 게임 에뮬 (mGBA-wasm 2.6.0, NOTICE)
-         "/emu/mgba.wasm": ("emu/mgba.wasm", "application/wasm")}
+         "/emu/mgba.wasm": ("emu/mgba.wasm", "application/wasm"),
+         # 폰 알림 (1.4.12): 홈 화면 앱 = 이름표 · 아이콘 + 푸시를 받는 서비스 워커 (범위 / 라서 맨 위 주소)
+         "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+         "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+         "/web/icon-180.png": ("icon-180.png", "image/png"),
+         "/web/icon-512.png": ("icon-512.png", "image/png")}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 HEADERS = (("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
            ("Content-Security-Policy", CSP), ("Referrer-Policy", "no-referrer"))
@@ -75,7 +80,8 @@ DEV_FILES = frozenset(("/device", "/web/device.js", "/web/device.css", "/web/dev
                        "/emu/mgba.js", "/emu/mgba.wasm"))
 VDEV = "가상 기기"
 PC_GET, PC_POST = "/api/pc/sessions", "/api/pc/pick"   # 가상 기기 옆 칸만: PC 세션 목록 · 기기에 보이기 (기기 문엔 없음)
-VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST + (PC_GET, PC_POST)) | devapps.PATHS
+PUSH_GET, PUSH_POST = "/api/push", ("/api/push/sub", "/api/push/off", "/api/push/test")   # 가상 기기만: 폰 알림 (1.4.12)
+VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST + (PC_GET, PC_POST, PUSH_GET) + PUSH_POST) | devapps.PATHS
 LOOPBACK = ("127.0.0.1", "::1")
 BODY_MAX = 64 * 1024
 DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버리고 400
@@ -140,8 +146,9 @@ def qr_svg(text) -> str:
 
 
 class Web:
-    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None, accounts=None, apps=None):
+    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None, accounts=None, apps=None, push=None):
         self.brain, self.cfg, self.gdir, self.ctx = brain, cfg, Path(gdir), ctx
+        self.push = push                               # webpush.Push (없으면 폰 알림 없음)
         self.apps = apps or devapps.Apps(brain, cfg)   # 가상 기기 앱 (말하기 · 사진 · 녹음 · 게임)
         self.key = (key or "").encode("utf-8")        # 웹 키 (없으면 아무도 못 들어옴)
         self.mem = mem if mem is not None else types.SimpleNamespace(allow_all=False)   # cli 가 Permits 와 나눠 씀
@@ -483,6 +490,24 @@ class Web:
         self.cfg.set("hidden_sessions", cur[-HIDE_MAX:])
         return 200, {"ok": True}
 
+    def push_sub(self, d):
+        """폰 알림 켜기: 브라우저 구독 저장."""
+        if not self.push:
+            return 409, {"ok": False, "error": "이 뇌는 폰 알림이 없어요"}
+        err = self.push.add(d.get("sub"))
+        return (400, {"ok": False, "error": err}) if err else (200, {"ok": True, "n": len(self.push.subs())})
+
+    def push_off(self, d):
+        end = d.get("endpoint")
+        n = self.push.remove(end) if self.push and isinstance(end, str) else 0
+        return 200, {"ok": True, "removed": n}
+
+    def push_test(self, d):
+        """켠 폰 모두에 시험 알림 → 푸시 서버 답 코드 (201 = 받음, 0 = 못 붙음)."""
+        if not self.push or not self.push.subs():
+            return 409, {"ok": False, "error": "알림을 켠 폰이 없어요"}
+        return 200, {"ok": True, "sent": self.push.test()}
+
     def pc_sessions(self):
         """가상 기기 옆 칸 「세션 더하기」: 아직 기기에 안 보이는 PC 세션 (숨긴 것 빼고) 최근 순."""
         keep = ("agent", "id", "title", "name", "cwd", "mtime", "state")
@@ -648,6 +673,8 @@ class Web:
         """가상 기기 요청 하나: 기기 문과 같은 코드 · 같은 응답 (오류 모양도 gate 그대로). seen 엔 안 남김."""
         if path in (PC_GET, PC_POST):                  # 옆 칸 「세션 더하기」 (웹 키 쿠키 있는 화면만 옴)
             return self.vpc(h, method, path, here)
+        if path == PUSH_GET or path in PUSH_POST:      # 머리 줄 「알림」 (웹 키 쿠키 있는 화면만 옴)
+            return self.vpush(h, method, path, here)
         if method == "POST":
             if path not in gate.API_POST:
                 return self.out(h, 404, {})            # 본문은 안 씀 (작으면 send 가 읽어 버림) · 연결을 닫음
@@ -686,6 +713,21 @@ class Web:
             code, obj = (200, self.pc_sessions()) if method == "GET" else self.pick(self.body(h, dev=True))
         except ValueError:
             code, obj = gate.BAD
+        self.out(h, code, obj)
+
+    def vpush(self, h, method, path, here):
+        if (method == "GET") != (path == PUSH_GET) or method not in ("GET", "POST"):
+            return self.out(h, 404, {})
+        if method == "GET":
+            return self.out(h, 200, {"key": self.push.public(), "n": len(self.push.subs())} if self.push else {"key": None, "n": 0})
+        if not self.same_origin(h, here):
+            return self.out(h, 403, {})
+        try:
+            d = self.body(h, dev=True)
+        except ValueError:
+            code, obj = gate.BAD
+        else:
+            code, obj = getattr(self, "push_" + path.rsplit("/", 1)[1])(d)
         self.out(h, code, obj)
 
     def vapp(self, h, method, path, query, here):

@@ -1,10 +1,10 @@
 [project]
 name = "hermes-brain"
-version = "1.4.11"
+version = "1.4.12"
 description = "Hermes handheld brain: runs the AI tools on your PC with your own subscription"
 requires-python = ">=3.11"
 license = {text = "MIT"}
-dependencies = ["cryptography==51.0.1", "pillow==13.0.0", "pypdfium2==5.15.2", "segno==1.6.6", "zeroconf==0.154.1"]   # 시험한 판 그대로 고정
+dependencies = ["cryptography==51.0.1", "pillow==13.0.0", "pypdfium2==5.15.2", "segno==1.6.6", "truststore==0.10.5", "zeroconf==0.154.1"]   # 시험한 판 그대로 고정
 
 [project.optional-dependencies]
 test = ["pytest>=8"]

@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { useDevice, type Conn } from "./bridge"
+import { PushButton } from "./push-button"
 
 const CONN: Record<Conn, [string, string]> = {
   wait: ["뇌에 붙는 중", "bg-amber-500"],
@@ -17,9 +18,11 @@ export function DeviceHeader() {
         <span className="text-2xl font-extrabold tracking-tight">Hermes</span>
         <span className="text-sm text-muted-foreground">가상 기기</span>
       </h1>
+      <div className="ml-auto" />
+      <PushButton />
       <Badge
         variant={conn === "off" ? "destructive" : "outline"}
-        className="ml-auto h-7 gap-1.5 px-2.5 text-[0.8rem]"
+        className="h-7 gap-1.5 px-2.5 text-[0.8rem]"
         role="status"
         aria-live="polite"
         data-conn={conn}

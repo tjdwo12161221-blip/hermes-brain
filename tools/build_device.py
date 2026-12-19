@@ -38,7 +38,8 @@ MADE = "tools/build_device.py 로 만든 파일, 손으로 고치지 말 것"
 BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer",
              "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec",
              "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
-             "/api/pc/sessions", "/api/pc/pick")       # 마지막 둘 = 가상 기기 옆 칸만 (기기 문엔 없음)
+             "/api/pc/sessions", "/api/pc/pick",       # 이 둘 = 가상 기기 옆 칸만 (기기 문엔 없음)
+             "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test")   # 1.4.12 폰 알림 (가상 기기만, 머리 줄 「알림」)
 LOCKED = "터미널에서 hermes open 으로 여세요"
 LOGOS = ("claude", "gemini")
 # 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패. 뇌와의 연결 = 「뇌」, 그 밖 = PC
@@ -1040,6 +1041,9 @@ FRAME = """<div class="hd-page">
 <div class="hd-keys" id="hd-keys"></div>
 </div>"""
 SCRIPTS = ('<script src="/web/device.js" defer></script>', '<script type="module" src="/web/device-ui.js"></script>')
+# 폰 알림 (1.4.12): 아이폰 「홈 화면에 추가」 = 홈 화면 앱 (웹 푸시는 이 앱에서만 됨) → 이름표 · 아이콘
+HOME_APP = ('<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/web/icon-180.png">',
+            '<meta name="apple-mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-title" content="Hermes">')
 STYLES = ('<link rel="stylesheet" href="/web/device.css">', '<link rel="stylesheet" href="/web/device-ui.css">')
 # device.css 통째로 이 층 (Tailwind 층 순서 사이). 순서 선언은 device.css 가 먼저 읽혀서 정함
 LAYER = "hermes-device"
@@ -1136,7 +1140,7 @@ def check(files, scrub=()):
         bad.append("device.html: on* 속성")
     if re.findall(r"<script\b[^>]*>", html, re.I) != [t[:t.index(">") + 1] for t in SCRIPTS]:
         bad.append("device.html: 정해 둔 것 밖 스크립트 (device.js · device-ui.js 만)")
-    if [t for t in re.findall(r"<link\b[^>]*>", html, re.I) if 'rel="icon" href="data:,"' not in t] != list(STYLES):
+    if [t for t in re.findall(r"<link\b[^>]*>", html, re.I) if 'rel="icon" href="data:,"' not in t and t not in HOME_APP] != list(STYLES):
         bad.append("device.html: 정해 둔 것 밖 link (device.css · device-ui.css 만)")
     for i in (BOX,) + UI_MOUNTS:
         if html.count('id="%s"' % i) != 1:
@@ -1363,7 +1367,7 @@ def build(dev_text, page_text, logo_bytes, scrub, spec=None):
     html = ("<!doctype html>\n<!-- %s · 시안 sha256 %s -->\n<html lang=\"ko\">\n<head>\n<meta charset=\"utf-8\">\n"
             "<meta name=\"viewport\" content=\"%s\">\n<meta name=\"referrer\" content=\"no-referrer\">\n"
             "<meta name=\"color-scheme\" content=\"light dark\">\n<title>Hermes 가상 기기</title>\n<link rel=\"icon\" href=\"data:,\">\n"
-            "%s\n%s\n</head>\n<body>\n<p id=\"locked\" hidden>%s</p>\n%s\n</body>\n</html>\n"
+            + "\n".join(HOME_APP) + "\n%s\n%s\n</head>\n<body>\n<p id=\"locked\" hidden>%s</p>\n%s\n</body>\n</html>\n"
             ) % (MADE, sha, vp, "\n".join(STYLES), "\n".join(SCRIPTS), LOCKED, markup)
     files = {"device.html": html,
              "device.js": "// %s · 시안 sha256 %s\n%s" % (MADE, sha, js),

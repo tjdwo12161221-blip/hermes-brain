@@ -1,0 +1,275 @@
+"""폰 알림 (1.4.12, 웹 푸시): 홈 화면에 추가한 가상 기기 화면이 「알림 켜기」 를 누르면 구독을 받아 두고,
+기기에 보이는 세션이 질문 · 멈춤 · 끝으로 바뀌면 그 구독으로 짧은 글 하나를 보냄. 알림 소리 · 진동은 폰이 냄.
+
+구독 = 브라우저가 준 {endpoint, keys: {p256dh, auth}} (자료 폴더 push_subs.json, SUB_MAX 개까지).
+보내는 곳 = 구독 endpoint 뿐이고, 그것도 이름난 푸시 서버 (애플 · 구글 · 모질라 · MS) 만 받음.
+글 암호 = RFC 8291 (aes128gcm), 보낸 이 증명 = VAPID (RFC 8292, ES256). 키 = 자료 폴더 push_key.pem (만든 뒤 그대로).
+기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 끝은 안 보냄.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import ssl
+import struct
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from .agents.runner import one_line
+from .config import write_atomic
+
+log = logging.getLogger("hermes.push")
+SUB_MAX = 5
+END_N = 1024                                            # endpoint 글자 수 상한
+HOSTS = ("web.push.apple.com", "fcm.googleapis.com", "updates.push.services.mozilla.com")
+HOST_ENDS = (".push.apple.com", ".notify.windows.com")
+SUBJECT = "https://github.com/tjdwo12161221-blip/hermes-brain"   # VAPID sub (애플은 https · mailto 만 받음)
+TTL = 6 * 3600                                          # 폰이 꺼져 있으면 푸시 서버가 들고 있는 시간
+EVERY = 5                                               # 상태 보는 간격 (초)
+REPEAT_S = 600                                          # 같은 세션 · 같은 상태는 10 분 안에 다시 안 보냄
+TITLE_N, BODY_N = 40, 110
+HEAD = {"question": "질문", "stalled": "멈춤", "done": "끝"}
+SUM_HEAD = ("▸ 요약:", "▸ 요약 :", "▸ 요약：")
+TEST = {"t": "Hermes", "b": "시험 알림이에요. 이게 보이면 폰 알림이 됩니다.", "sid": "test"}
+
+
+def b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+
+def unb64u(s):
+    s = str(s or "").strip()
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _hkdf(salt, ikm, info, n):
+    prk = hmac.new(salt, ikm, hashlib.sha256).digest()
+    return hmac.new(prk, info + b"\x01", hashlib.sha256).digest()[:n]
+
+
+def _raw(pub):
+    return pub.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+
+
+def encrypt(data, ua_public, auth, as_key=None, salt=None):
+    """RFC 8291 글 하나 (레코드 하나, 크기 4096). ua_public = 65 바이트, auth = 16 바이트."""
+    as_key = as_key or ec.generate_private_key(ec.SECP256R1())
+    salt = salt or os.urandom(16)
+    ua = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua_public)
+    as_pub = _raw(as_key.public_key())
+    shared = as_key.exchange(ec.ECDH(), ua)
+    ikm = _hkdf(auth, shared, b"WebPush: info\x00" + ua_public + as_pub, 32)
+    cek = _hkdf(salt, ikm, b"Content-Encoding: aes128gcm\x00", 16)
+    nonce = _hkdf(salt, ikm, b"Content-Encoding: nonce\x00", 12)
+    body = AESGCM(cek).encrypt(nonce, data + b"\x02", None)
+    return salt + struct.pack(">IB", 4096, len(as_pub)) + as_pub + body
+
+
+def vapid(endpoint, key, now):
+    """Authorization 머리 (VAPID t= · k=)."""
+    u = urllib.parse.urlsplit(endpoint)
+    head = b64u(json.dumps({"typ": "JWT", "alg": "ES256"}, separators=(",", ":")).encode())
+    claims = b64u(json.dumps({"aud": "%s://%s" % (u.scheme, u.netloc), "exp": int(now) + 12 * 3600, "sub": SUBJECT},
+                             separators=(",", ":")).encode())
+    r, s = decode_dss_signature(key.sign((head + "." + claims).encode("ascii"), ec.ECDSA(hashes.SHA256())))
+    sig = b64u(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+    return "vapid t=%s.%s.%s, k=%s" % (head, claims, sig, b64u(_raw(key.public_key())))
+
+
+def host_ok(endpoint):
+    u = urllib.parse.urlsplit(str(endpoint or ""))
+    h = (u.hostname or "").lower()
+    return u.scheme == "https" and not u.username and (h in HOSTS or h.endswith(HOST_ENDS))
+
+
+def clean_sub(d):
+    """브라우저 구독 → {endpoint, p256dh, auth} 또는 None (모양 · 곳이 이상함)."""
+    if not isinstance(d, dict):
+        return None
+    end, keys = d.get("endpoint"), d.get("keys")
+    if not isinstance(end, str) or not 0 < len(end) <= END_N or not host_ok(end) or not isinstance(keys, dict):
+        return None
+    try:
+        p, a = unb64u(keys.get("p256dh")), unb64u(keys.get("auth"))
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), p)
+    except Exception:
+        return None
+    if len(p) != 65 or len(a) != 16:
+        return None
+    return {"endpoint": end, "p256dh": b64u(p), "auth": b64u(a)}
+
+
+_CTX = []
+
+
+def _ctx():
+    """윈도우 자체 인증서 검증 (truststore). 파이썬 기본 검증은 윈도우가 아직 안 받아 둔 뿌리 인증서를 몰라서
+    애플 푸시 서버 (COMODO ECC 뿌리) 에 「인증서 확인 실패」 로 못 붙음 (12/19 이 PC 에서 확인)."""
+    if not _CTX:
+        try:
+            import truststore
+            _CTX.append(truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+        except Exception:
+            _CTX.append(ssl.create_default_context())
+    return _CTX[0]
+
+
+def _post(url, body, headers, timeout=15):
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ctx()) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def _summary(text):
+    t = str(text or "").strip()
+    for h in SUM_HEAD:
+        if t.startswith(h):
+            return t[len(h):].strip()
+    return t
+
+
+class Push:
+    def __init__(self, brain, data, clock=time.time, post=_post):
+        self.brain, self.clock, self.post = brain, clock, post
+        self.kp, self.sp = data / "push_key.pem", data / "push_subs.json"
+        self._lk = threading.Lock()
+        self._key = None
+        self._prev = None                               # 세션 id -> (상태, 물음 id), 처음 한 번은 보기만
+        self._sent = {}                                 # (id, 상태, 물음 id) -> 보낸 시각
+
+    # ---- 키 · 구독 ----
+    def key(self):
+        with self._lk:
+            if self._key is None:
+                if self.kp.exists():
+                    self._key = serialization.load_pem_private_key(self.kp.read_bytes(), None)
+                else:
+                    self._key = ec.generate_private_key(ec.SECP256R1())
+                    write_atomic(self.kp, self._key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                                  serialization.NoEncryption()).decode("ascii"))
+                    log.info("폰 알림 키를 만들었어요")
+            return self._key
+
+    def public(self):
+        return b64u(_raw(self.key().public_key()))
+
+    def subs(self):
+        try:
+            d = json.loads(self.sp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [s for s in d if clean_sub({"endpoint": s.get("endpoint"), "keys": s})] if isinstance(d, list) else []
+
+    def _save(self, subs):
+        write_atomic(self.sp, json.dumps(subs[-SUB_MAX:], ensure_ascii=False, indent=1))
+
+    def add(self, d):
+        s = clean_sub(d)
+        if not s:
+            return "구독 모양이 이상하거나 모르는 푸시 서버예요"
+        with self._lk:
+            subs = [x for x in self.subs() if x["endpoint"] != s["endpoint"]] + [dict(s, at=int(self.clock()))]
+            self._save(subs)
+        log.info("폰 알림 구독 %s", urllib.parse.urlsplit(s["endpoint"]).hostname)
+        return None
+
+    def remove(self, endpoint):
+        with self._lk:
+            subs = self.subs()
+            left = [x for x in subs if x["endpoint"] != endpoint]
+            if len(left) != len(subs):
+                self._save(left)
+            return len(subs) - len(left)
+
+    # ---- 보내기 ----
+    def send(self, sub, obj):
+        """구독 하나에 글 하나 → 푸시 서버 응답 코드 (0 = 못 붙음). 없어진 구독 (404 · 410) 은 버림."""
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        try:
+            body = encrypt(data, unb64u(sub["p256dh"]), unb64u(sub["auth"]))
+            code = self.post(sub["endpoint"], body, {
+                "Authorization": vapid(sub["endpoint"], self.key(), self.clock()), "TTL": str(TTL),
+                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "high"})
+        except OSError as e:
+            log.warning("폰 알림 못 보냄: %s", type(e).__name__)
+            return 0
+        if code in (404, 410):
+            self.remove(sub["endpoint"])
+            log.info("폰 알림 구독이 없어져서 버렸어요 (%d)", code)
+        elif not 200 <= code < 300:
+            log.warning("폰 알림 푸시 서버 답 %d", code)
+        return code
+
+    def test(self):
+        return [{"host": urllib.parse.urlsplit(s["endpoint"]).hostname, "code": self.send(s, TEST)} for s in self.subs()]
+
+    # ---- 상태 보기 ----
+    def events(self, rows):
+        """지난번과 비교해 알릴 세션 줄들 (기기 가상 화면 alertFor 와 같은 기준: 질문 · 멈춤 · 끝으로 바뀐 것)."""
+        now, cur, out = self.clock(), {}, []
+        for r in rows:
+            sid = r.get("id")
+            if not isinstance(sid, str):
+                continue
+            st, rid = r.get("state"), (r.get("req") or {}).get("id") if r.get("state") == "question" else None
+            cur[sid] = (st, rid)
+            was = (self._prev or {}).get(sid)
+            if self._prev is None or was is None or was == (st, rid) or st not in HEAD:
+                continue
+            k = (sid, st, rid)
+            if now - self._sent.get(k, -1e9) < REPEAT_S:
+                continue
+            self._sent[k] = now
+            out.append(r)
+        self._prev = cur
+        self._sent = {k: t for k, t in self._sent.items() if now - t < REPEAT_S}
+        return out
+
+    def line(self, r):
+        st, req = r.get("state"), r.get("req") or {}
+        if st == "question":
+            qs = req.get("questions") or []
+            q = qs[0].get("q") if qs and isinstance(qs[0], dict) else ""
+            text = q or req.get("tool") or r.get("note") or "답을 기다려요"
+        else:
+            text = _summary(r.get("note")) or ("다 됐어요" if st == "done" else "멈췄어요")
+        title = (getattr(self.brain, "full", None) or {}).get(r["id"]) or r.get("title") or "Hermes"
+        return {"t": one_line(title, TITLE_N), "b": HEAD[st] + " · " + one_line(text, BODY_N), "sid": r["id"]}
+
+    def tick(self):
+        subs = self.subs()
+        if not subs:
+            self._prev = None                           # 구독이 생기면 그때 상태부터 봄 (옛 변화를 몰아 보내지 않게)
+            return 0
+        rows = self.brain.state().get("sessions") or []
+        found = self.events(rows)
+        mode = (self.brain.settings() or {}).get("alerts")
+        n = 0
+        for r in found:
+            if mode == "off" or (mode == "important" and r.get("state") == "done"):
+                continue
+            obj = self.line(r)
+            for s in subs:
+                self.send(s, obj)
+            n += 1
+        return n
+
+    def loop(self, stop_ev):
+        while not stop_ev.wait(EVERY):
+            try:
+                self.tick()
+            except Exception:
+                log.exception("폰 알림 상태 보기 실패")
