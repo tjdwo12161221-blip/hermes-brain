@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MicIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, XIcon } from "lucide-react"
+import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MessageSquareTextIcon, MicIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, Trash2Icon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,13 +9,13 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
-import { api, errText } from "./api"
+import { api, call, errText } from "./api"
 import { Confirm, QrImage, QrTimer, SHEET_CLS, SWITCH_HIT, useQr, useSheetSide } from "./bits"
 import { useBrain } from "./brain"
 import { ago, size } from "./format"
 import type { QrData } from "./types"
 
-type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "key" | null
+type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "phr" | "key" | null
 
 /** 아래 작은 카드: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 · 게임 롬 · 웹앱 열쇠 (누르면 시트) */
 export function More() {
@@ -46,6 +46,7 @@ export function More() {
     },
     { k: "stt", icon: <MicIcon />, title: "받아쓰기", sub: !S?.stt ? "" : S.stt.key ? STT_SHORT[S.stt.key] : <Bad>키 없음</Bad> },
     { k: "games", icon: <Gamepad2Icon />, title: "게임 롬", sub: !S?.games ? "" : S.games.n ? "롬 " + S.games.n + " 개" : "롬 없음" },
+    { k: "phr", icon: <MessageSquareTextIcon />, title: "자주 쓰는 말", sub: "기기 세션 화면에서 골라 보냄" },
     { k: "key", icon: <KeyRoundIcon />, title: "웹앱 열쇠", sub: "다시 켜도 그대로" },
   ]
   // 뇌가 아직 안 주는 칸 (받아쓰기 · 게임 롬) 은 숨김. 읽기 전에는 자리만 (카드 수가 안 바뀌게)
@@ -75,6 +76,7 @@ export function More() {
           {open === "ver" && <VerPane />}
           {open === "stt" && <SttPane />}
           {open === "games" && <GamesPane />}
+          {open === "phr" && <PhrasesPane />}
           {open === "key" && <KeyPane />}
           <SheetClose render={<Button variant="ghost" size="icon" className="absolute top-2 right-2 size-11" />}>
             <XIcon />
@@ -539,6 +541,94 @@ function GamesPane() {
         </Button>
       </Group>
       {opened && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">PC 에 탐색기로 열었어요</p>}
+    </>
+  )
+}
+
+// ---- 자주 쓰는 말 (1.4.25) ----
+
+type Phrase = { t: string; mine: boolean }
+type PhraseRes = { ok: boolean; items?: Phrase[]; busy?: boolean; error?: string }
+const PHRASE_N = 80
+
+function PhrasesPane() {
+  const { flash } = useBrain()
+  const [items, setItems] = useState<Phrase[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [text, setText] = useState("")
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    let t = 0
+    async function read() {
+      try {
+        const j = await call<PhraseRes>("/api/phrases")
+        if (!alive) return
+        setItems(j.items || [])
+        setBusy(!!j.busy)
+        if (j.busy) t = window.setTimeout(read, 2500)
+      } catch (e) {
+        if (alive) flash(errText(e))
+      }
+    }
+    read()
+    return () => {
+      alive = false
+      window.clearTimeout(t)
+    }
+  }, [flash])
+
+  async function edit(body: { add?: string; del?: string }) {
+    setSaving(true)
+    try {
+      const j = await call<PhraseRes>("/api/phrases", body)
+      setItems(j.items || [])
+      if (body.add) setText("")
+    } catch (e) {
+      flash(errText(e))
+    }
+    setSaving(false)
+  }
+
+  const t = text.trim()
+  return (
+    <>
+      <Head title="자주 쓰는 말" desc="기기 세션 화면 맨 아래 「자주 쓰는 말 ›」 에 떠요. 추천은 내가 여러 번 보낸 말에서 골라요" />
+      <form
+        className="mx-4 mb-4 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (t) edit({ add: t })
+        }}
+      >
+        <Input value={text} maxLength={PHRASE_N} onChange={(e) => setText(e.target.value)} placeholder="예: 커밋하고 업데이트까지 해" aria-label="더할 말" />
+        <Button type="submit" disabled={!t} isLoading={saving} className="shrink-0 gap-1">
+          <PlusIcon />
+          더하기
+        </Button>
+      </form>
+      <Group>
+        {items === null ? (
+          <Quiet>읽는 중…</Quiet>
+        ) : !items.length ? (
+          <Quiet>{busy ? "추천을 고르는 중…" : "아직 없어요"}</Quiet>
+        ) : (
+          items.map((x) => (
+            <Row
+              key={x.t}
+              title={x.t}
+              sub={x.mine ? undefined : "추천"}
+              right={
+                <Button variant="ghost" size="icon" className="size-10" disabled={saving} onClick={() => edit({ del: x.t })} aria-label={(x.mine ? "빼기: " : "추천 숨기기: ") + x.t}>
+                  <Trash2Icon />
+                </Button>
+              }
+            />
+          ))
+        )}
+      </Group>
+      {busy && !!items?.length && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">추천을 더 고르는 중…</p>}
     </>
   )
 }

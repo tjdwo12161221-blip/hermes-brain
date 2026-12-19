@@ -855,4 +855,27 @@ body.locked > :not(#locked) { display: none !important }
 .mv.cap .cl.wait { text-align: center; margin-bottom: 40%; font-size: 26px }
 .mv.cap .s { font-size: 17px; text-align: center }
 #scr.light .mv.cap .cl.new { color: #000 } #scr.light .mv.cap .cl { color: #6c6c70 }
+/* 1.4.25: 충전 중 상태판 · 발표 리모컨 · 별 칸 아이콘 */
+#scr .board { position: absolute; inset: 0; z-index: 5; background: #000; color: #fff; padding: 30px 26px 22px; display: flex; flex-direction: column; gap: 8px }
+#scr .board .bclock { font-size: 104px; font-weight: 700; line-height: 1; letter-spacing: -3px; font-variant-numeric: tabular-nums }
+#scr .board .bdate { font-size: 22px; color: #8e8e93 }
+#scr .board .bbat { position: absolute; right: 24px; top: 22px; font-size: 18px; color: #30d158 }
+#scr .board .bcnt { display: flex; gap: 8px; margin-top: 14px }
+#scr .board .bc { flex: 1; border-radius: 14px; background: #1c1c1e; padding: 8px 4px 9px; text-align: center }
+#scr .board .bc b { display: block; font-size: 36px; line-height: 1.1 } #scr .board .bc span { font-size: 15px; color: #8e8e93 }
+#scr .board .bc.q b { color: #ff453a } #scr .board .bc.w b { color: #0a84ff } #scr .board .bc.s b { color: #ff9f0a } #scr .board .bc.d b { color: #30d158 }
+#scr .board .brows { display: flex; flex-direction: column; gap: 9px; margin-top: 12px; min-height: 0; overflow: hidden }
+#scr .board .brow { display: flex; align-items: center; gap: 10px; font-size: 21px; white-space: nowrap; overflow: hidden }
+#scr .board .brow span { overflow: hidden; text-overflow: ellipsis } #scr .board .brow.none { color: #636366 }
+#scr .board .brow i { width: 11px; height: 11px; border-radius: 50%; flex: none; background: #636366 }
+#scr .board .brow.question i { background: #ff453a } #scr .board .brow.working i { background: #0a84ff } #scr .board .brow.stalled i { background: #ff9f0a } #scr .board .brow.done i { background: #30d158 }
+#scr .board .bhint { margin-top: auto; font-size: 15px; color: #636366 }
+#scr .ptv { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; text-align: center; padding: 0 18px }
+#scr .ptv .ptt { font-size: 26px; font-weight: 700 }
+#scr .ptv .ptk { display: flex; gap: 14px }
+#scr .ptv .ptk div { width: 132px; height: 132px; border-radius: 24px; background: #2c2c2e; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 20px; transition: background .12s }
+#scr .ptv .ptk div b { font-size: 58px; line-height: 1 } #scr .ptv .ptk div.on { background: #0a84ff; color: #fff }
+#scr.light .ptv .ptk div { background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0,0,0,.14) } #scr.light .ptv .ptk div.on { background: #0a84ff; color: #fff }
+#scr .ptv .ptn { font-size: 17px; color: #8e8e93; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #scr .ptv .ptn.pte { color: #ff3b30; white-space: normal }
+#scr[data-app="star"] .view .sic.pt { background: linear-gradient(#ffb340, #ff8a00) } #scr[data-app="star"] .view .sic.brd { background: linear-gradient(#3a3a3c, #1c1c1e) }
 }

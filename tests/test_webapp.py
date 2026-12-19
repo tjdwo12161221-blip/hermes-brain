@@ -501,7 +501,7 @@ def test_open_sets_cookie_and_redirects(app, caplog):
     caplog.set_level(logging.DEBUG)
     code, h, raw = app.call("GET", "/open?k=" + WEB_KEY, cookie=None, xweb=None, origin=None)
     assert code == 303 and h["Location"] == "/" and raw == b""
-    assert h["Set-Cookie"] == "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (app.port, WEB_KEY)
+    assert h["Set-Cookie"] == "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d" % (app.port, WEB_KEY, webapp.COOKIE_S)
     assert h["Cache-Control"] == "no-store" and h["Referrer-Policy"] == "no-referrer"
     cookie = h["Set-Cookie"].split(";")[0]
     assert app.call("GET", "/api/web/state", cookie=cookie)[0] == 200

@@ -27,7 +27,7 @@ import webbrowser
 from pathlib import Path
 
 from . import (__version__, accounts, appask, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update, viewer,
-               webapp, webpush, winjob, winsetup)
+               phrases, pckey, webapp, webpush, winjob, winsetup)
 from .agents import pc_hook
 from .agents.claude_code import ClaudeCodeAgent
 from .agents.echo import EchoAgent
@@ -146,6 +146,9 @@ def start(cfg, host=None, port=None):
             extra=lambda: [a.claude_dir() for a in brain.agents.values() if hasattr(a, "claude_dir")]),
         push=push)
     brain.devapps = loc.web.apps                       # 실물 기기 문도 같은 기기 앱 길 (1.4.23)
+    brain.phrases = phrases.Phrases(cfg, lambda: [(a.claude_dir(), a.work) for a in list(brain.agents.values())
+                                                  if hasattr(a, "claude_dir")])   # 자주 쓰는 말 (1.4.25)
+    brain.pc_key = pckey.press                          # 발표 리모컨 (1.4.25)
     try:
         loc.web.apps.boot()                            # 처리 중에 꺼진 녹음 카드 · 남은 회의 조각
     except Exception:

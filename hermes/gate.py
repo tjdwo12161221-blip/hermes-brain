@@ -3,6 +3,7 @@
 
 1 차 주소: GET /api/settings · /api/state · /api/session
            POST /api/answer · /api/tell · /api/new · /api/stop · /api/settings · /api/bell (1.4.23 끝나면 알림)
+           GET · POST /api/phrases (1.4.25 자주 쓰는 말) · POST /api/pc/key (1.4.25 발표 리모컨 다음 · 이전)
 1.4 주소: GET /api/view · /api/view/page (답 속 PDF · HTML · 그림 → 쪽 JPEG, viewer.py).
 3 차 주소: GET /dev/fw/info · /dev/fw/bin (펌웨어 새 판) · POST /dev/crash (고장 기록) — 관제탑 기기 입구와 같은 계약 (devfw.py).
 1.4.23: 기기 앱 길 = 가상 기기와 같은 devapps (brain.devapps) — /api/voice · /api/photo · /api/meet/* (자막 live 포함) ·
@@ -43,8 +44,8 @@ DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버�
 BUSY_MAX = 16                      # 동시에 처리하는 요청 수
 CONN_MAX = 32                      # 동시에 잡고 있는 연결 수 (넘치면 그 연결만 바로 닫음)
 IP_CONN_MAX = 8                    # 주소 하나가 동시에 잡는 연결 수 (인증 전에 한 주소가 다 채우지 못하게)
-API_GET = ("/api/settings", "/api/state", "/api/session", "/api/view", "/api/view/page")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
-API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings", "/api/bell")
+API_GET = ("/api/settings", "/api/state", "/api/session", "/api/view", "/api/view/page", "/api/phrases")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
+API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings", "/api/bell", "/api/phrases", "/api/pc/key")
 BAD = 400, {"ok": False, "error": "요청 모양이 이상해요"}
 OOPS = 500, {"ok": False, "error": "뇌 오류"}
 
@@ -105,6 +106,9 @@ def api_get(brain, path, q):
         return v.open(sid, q.get("path", ""), q.get("fit") == "phone")
     if path == "/api/view/page" and v:
         return v.page(*viewer.query_page(q))          # 200 = JPEG bytes
+    ph = getattr(brain, "phrases", None)
+    if path == "/api/phrases" and ph:                  # 자주 쓰는 말 (1.4.25)
+        return 200, ph.get()
     return 404, {}
 
 
@@ -131,6 +135,14 @@ def api_post(brain, path, d):
             raise ValueError("id 모양")
         err = brain.set_bell(sid, bool(d.get("on")))
         return (400 if err else 200), {"ok": not err, "error": err}
+    ph = getattr(brain, "phrases", None)
+    if path == "/api/phrases" and ph:                  # 자주 쓰는 말 더하기 · 빼기 (1.4.25)
+        err = ph.edit(d)
+        return (400, {"ok": False, "error": err}) if err else (200, ph.get())
+    key = getattr(brain, "pc_key", None)
+    if path == "/api/pc/key" and key:                  # 발표 리모컨 (1.4.25): 다음 · 이전 쪽만
+        err, app = key(str(d.get("key") or ""))
+        return (409 if err else 200), {"ok": not err, "app": app, "error": err}
     return 404, {}
 
 

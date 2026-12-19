@@ -58,6 +58,8 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `POST /api/stop` `{id}` | 멈추기 |
 | `POST /api/answer` | 허락 · 객관식 답 (같은 PC 에서 온 답은 403). 파일 고치는 허락 물음엔 `what` = 바뀔 내용 줄 |
 | `POST /api/bell` `{id, on}` | 끝나면 알림 켜기 · 끄기. 켠 세션 줄엔 `bell`, 끝나면 `/api/state` 의 `rang` {at, id, title, text} |
+| `GET /api/phrases` · `POST /api/phrases` `{add}` · `{del}` | 자주 쓰는 말 (1.4.25) `{ok, items: [{t, mine}], busy}`. 내 말 먼저 · 추천 = 최근 세션에서 두 번 넘게 보낸 짧은 말. 추천을 빼면 숨김 |
+| `POST /api/pc/key` `{key: next \| prev}` | 발표 리모컨 (1.4.25): PC 맨 앞 창에 PageDown · PageUp 하나. `{ok, app (앞 창 이름 40 자), error}` · 잠김 = 409 |
 | `POST /api/voice` · `/api/photo` · `/api/meet/start` · `chunk` · `stop` · `GET /api/meet/live?id=&n=` | 말하기 · 사진 · 회의 녹음 · 실시간 자막 (`devapps.py`) |
 | `GET /api/rec` · `POST /api/rec` · `GET /api/games*` | 녹음 카드 · 게임 롬 · 세이브 |
 | `GET /api/view?sid=&path=` · `GET /api/view/page` | 답 속 파일 열기 · 쪽 JPEG |

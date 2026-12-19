@@ -81,6 +81,7 @@ DEV_FILES = frozenset(("/device", "/web/device.js", "/web/device.css", "/web/dev
 VDEV = "가상 기기"
 PC_GET, PC_POST = "/api/pc/sessions", "/api/pc/pick"   # 가상 기기 옆 칸만: PC 세션 목록 · 기기에 보이기 (기기 문엔 없음)
 PUSH_GET, PUSH_POST = "/api/push", ("/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin")   # 가상 기기만: 폰 알림 (1.4.12)
+COOKIE_S = 400 * 86400                         # 로그인 쿠키 400 일 (1.4.25): 홈 화면 앱을 껐다 켜도 숫자 다시 안 물음
 PIN_S, PIN_MAX, PIN_BAD_MAX = 180, 3, 5   # 홈 화면 앱 로그인 숫자 (8 자리): 3 분 · 한 번에 3 개 · 5 번 틀리면 다 버림
 VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST + (PC_GET, PC_POST, PUSH_GET) + PUSH_POST) | devapps.PATHS
 LOOPBACK = ("127.0.0.1", "::1")
@@ -578,7 +579,7 @@ class Web:
             self.key = k.encode("utf-8")
             self._codes, self._pins = {}, {}              # 폰 QR 코드 · 앱 로그인 숫자도 버림
         log.info("웹 키를 새로 만들었어요")
-        cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (port, k)
+        cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d" % (port, k, COOKIE_S)
         return self.send(h, 200, json.dumps({"ok": True}).encode("utf-8"), "application/json; charset=utf-8",
                          (("Set-Cookie", cookie),))
 
@@ -659,7 +660,7 @@ class Web:
                 if to == "/device":                    # 홈 화면 앱 잠금 화면에서 넣은 숫자 → 잠금 화면으로 (틀림 표시)
                     return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", "/device?pin=bad"),))
                 return self.out(h, 403, {"error": LOCKED})
-            cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (port, self.key.decode())
+            cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d" % (port, self.key.decode(), COOKIE_S)
             return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", to), ("Set-Cookie", cookie)))
         dev = path in VDEV_PATHS                       # 가상 기기 = 기기 약속과 같은 주소
         if not dev and not path.startswith("/api/web/"):
