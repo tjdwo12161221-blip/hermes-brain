@@ -30,9 +30,20 @@ try {
     }
     return $null
   }
+  # The app keeps the question card at the end of the transcript; if the window shows an older part of the
+  # chat the card is off-screen, so scroll it into view before looking for it as a shown element.
+  function Reveal([string]$q) {
+    foreach ($e in (Els)) {
+      if ((Kind $e) -eq "ControlType.Group" -and -not (Shown $e) -and (Norm $e.Current.Name).StartsWith($q)) {
+        try { $e.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch {}
+        Start-Sleep -Milliseconds 600
+        return
+      }
+    }
+  }
   function WaitQ([string]$q, [double]$s) {
     $end = (Get-Date).AddSeconds($s)
-    do { $g = FindQ $q; if ($g) { return $g }; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $end)
+    do { $g = FindQ $q; if ($g) { return $g }; Reveal $q; Start-Sleep -Milliseconds 250 } while ((Get-Date) -lt $end)
     return $null
   }
   function GoneQ([string]$q, [double]$s) {
@@ -74,6 +85,7 @@ try {
   $qs = @($job.qs)
   $first = Norm $qs[0].q
   $last = Norm $qs[$qs.Count - 1].q
+  if (-not (FindQ $first)) { Reveal $first }
   if (-not (FindQ $first)) {
     if ($job.url) { Start-Process $job.url }
     if (-not (WaitQ $first ([double]$job.wait))) { "ERR noq"; exit 1 }
