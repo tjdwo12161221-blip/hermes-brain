@@ -36,6 +36,7 @@ SKIP_PROMPT = ("<command-name>", "<command-message>", "<local-command", "<task-n
 NO_TITLE = ("New session", "새 세션")
 END_SUB = ("stop_hook_summary", "turn_duration")
 ASK_TOOL = "AskUserQuestion"
+SEND_TOOL = "SendUserFile"      # 1.4.20 데스크톱 앱이 사용자에게 보낸 파일 (그림 · PDF …) = 그 차례 파일 줄
 APP_ENTRY = "claude-desktop"   # PC 클로드 데스크톱 앱에서 쓴 줄 (앱 질문 창 = 기기에서 대신 누를 수 있음)
 
 _lk = threading.Lock()
@@ -235,6 +236,19 @@ class _Think(str):
     아직 일하는 마지막 차례에만 남김 → 끝난 차례는 지금처럼 「글」 칸 답만."""
 
 
+def _sent_files(turn, files, cwd):
+    """SendUserFile 의 files (절대 또는 폴더 기준 경로) → 차례의 "files" (전체 경로, 겹침 없이)."""
+    got = turn.setdefault("files", [])
+    for f in files if isinstance(files, list) else ():
+        f = str(f or "").strip() if isinstance(f, str) else ""
+        if not f:
+            continue
+        if not os.path.isabs(f) and isinstance(cwd, str) and cwd:
+            f = os.path.normpath(os.path.join(cwd, f))
+        if f not in got:
+            got.append(f)
+
+
 def _scan(recs):
     """줄들 (오래된 것 먼저) → 차례 [{"me", "items": [글]}] · 차례 중인가 · 제목들 · 폴더들 (나온 순) · 마지막 말 사본."""
     turns, opened, start, cwds = [], False, None, []
@@ -290,6 +304,8 @@ def _scan(recs):
                     opened = True
                     if b.get("name") == ASK_TOOL and b.get("id"):
                         asks.add(str(b["id"]))
+                    if b.get("name") == SEND_TOOL and isinstance(b.get("input"), dict):
+                        _sent_files(turns[-1], b["input"].get("files"), r.get("cwd"))
                     if b.get("name") == ASK_TOOL and r.get("entrypoint") == APP_ENTRY and b.get("id"):
                         q = (b.get("input") or {}).get("questions") if isinstance(b.get("input"), dict) else None
                         pend = {"tid": str(b["id"]), "questions": q} if isinstance(q, list) and q else None
@@ -439,8 +455,10 @@ def _feed(path, n):
     for i, t in enumerate(reversed(turns)):                  # 최근 차례가 맨 앞
         done = i > 0 or not sc["open"]
         k = len(t["items"])
-        feed.append({"me": t["me"], "me_imgs": [],
-                     "items": [{"t": x, "final": done and j == k - 1} for j, x in enumerate(t["items"])]})
+        e = {"me": t["me"], "me_imgs": [], "items": [{"t": x, "final": done and j == k - 1} for j, x in enumerate(t["items"])]}
+        if t.get("files"):                                   # 1.4.20 앱이 보낸 파일 (있을 때만 · 옛 모양 그대로)
+            e["files"] = t["files"]
+        feed.append(e)
     return clean_text({"id": path.stem, "feed": feed, "more": found > n or pos > 0})
 
 

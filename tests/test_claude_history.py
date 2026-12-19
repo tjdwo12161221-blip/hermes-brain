@@ -310,3 +310,17 @@ def test_feed_question_pick_becomes_my_line(tmp_path):
     feed = list(reversed(ch.feed(p, 20)["feed"]))
     assert [t["me"] for t in feed] == ["브로셔 만들어", "↳ 고른 답 · 한국어판, 러시아어판"]
     assert [x["t"] for x in feed[1]["items"]] == ["두 판 만들게요"]
+
+
+def test_feed_sent_files_show_while_question_waits(tmp_path):
+    # 1.4.20: 데스크톱 앱 SendUserFile 로 보낸 그림 = 그 차례 "files" (질문 기다리는 동안에도), 폴더 기준 경로는 전체로
+    send = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "s1", "name": "SendUserFile", "input": {"files": ["C:\\out\\비교.png", "sub\\표.pdf", "C:\\out\\비교.png"]}}]},
+        "cwd": "C:\\proj\\a", "timestamp": "2026-12-18T01:00:05.000Z"}
+    ask = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {"questions": [{"question": "판", "options": []}]}}]},
+        "cwd": "C:\\proj\\a", "timestamp": "2026-12-18T01:00:06.000Z"}
+    p = write(tmp_path, [U("그림 보내 줘"), send, R("s1"), ask])
+    t = ch.feed(p, 1)["feed"][0]
+    assert t["files"] == ["C:\\out\\비교.png", os.path.normpath("C:\\proj\\a\\sub\\표.pdf")]
+    assert ch.feed(write(tmp_path, [U("하나"), A("답")], sid=sid_n(2)), 1)["feed"][0].get("files") is None

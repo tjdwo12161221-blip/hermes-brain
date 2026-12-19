@@ -306,13 +306,14 @@ const MUSE = (() => {
       const raw = fin.map(x => x.t).join("\n\n");
       let a = plain(raw);
       if (nx || i < all.length - 1) a = a.replace(/^[ \t]*▸\s*다음\s*[:：][^\n]*\n?/gm, "").replace(/\s+$/, "");   // 아래 선택지와 같은 줄 · 지난 답의 다음 줄 → 숨김 (작은 화면)
+      a = a.replace(DOC_RX, p => p.split(/[\\/]/).pop());       // 1.4.20 본문 속 파일 경로 = 이름만 (작은 화면에 경로가 열 줄 가까이 됨 · 열기는 아래 파일 줄이 전체 경로로)
       const sm = [...a.matchAll(SUM_RE)].pop(), sum = sm ? sm[1].trim() : "";   // 「▸ 요약:」 줄 = 접힌 자리에 (답 글에선 뺌)
       if (sm) a = a.replace(SUM_RE, "").replace(/\n{3,}/g, "\n\n").trim();
-      return { me: plain(t.me), a, raw, sum, mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
+      return { me: plain(t.me), a, raw, sum, mid: mid.length ? plain(mid[mid.length - 1].t) : "", fl: Array.isArray(t.files) ? t.files : [] };   // fl = 1.4.20 앱이 보낸 파일
     });
   }
   function files(s) {
-    const L = turns(s), e = L[L.length - 1], F = e && e.raw ? docFiles(e.raw) : [], k = (s ? s.id : "") + "|" + F.map(f => f.path).join("|");
+    const L = turns(s), e = L[L.length - 1], F = e && (e.raw || e.fl.length) ? docFiles([e.raw].concat(e.fl).join("\n")) : [], k = (s ? s.id : "") + "|" + F.map(f => f.path).join("|");
     if (M.fkey !== k) { M.fkey = k; M.fsel = -1 }
     if (M.fsel >= F.length) M.fsel = F.length - 1;
     return F;

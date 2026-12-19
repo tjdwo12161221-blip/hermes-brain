@@ -8,11 +8,11 @@ export const FEED_N = 20                 // 처음 · 「이전 대화 더 보�
 const WORKING_MS = 5000
 
 type FeedItem = { t?: string; final?: boolean }
-type FeedTurn = { me?: string; items?: FeedItem[] }
+type FeedTurn = { me?: string; items?: FeedItem[]; files?: string[] }
 type Feed = { id?: string; feed?: FeedTurn[]; more?: boolean }
 
 /** 화면에 그릴 차례 하나: 내 말 · 끝난 답 · 답 원문 (파일 경로 찾기용) · 일하는 중 마지막 글 */
-export type Turn = { me: string; answer: string; raw: string; mid: string }
+export type Turn = { me: string; answer: string; raw: string; mid: string; files: string[] }   // files = 1.4.20 앱이 보낸 파일 (전체 경로)
 
 const plain = (t: unknown) =>
   String(t ?? "")
@@ -40,6 +40,7 @@ export function turnsOf(feed: Feed | null, tab: DeviceTab | null): Turn[] {
         answer: plain(raw),
         raw,
         mid: mid.length ? plain(mid[mid.length - 1].t) : "",
+        files: Array.isArray(t.files) ? t.files : [],
       }
     })
 }

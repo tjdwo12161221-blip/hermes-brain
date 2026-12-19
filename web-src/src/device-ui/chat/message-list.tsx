@@ -209,7 +209,7 @@ export function MessageList({
                   <span className="truncate">{t.mid}</span>
                 </p>
               ) : null}
-              {t.raw ? <FileList sid={sid} files={device()?.files(t.raw) ?? []} view={view} /> : null}
+              {t.raw || t.files.length ? <FileList sid={sid} files={device()?.files([t.raw, ...t.files].join("\n")) ?? []} view={view} /> : null}
             </MessageGroup>
           ))}
           {stalled && stalled !== "멈춤" ? <Say err>{stalled}</Say> : null}
