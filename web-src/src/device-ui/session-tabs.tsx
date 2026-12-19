@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react"
 import { PlusIcon } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
@@ -31,6 +32,17 @@ export function Logo({ kind }: { kind: string }) {
 }
 
 export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: boolean; onNew: (on: boolean) => void }) {
+  // 폰처럼 좁으면 탭이 몇 개만 보임 → 고른 탭이 바뀌면 그 탭을 화면 안으로 (탭 줄만 옆으로 밀림)
+  const list = useRef<HTMLDivElement>(null)
+  const cur = isNew || !snap.current ? "" : snap.current
+  useEffect(() => {
+    const el = list.current?.querySelector<HTMLElement>(`[data-sid="${CSS.escape(cur)}"]`)
+    const box = list.current
+    if (!el || !box) return
+    const l = el.offsetLeft - box.offsetLeft
+    if (l < box.scrollLeft || l + el.offsetWidth > box.scrollLeft + box.clientWidth)
+      box.scrollTo({ left: Math.max(0, l - 8), behavior: "smooth" })
+  }, [cur, snap.tabs.length])
   return (
     <div className="flex min-w-0 items-center gap-1">
       <Tabs
@@ -44,15 +56,16 @@ export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: b
         className="min-w-0 flex-1"
       >
         <TabsList
+          ref={list}
           aria-label="세션"
           activateOnFocus
           className="hd-noscroll h-auto w-full justify-start overflow-x-auto rounded-xl group-data-horizontal/tabs:h-auto"
         >
-          <TabsTrigger value={NEW} className="h-11 flex-none gap-1.5 px-3 md:h-8" data-sid="">
+          <TabsTrigger value={NEW} className="h-11 flex-none gap-1.5 px-3 md:h-8" data-sid="" aria-label="새 세션">
             <span className="flex size-4 items-center justify-center rounded-[23%] bg-primary text-primary-foreground">
               <PlusIcon className="size-3!" strokeWidth={3} />
             </span>
-            새 세션
+            <span className="max-md:sr-only">새 세션</span>
           </TabsTrigger>
           {snap.tabs.map((t) => {
             const dot = dotOf(t)
@@ -62,7 +75,7 @@ export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: b
                 key={t.id}
                 value={t.id}
                 title={t.acct ? `${t.title} · ${t.acct}` : t.title}
-                className="h-11 max-w-56 flex-none gap-1.5 px-3 md:h-8"
+                className="h-11 max-w-36 flex-none gap-1.5 px-2.5 md:h-8 md:max-w-56 md:px-3"
                 data-sid={t.id}
                 onClick={() => {
                   // 기기가 앱 칸이면 옆 칸은 마지막 세션이 이미 골라져 있음 → 같은 탭을 눌러도 기기를 그 칸으로
