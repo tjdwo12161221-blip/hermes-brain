@@ -1,8 +1,19 @@
 // tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 시안 sha256 8248d4a56e56
 "use strict";
-const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test"];
+const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin"];
 const fetchRaw = window.fetch.bind(window);
-function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (p) p.hidden = !on }
+function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (!p) return; p.hidden = !on; if (on && !p.querySelector(".pinf")) pinForm(p) }
+// 1.4.12 홈 화면 앱 = 사파리 쿠키를 안 이어받음 → 로그인된 화면 「알림」 의 일회용 숫자 8 자리를 여기 넣고 들어감
+function pinForm(p) {
+  const f = document.createElement("form"), i = document.createElement("input"), b = document.createElement("button"), t = document.createElement("small");
+  f.className = "pinf"; i.inputMode = "numeric"; i.autocomplete = "one-time-code"; i.maxLength = 9; i.placeholder = "로그인 숫자 8 자리";
+  b.type = "submit"; b.textContent = "들어가기";
+  const bad = /[?&]pin=bad/.test(location.search); if (bad) t.className = "bad";
+  t.textContent = bad ? "숫자가 틀렸거나 지났어요. 새로 받아 주세요" : "또는 로그인된 사파리 Hermes 화면 → 알림 → 「앱 로그인 숫자 받기」";
+  f.append(i, b, t);
+  f.addEventListener("submit", e => { e.preventDefault(); const k = i.value.replace(/\D/g, ""); if (k.length === 8) location.href = "/open?k=" + k + "&to=device" });
+  p.append(f);
+}
 window.fetch = function hermesFetch(url, opt) {
   const u = new URL(String(url), location.href);
   if (u.origin !== location.origin || !u.pathname.startsWith("/api/")) return fetchRaw(url, opt);

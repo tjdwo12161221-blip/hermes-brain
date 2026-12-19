@@ -39,7 +39,7 @@ BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/n
              "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec",
              "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
              "/api/pc/sessions", "/api/pc/pick",       # 이 둘 = 가상 기기 옆 칸만 (기기 문엔 없음)
-             "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test")   # 1.4.12 폰 알림 (가상 기기만, 머리 줄 「알림」)
+             "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin")   # 1.4.12 폰 알림 (가상 기기만, 머리 줄 「알림」)
 LOCKED = "터미널에서 hermes open 으로 여세요"
 LOGOS = ("claude", "gemini")
 # 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패. 뇌와의 연결 = 「뇌」, 그 밖 = PC
@@ -392,7 +392,18 @@ TAIL_EDITS = (
 SHIM = r'''
 const BRAIN_API = [@@API@@];
 const fetchRaw = window.fetch.bind(window);
-function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (p) p.hidden = !on }
+function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (!p) return; p.hidden = !on; if (on && !p.querySelector(".pinf")) pinForm(p) }
+// 1.4.12 홈 화면 앱 = 사파리 쿠키를 안 이어받음 → 로그인된 화면 「알림」 의 일회용 숫자 8 자리를 여기 넣고 들어감
+function pinForm(p) {
+  const f = document.createElement("form"), i = document.createElement("input"), b = document.createElement("button"), t = document.createElement("small");
+  f.className = "pinf"; i.inputMode = "numeric"; i.autocomplete = "one-time-code"; i.maxLength = 9; i.placeholder = "로그인 숫자 8 자리";
+  b.type = "submit"; b.textContent = "들어가기";
+  const bad = /[?&]pin=bad/.test(location.search); if (bad) t.className = "bad";
+  t.textContent = bad ? "숫자가 틀렸거나 지났어요. 새로 받아 주세요" : "또는 로그인된 사파리 Hermes 화면 → 알림 → 「앱 로그인 숫자 받기」";
+  f.append(i, b, t);
+  f.addEventListener("submit", e => { e.preventDefault(); const k = i.value.replace(/\D/g, ""); if (k.length === 8) location.href = "/open?k=" + k + "&to=device" });
+  p.append(f);
+}
 window.fetch = function hermesFetch(url, opt) {
   const u = new URL(String(url), location.href);
   if (u.origin !== location.origin || !u.pathname.startsWith("/api/")) return fetchRaw(url, opt);
@@ -1090,6 +1101,11 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 #locked { position: fixed; left: 0; right: 0; top: 45%; z-index: 9; margin: 0; padding: 0 16px; text-align: center; font-size: 17px; color: var(--foreground, #1d1d1f) }
 #locked[hidden] { display: none }
 body.locked > :not(#locked) { display: none !important }
+#locked .pinf { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px }
+#locked .pinf input { width: 10em; font-size: 22px; letter-spacing: 2px; text-align: center; padding: 8px 10px; border: 1px solid #c7c7cc; border-radius: 10px; background: #fff; color: #1d1d1f }
+#locked .pinf button { font-size: 17px; padding: 8px 18px; border: 0; border-radius: 10px; background: #0a84ff; color: #fff }
+#locked .pinf small { flex-basis: 100%; font-size: 13px; color: #6e6e73 }
+#locked .pinf small.bad { color: #d70015 }
 """
 # 위 전부 = 이 정본용 설정 (시험은 작은 가짜 정본에 맞춘 설정을 넘김)
 SPEC = {"drop": DROP, "drop_stmt": DROP_STMT, "drop_unit": DROP_UNIT, "between": ((HELP_A, HELP_B, HELP),) + DOSEND, "edits": JS_EDITS, "rx": RX_EDITS,

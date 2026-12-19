@@ -80,7 +80,8 @@ DEV_FILES = frozenset(("/device", "/web/device.js", "/web/device.css", "/web/dev
                        "/emu/mgba.js", "/emu/mgba.wasm"))
 VDEV = "가상 기기"
 PC_GET, PC_POST = "/api/pc/sessions", "/api/pc/pick"   # 가상 기기 옆 칸만: PC 세션 목록 · 기기에 보이기 (기기 문엔 없음)
-PUSH_GET, PUSH_POST = "/api/push", ("/api/push/sub", "/api/push/off", "/api/push/test")   # 가상 기기만: 폰 알림 (1.4.12)
+PUSH_GET, PUSH_POST = "/api/push", ("/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin")   # 가상 기기만: 폰 알림 (1.4.12)
+PIN_S, PIN_MAX, PIN_BAD_MAX = 180, 3, 5   # 홈 화면 앱 로그인 숫자 (8 자리): 3 분 · 한 번에 3 개 · 5 번 틀리면 다 버림
 VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST + (PC_GET, PC_POST, PUSH_GET) + PUSH_POST) | devapps.PATHS
 LOOPBACK = ("127.0.0.1", "::1")
 BODY_MAX = 64 * 1024
@@ -158,6 +159,7 @@ class Web:
         self._lk = threading.Lock()
         self._alk = threading.Lock()                   # 계정 더하기 · 빼기 하나씩
         self._codes = {}                               # 폰 코드 → 마감 (메모리에만)
+        self._pins, self._pin_bad = {}, 0              # 홈 화면 앱 로그인 숫자 → 마감 · 틀린 수 (메모리에만)
         self._doc, self._doc_busy = None, False        # (시각, 줄) · 지금 확인 중
         self._default = {
             "host": self._host, "port": lambda: int(cfg.get("gate_port")), "mdns": mdns.host_name,
@@ -502,6 +504,32 @@ class Web:
         n = self.push.remove(end) if self.push and isinstance(end, str) else 0
         return 200, {"ok": True, "removed": n}
 
+    def push_pin(self, d):
+        """홈 화면 앱 로그인 숫자 하나 (로그인된 화면만 부름). 앱 잠금 화면에 넣으면 /open 이 쿠키를 줌."""
+        now = self.clock()
+        with self._lk:
+            self._pins = {p: t for p, t in self._pins.items() if t > now}
+            while len(self._pins) >= PIN_MAX:
+                self._pins.pop(next(iter(self._pins)))
+            pin = "%08d" % secrets.randbelow(10 ** 8)
+            self._pins[pin] = now + PIN_S
+            self._pin_bad = 0
+        log.info("앱 로그인 숫자를 만들었어요")
+        return 200, {"ok": True, "pin": pin, "expires_s": PIN_S}
+
+    def pin_ok(self, k):
+        """8 자리 숫자가 살아 있으면 참 (한 번 쓰면 버림). 틀린 숫자가 PIN_BAD_MAX 번이면 살아 있는 숫자도 다 버림."""
+        if not re.fullmatch(r"[0-9]{8}", k or ""):
+            return False
+        with self._lk:
+            t = self._pins.pop(k, None)
+            if t is not None and t > self.clock():
+                return True
+            self._pin_bad += 1
+            if self._pin_bad >= PIN_BAD_MAX:
+                self._pins.clear()
+            return False
+
     def push_test(self, d):
         """켠 폰 모두에 시험 알림 → 푸시 서버 답 코드 (201 = 받음, 0 = 못 붙음)."""
         if not self.push or not self.push.subs():
@@ -548,7 +576,7 @@ class Web:
         write_atomic(data_dir() / "web.key", k)
         with self._lk:
             self.key = k.encode("utf-8")
-            self._codes = {}
+            self._codes, self._pins = {}, {}              # 폰 QR 코드 · 앱 로그인 숫자도 버림
         log.info("웹 키를 새로 만들었어요")
         cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (port, k)
         return self.send(h, 200, json.dumps({"ok": True}).encode("utf-8"), "application/json; charset=utf-8",
@@ -624,11 +652,15 @@ class Web:
         if path == "/open":                            # 키 → 쿠키, 주소창 · 기록에 키가 안 남게 / 로 넘김
             if method != "GET":
                 return self.out(h, 404, {})
-            k = urllib.parse.parse_qs(url.query).get("k", [""])[0]
-            if not (self.key_ok(k) or self.code_ok(k)):     # 웹 키 또는 폰 QR 의 한 번용 코드
+            q = urllib.parse.parse_qs(url.query)
+            k = q.get("k", [""])[0]
+            to = "/device" if q.get("to", [""])[0] == "device" else "/"
+            if not (self.key_ok(k) or self.code_ok(k) or self.pin_ok(k)):   # 웹 키 · 폰 QR 한 번용 코드 · 앱 로그인 숫자
+                if to == "/device":                    # 홈 화면 앱 잠금 화면에서 넣은 숫자 → 잠금 화면으로 (틀림 표시)
+                    return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", "/device?pin=bad"),))
                 return self.out(h, 403, {"error": LOCKED})
             cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/" % (port, self.key.decode())
-            return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", "/"), ("Set-Cookie", cookie)))
+            return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", to), ("Set-Cookie", cookie)))
         dev = path in VDEV_PATHS                       # 가상 기기 = 기기 약속과 같은 주소
         if not dev and not path.startswith("/api/web/"):
             if method != "GET" or path not in FILES:

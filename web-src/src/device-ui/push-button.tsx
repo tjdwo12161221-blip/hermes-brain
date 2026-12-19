@@ -13,7 +13,7 @@ const H = { "X-Hermes-Web": "1", "Content-Type": "application/json" }
 const TEXT: Record<St, string> = {
   load: "확인 중…",
   no: "이 브라우저는 알림을 못 받아요.",
-  home: "아이폰은 사파리 탭에선 안 돼요. 공유 → 「홈 화면에 추가」 → 홈 화면의 Hermes 아이콘으로 열고 여기서 켜세요 (iOS 16.4 이상).",
+  home: "아이폰은 사파리 탭에선 안 돼요. 공유 → 「홈 화면에 추가」 → 홈 화면의 Hermes 아이콘으로 열고 여기서 켜세요 (iOS 16.4 이상). 앱이 잠겨 있으면 아래 숫자를 받아 앱에 넣으세요.",
   off: "질문 · 멈춤 · 끝을 이 폰 알림 (소리 · 진동) 으로 받아요. 기기 설정 「알림 소리」 를 따라요.",
   on: "켜짐. 질문 · 멈춤 · 끝이 오면 알림이 와요.",
   denied: "알림을 막아 두었어요. 폰 설정 → 알림 → Hermes 에서 허용해 주세요.",
@@ -50,12 +50,11 @@ export function PushButton() {
   const [st, setSt] = useState<St>("load")
   const [msg, setMsg] = useState("")
   const [busy, setBusy] = useState(false)
+  const [pin, setPin] = useState("")
 
   useEffect(() => {
-    if (!canPush()) {
-      setSt(isIos() && !isHomeApp() ? "home" : "no")
-      return
-    }
+    if (isIos() && !isHomeApp()) return setSt("home")   // 아이폰 사파리 탭 = 푸시 안 됨 → 홈 화면 앱 안내 · 로그인 숫자
+    if (!canPush()) return setSt("no")
     navigator.serviceWorker
       .register("/sw.js")
       .then(async (reg) => {
@@ -100,6 +99,12 @@ export function PushButton() {
       setMsg(ok ? "보냈어요 (" + ok + " 대). 몇 초 안에 알림이 와야 해요." : "푸시 서버가 안 받았어요: " + sent.map((s) => s.code).join(", "))
     })
 
+  const getPin = () =>
+    run(async () => {
+      const d = await call("/pin", {})
+      setPin(String(d.pin || ""))
+    })
+
   const disable = () =>
     run(async () => {
       const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription()
@@ -123,7 +128,19 @@ export function PushButton() {
           <PopoverDescription className="text-xs">{TEXT[st]}</PopoverDescription>
           {msg && <p className="text-xs" role="status">{msg}</p>}
           {st !== "on" && st !== "off" && <p className="text-[0.7rem] text-muted-foreground">{diag()}</p>}
+          {pin && (
+            <div className="rounded-md bg-muted px-3 py-2 text-center">
+              <p className="font-mono text-2xl font-semibold tracking-widest">{pin.slice(0, 4) + " " + pin.slice(4)}</p>
+              <p className="text-xs text-muted-foreground">3 분 안에 홈 화면 Hermes 앱 잠금 화면에 넣기 · 한 번만</p>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
+            {st === "home" && (
+              <Button className="h-10" onClick={getPin} disabled={busy}>
+                {busy && <Spinner />}
+                {pin ? "숫자 새로 받기" : "앱 로그인 숫자 받기"}
+              </Button>
+            )}
             {st === "off" && (
               <Button className="h-10" onClick={enable} disabled={busy}>
                 {busy && <Spinner />}알림 켜기

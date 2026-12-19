@@ -131,7 +131,7 @@ def test_build_fake_source(scrub):
     assert "BIG" not in js and "FACE" not in js and "주석" not in js and "뺄 기능" not in js
     assert '"a // 글 안의 빗금"' in js and "/\\/\\*x/g" in js and "/* 템플릿 */" in js
     # 꼬리: 남길 묶음만 · 고친 곳 · 로고 = data URI
-    assert "function hvKeep() { return useRec() + 1 }" in js and "hvGone" not in js and "createElement" not in js
+    assert "function hvKeep() { return useRec() + 1 }" in js and "hvGone" not in js and js.count("createElement") == bd.SHIM.count("createElement")   # 감싸기 (잠금 화면 숫자 칸) 몫만
     assert 'const LOGO = "data:image/png;base64,iVBORw0KGgpmYWtl";' in js and "__HV_LOGO_" not in js
     # 뇌에 없는 /api 는 빠지고 감싸기가 들어감 · 내부 낱말은 바뀜
     assert "/api/upload" not in js and "/api/state?dev=1" in js
@@ -242,7 +242,7 @@ def test_committed_device_js_only_brain_api():
                                  "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
                                  "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
                                  "/api/pc/sessions", "/api/pc/pick",      # 1.4.7: 옆 칸 「세션 더하기」 (가상 기기만)
-                                 "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test"}   # 1.4.12: 폰 알림 (가상 기기만)
+                                 "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin"}   # 1.4.12: 폰 알림 (가상 기기만)
     assert js.count("/api/pc/sessions") == 1 and js.count("/api/pc/pick") == 1
     assert js.count("/api/new") == 1 and 'h.delete("X-Hermes")' in js     # 허용 목록에만 (기기 화면 코드는 안 부름)
     assert not re.search(r'"X-Hermes"\s*[:\]]', js) and js.count('"X-Hermes"') == 1

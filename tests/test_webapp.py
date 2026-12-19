@@ -795,3 +795,28 @@ def test_recheck_rescans_accounts(app):
     app.web.accts.run = lambda *a: calls.append(1) or fake_status(*a)
     assert app.jcall("POST", "/api/web/recheck", {}) == (200, {"ok": True})
     assert len(calls) == 3
+
+
+def test_home_app_pin(app, caplog):
+    # 1.4.12 홈 화면 앱 로그인 숫자: 로그인된 화면만 받음 · 8 자리 · 한 번 · 3 분 · 틀리면 잠금 화면으로 · 5 번 틀리면 다 버림
+    import re
+    caplog.set_level(logging.DEBUG)
+    assert app.call("POST", "/api/push/pin", {}, cookie=None)[0] == 401
+    code, d = app.jcall("POST", "/api/push/pin", {})
+    assert code == 200 and re.fullmatch(r"[0-9]{8}", d["pin"]) and d["expires_s"] == 180 and d["pin"] not in caplog.text
+    code, h, _ = app.call("GET", "/open?k=%s&to=device" % d["pin"], cookie=None, xweb=None, origin=None)
+    assert code == 303 and h["Location"] == "/device" and h["Set-Cookie"].startswith("hermes_web_%d=%s;" % (app.port, WEB_KEY))
+    code, h, _ = app.call("GET", "/open?k=%s&to=device" % d["pin"], cookie=None, xweb=None, origin=None)
+    assert code == 303 and h["Location"] == "/device?pin=bad" and "Set-Cookie" not in h      # 한 번만
+    t = [1000.0]
+    app.web.clock = lambda: t[0]
+    p2 = app.jcall("POST", "/api/push/pin", {})[1]["pin"]
+    for _ in range(webapp.PIN_BAD_MAX):
+        app.call("GET", "/open?k=%08d" % ((int(p2) + 1) % 10 ** 8), cookie=None)
+    assert app.call("GET", "/open?k=" + p2, cookie=None)[0] == 403              # 5 번 틀림 → 살아 있던 것도 버림
+    p3 = app.jcall("POST", "/api/push/pin", {})[1]["pin"]
+    t[0] += 181
+    assert app.call("GET", "/open?k=" + p3, cookie=None)[0] == 403              # 3 분 지남
+    p4 = app.jcall("POST", "/api/push/pin", {})[1]["pin"]
+    app.call("POST", "/api/web/key_new", {})
+    assert app.call("GET", "/open?k=" + p4, cookie=None)[0] == 403              # 키를 바꾸면 숫자도 버림

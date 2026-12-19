@@ -826,4 +826,9 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 #locked { position: fixed; left: 0; right: 0; top: 45%; z-index: 9; margin: 0; padding: 0 16px; text-align: center; font-size: 17px; color: var(--foreground, #1d1d1f) }
 #locked[hidden] { display: none }
 body.locked > :not(#locked) { display: none !important }
+#locked .pinf { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px }
+#locked .pinf input { width: 10em; font-size: 22px; letter-spacing: 2px; text-align: center; padding: 8px 10px; border: 1px solid #c7c7cc; border-radius: 10px; background: #fff; color: #1d1d1f }
+#locked .pinf button { font-size: 17px; padding: 8px 18px; border: 0; border-radius: 10px; background: #0a84ff; color: #fff }
+#locked .pinf small { flex-basis: 100%; font-size: 13px; color: #6e6e73 }
+#locked .pinf small.bad { color: #d70015 }
 }
