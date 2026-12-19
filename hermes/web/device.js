@@ -243,6 +243,18 @@ const MUSE = (() => {
   const sess = () => { const T = tabNow(); return T && T.k === "muse" && T.sid ? find(T.sid) || null : null };
   const isLong = a => a.length > 90 || a.split("\n").length > 3;
   const plain = t => String(t || "").replace(/\*\*|__|`/g, "").replace(/^#{1,6}\s+/gm, "").trim();
+  const SUM_RE = /^[ \t>*_-]*▸\s*요약\s*[:：][ \t]*(.+?)[ \t]*$/gm;
+  // 요약 줄이 없는 긴 답 (다른 AI · 옛 답) = 뼈대: 첫 문장 + 굵은 글씨 (없으면 목록 첫머리) 최대 5 개. 2 개 안 되면 null (지금처럼 앞 4 줄)
+  function skel(raw) {
+    const L = String(raw || "").split("\n").map(x => x.trim()).filter(x => x && !/^```|^▸/.test(x));
+    const cut = (x, n) => { x = plain(x).replace(/\s+/g, " ").replace(/[.:]$/, ""); return x.length > n ? x.slice(0, n - 1) + "…" : x };
+    const p0 = L.find(x => !/^(#|[-*•]\s|\d+[.)]\s|>|\|)/.test(x)) || "";
+    const s0 = (plain(p0).match(/^.+?[.!?](?=\s|$)/) || [plain(p0)])[0];
+    const bold = [...String(raw || "").matchAll(/\*\*([^*\n]{2,60})\*\*/g)].map(m => m[1]).filter(x => !/^▸/.test(x));
+    const items = L.filter(x => /^([-*•]|\d+[.)])\s+/.test(x)).map(x => x.replace(/^([-*•]|\d+[.)])\s+/, ""));
+    const pts = (bold.length >= 2 ? bold : items).map(x => cut(x, 24)).filter((x, i, A) => x && A.indexOf(x) === i).slice(0, 5);
+    return pts.length >= 2 ? { k: "뼈대", t: cut(s0, 70), pts } : null;
+  }
   function stateText(s) {
     if (!data) return ["뇌에 붙는 중", ORANGE];
     if (Date.now() - lastOk > 10000) return ["끊김 · 다시 붙는 중", ORANGE];
@@ -276,7 +288,9 @@ const MUSE = (() => {
       const raw = fin.map(x => x.t).join("\n\n");
       let a = plain(raw);
       if (nx && i === all.length - 1) a = a.replace(/\n*[ \t]*▸\s*다음\s*:[^\n]*\s*$/, "");   // 아래 선택지와 같은 줄 → 답에선 숨김 (작은 화면)
-      return { me: plain(t.me), a, raw, mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
+      const sm = [...a.matchAll(SUM_RE)].pop(), sum = sm ? sm[1].trim() : "";   // 「▸ 요약:」 줄 = 접힌 자리에 (답 글에선 뺌)
+      if (sm) a = a.replace(SUM_RE, "").replace(/\n{3,}/g, "\n\n").trim();
+      return { me: plain(t.me), a, raw, sum, mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
     });
   }
   function files(s) {
@@ -343,7 +357,14 @@ const MUSE = (() => {
       if (t.me) fd.appendChild(el("div", "me", t.me));
       if (t.a) {
         const long = isLong(t.a), k = akeyOf(s, t), open = long && M.open[k], sel = long && k === M.akey;
-        const b = el("div", "md" + (long && !open ? (last ? " fold" : " fold old") : "") + (sel ? " sel" : ""), t.a);
+        const sk = long && !open ? (t.sum ? { k: "요약", t: t.sum, pts: [] } : skel(t.raw)) : null;   // 접힌 답 = 요약 칸 (없으면 앞 4 줄)
+        let b;
+        if (sk) {
+          b = el("div", "md sumc" + (last ? "" : " old") + (sel ? " sel" : ""));
+          b.appendChild(el("span", "sk", sk.k));
+          if (sk.t) b.appendChild(el("div", "st", sk.t));
+          if (sk.pts.length) { const u = el("ul"); sk.pts.forEach(p => u.appendChild(el("li", null, p))); b.appendChild(u) }
+        } else b = el("div", "md" + (long && !open ? (last ? " fold" : " fold old") : "") + (sel ? " sel" : ""), t.a);
         if (last) b.id = "muLast";
         if (long) b.onclick = () => { M.akey = k; M.fsel = -1; toggle(k); M.ain = 0; M.aend = false; tick(); draw() };   // 폰 화면에선 눌러도 펼침
         fd.appendChild(b);

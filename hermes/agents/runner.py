@@ -24,7 +24,7 @@ from ..config import clean_text, write_atomic
 log = logging.getLogger("hermes.runner")
 TITLE_N, TEXT_N, ASK_N, NOTE_N = 40, 1600, 400, 70
 NEXT_RE = re.compile(r"^[\s*_>`-]*▸\s*다음\s*[:：]\s*(.+?)[\s*_`]*$")
-NEXT_K, NEXT_L = 4, 20                          # 다음 후보 최대 4 개 · 한 개 20 자
+NEXT_K, NEXT_L = 4, 30                          # 다음 후보 최대 4 개 · 한 개 30 자 (규칙은 8~20 자, 조금 넘쳐도 안 자르게)
 
 
 def next_opts(text):

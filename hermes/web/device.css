@@ -718,6 +718,12 @@ html, body { background: #f5f5f7 }
 #scr .mu .mufeed .md.fold.old { -webkit-line-clamp: 2; opacity: .8 }
 #scr .mu .mufeed .md.sel { opacity: 1; box-shadow: 0 0 0 2.5px var(--blue) }
 #scr .mu .mufeed .md.fold, #scr .mu .mufeed .md.sel { cursor: pointer }
+#scr .mu .mufeed .md.sumc { white-space: normal; font-size: 18px; cursor: pointer }
+#scr .mu .mufeed .md.sumc .sk { display: inline-block; margin-bottom: 3px; padding: 1px 7px; border-radius: 7px; background: var(--sel); color: var(--tx2s); font-size: 12px; font-weight: 700 }
+#scr .mu .mufeed .md.sumc ul { margin: 3px 0 0; padding-left: 18px; font-size: 16px; color: var(--tx2s) }
+#scr .mu .mufeed .md.sumc.old { max-height: 5.6em; overflow: hidden; opacity: .8 }
+#scr .mu .mufeed .md.sumc.old.sel { max-height: none; opacity: 1 }
+#scr.light .mu .mufeed .md.sumc .sk { color: #3a3a3c }
 #scr .mu .mufeed .hvmore.top { margin: 0 0 10px; text-align: center; color: var(--tx3) }
 #scr .mu .mufeed .hvmore { margin: -6px 0 10px 8px; font-size: 13px; font-weight: 600; color: var(--blue) }
 #scr .mu .mufeed .me.pic::before { content: "사진"; display: inline-block; margin-right: 7px; padding: 1px 7px; border-radius: 8px; background: rgba(255,255,255,.25); font-size: 13px; font-weight: 700; vertical-align: 2px }
