@@ -31,10 +31,10 @@ const PLAIN_NOTE = new Set(["", "작업 중", "생각 중", "일하는 중"])
 
 const dur = (s: number) => (s < 60 ? s + "초" : s < 3600 ? Math.floor(s / 60) + "분" : Math.floor(s / 3600) + "시간")
 
-/** 일하는 중이면 몇 초째인지 (뇌 값 + 받은 뒤 흐른 시간, 1 초마다). 아니면 null. */
+/** 일하는 중이면 몇 초째인지 (뇌 값 + 받은 뒤 흐른 시간, 1 초마다). 뇌 값이 없으면 (PC 앱에 넣는 중 등) 여기서 본 때부터. 아니면 null. */
 function useElapsed(tab: DeviceTab | null): number | null {
-  const on = tab?.state === "working" && tab.since != null
-  const key = on ? `${tab!.id}|${tab!.since}` : ""
+  const on = tab?.state === "working"
+  const key = on ? `${tab!.id}|${tab!.since ?? "here"}` : ""
   const [base, setBase] = useState({ key: "", at: 0 })
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -44,8 +44,9 @@ function useElapsed(tab: DeviceTab | null): number | null {
     const t = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(t)
   }, [key])
-  if (!on || base.key !== key) return on ? tab!.since : null
-  return tab!.since! + Math.max(0, Math.floor((now - base.at) / 1000))
+  if (!on) return null
+  if (base.key !== key) return tab!.since ?? 0
+  return (tab!.since ?? 0) + Math.max(0, Math.floor((now - base.at) / 1000))
 }
 
 function stateText(t: DeviceTab, sec: number | null): string {
@@ -127,7 +128,9 @@ export function SidePanel() {
   const pending = tab && snap.pending ? snap.pending : null
   const next = tab && prompt && !big ? prompt : null
   // 글 칸 바로 위 한 자리 (1.4.16): 다음 후보 칩 → 3 초 보내기 막대 → 일하는 중 줄이 같은 높이로 바뀜 (화면이 안 덜컹)
-  const slot = !!tab && (!!pending || !!next || working)
+  // 1.4.18: 세션 칸이면 늘 있음 (내가 멈춤 · 질문 기다림 · 빈 때도 같은 높이)
+  const slot = !!tab
+  const myStop = tab?.state === "stalled" && tab.note === "멈춤"
   return (
     <div onKeyDown={guardKeys} onKeyUp={guardKeys}>
       <Card className="h-[min(640px,78vh)] min-h-[440px] gap-0 py-0 max-[900px]:h-auto max-[900px]:min-h-0" data-slot="session-panel">
@@ -142,7 +145,12 @@ export function SidePanel() {
           <SessionTabs snap={snap} isNew={newMode} onNew={setIsNew} />
         </div>
         <Separator />
-        <div className="flex min-h-0 flex-1 flex-col max-[900px]:max-h-[56vh] max-[900px]:min-h-[300px]">
+        <div
+          className={
+            "flex min-h-0 flex-1 flex-col " +
+            (big && tab ? "max-[900px]:max-h-[26vh] max-[900px]:min-h-[170px]" : "max-[900px]:max-h-[56vh] max-[900px]:min-h-[300px]") // 질문 · 허락 카드가 뜨면 폰에선 대화 칸을 줄여 카드가 첫 화면에
+          }
+        >
           <MessageList
             sid={tab ? snap.current : ""}
             emptyText={newMode ? note || "할 일을 적으면 PC 에 새 세션이 열려요." : undefined}
@@ -163,13 +171,17 @@ export function SidePanel() {
               <PendingBar pending={pending} />
             ) : next ? (
               <NextChoices prompt={next} />
-            ) : (
+            ) : working ? (
               <div className="flex min-w-0 items-center gap-2 px-1 text-sm text-muted-foreground" role="status" data-slot="working">
                 <Spinner aria-hidden="true" role="presentation" />
                 <span className="shrink-0">{tab?.stopping ? "멈추는 중…" : "일하는 중" + (sec != null ? " · " + dur(sec) : "…")}</span>
                 {!tab?.stopping && tab && !PLAIN_NOTE.has(tab.note) ? <span className="min-w-0 truncate">· {tab.note}</span> : null}
               </div>
-            )}
+            ) : myStop || big ? (
+              <p className="min-w-0 truncate px-1 text-sm text-muted-foreground" role="status" data-slot="idle-note">
+                {myStop ? "내가 멈춤 · 이어서 말하면 다시 시작해요" : prompt?.kind === "perm" ? "위 허락 요청에 답하면 이어서 해요" : "위 질문에 답하면 이어서 해요"}
+              </p>
+            ) : null}
           </div>
         ) : null}
         {newMode && accts.length > 1 ? (
@@ -193,7 +205,7 @@ export function SidePanel() {
         ) : null}
         <PromptInput
           key={newMode ? "new" : "tell"}
-          placeholder={tab ? `${tab.title} 에 할 말` : "새 세션에 맡길 일"}
+          placeholder={tab ? "이 세션에 할 말" : "새 세션에 맡길 일"}
           talk={snap.talk}
           onSend={newMode ? sendNew : undefined}
           working={!newMode && working}

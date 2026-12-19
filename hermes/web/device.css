@@ -795,6 +795,8 @@ html #scr.hvnone[data-app="vm"] .recb .rl { font-size: 20px; font-weight: 700 }
 #scr .mu .hvaitag { align-self: center; flex: none; margin-left: 6px; padding: 2px 8px; border-radius: 9px; font-size: 13px; font-weight: 700; color: #fff; background: var(--aic, #636366) }
 #scr .mu .ai-claude, #scr .mu .ai-claude ~ .hvaitag { --aic: #d97757 }
 #scr .hvopt, #scr .hvfile { cursor: pointer }
+#scr .mh::before { cursor: pointer }
+#scr .mu .mufeed .me.sys { width: auto; max-width: 100%; margin: 0 0 8px 24px; padding: 0 2px; border-radius: 0; background: transparent; color: var(--tx3); font-size: 15px; line-height: 1.35; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #scr .mu .ai-gemini, #scr .mu .ai-gemini ~ .hvaitag { --aic: #ffffff }
 html, body { height: auto; overflow: visible; background: var(--background, #f5f5f7); touch-action: manipulation }
 body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; color: var(--foreground, #1d1d1f); -webkit-font-smoothing: antialiased }

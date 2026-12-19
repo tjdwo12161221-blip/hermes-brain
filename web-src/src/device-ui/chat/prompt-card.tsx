@@ -15,30 +15,38 @@ function pick(p: DevicePrompt, i: number) {
 }
 
 function AskOptions({ prompt }: { prompt: DevicePrompt }) {
+  // 1.4.18: 보기만 따로 스크롤, 「다 골랐어」 는 그 아래 고정 (길어도 첫 화면에 보이게). 고른 보기 (☑) = 테두리 · 바탕 진하게.
+  const done = prompt.options.findIndex((_, i) => (prompt.acts?.[i] ?? "") === "multiDone")
   return (
-    <div className="flex max-h-[46vh] flex-col gap-1.5 overflow-y-auto overscroll-contain" role="group" aria-label={prompt.head || "선택지"} data-slot="ask-options">
-      {prompt.options.map((o, i) => {
-        const act = prompt.acts?.[i] ?? ""
-        if (act === "multiDone")
+    <div className="flex flex-col gap-1.5" data-slot="ask-options">
+      <div className="flex max-h-[30dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain" role="group" aria-label={prompt.head || "선택지"}>
+        {prompt.options.map((o, i) => {
+          if (i === done) return null
+          const d = prompt.descs?.[i] ?? ""
+          const on = o.startsWith("☑")
           return (
-            <Button key={i} className="mt-0.5 h-11 w-full shrink-0 md:h-9" onClick={() => pick(prompt, i)} data-option={i}>
-              {o}
+            <Button
+              key={i}
+              variant="outline"
+              className={
+                "h-auto min-h-11 w-full shrink-0 flex-col items-start gap-0.5 px-3 py-2 text-start whitespace-normal md:min-h-9" +
+                (on ? " border-primary bg-primary/5 ring-1 ring-primary hover:bg-primary/10" : "")
+              }
+              onClick={() => pick(prompt, i)}
+              aria-pressed={o.startsWith("☐") || on ? on : undefined}
+              data-option={i}
+            >
+              <span className="font-medium">{o}</span>
+              {d ? <span className="text-xs leading-snug font-normal text-muted-foreground">{d}</span> : null}
             </Button>
           )
-        const d = prompt.descs?.[i] ?? ""
-        return (
-          <Button
-            key={i}
-            variant="outline"
-            className="h-auto min-h-11 w-full shrink-0 flex-col items-start gap-0.5 px-3 py-2 text-start whitespace-normal md:min-h-9"
-            onClick={() => pick(prompt, i)}
-            data-option={i}
-          >
-            <span className="font-medium">{o}</span>
-            {d ? <span className="text-xs leading-snug font-normal text-muted-foreground">{d}</span> : null}
-          </Button>
-        )
-      })}
+        })}
+      </div>
+      {done >= 0 ? (
+        <Button className="h-11 w-full shrink-0 md:h-9" onClick={() => pick(prompt, done)} data-option={done}>
+          {prompt.options[done]}
+        </Button>
+      ) : null}
     </div>
   )
 }

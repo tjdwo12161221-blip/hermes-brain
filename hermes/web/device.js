@@ -89,14 +89,15 @@ function hvAiSync() {
     const was = HV.st[s.id]; HV.st[s.id] = s.state;
     if (was === "working" && (s.state === "done" || s.state === "question") && (sleeping || !MUSE.here() || tabNow().sid !== s.id)) HV.jump = s.id;
   });
-  HV.order = HV.order.filter(id => ids.includes(id)).concat(ids.filter(id => !HV.order.includes(id)));
-  const k = JSON.stringify(HV.order.map(id => [id, find(id).title]));
+  HV.order = HV.order.concat(ids.filter(id => !HV.order.includes(id))).slice(-200);   // 1.4.18 잠깐 빠진 세션도 자리 기억 (빼면 돌아올 때 맨 끝으로 가서 순서가 바뀜)
+  const vis = HV.order.filter(id => ids.includes(id));
+  const k = JSON.stringify(vis.map(id => [id, find(id).title]));
   if (k !== HV.aik) {
     const first = !HV.aik; HV.aik = k;
     try { localStorage.setItem("hermesTabOrder", JSON.stringify(HV.order)) } catch (e) {}   // 1.4.16 다시 열어도 같은 탭 순서 (새 세션 = 끝)
     const h = stack[0], cur0 = TABS[h.tab || 0], lm = HV.last.muse != null ? TABS[HV.last.muse] : null, la = HV.last.app != null ? TABS[HV.last.app] : null;
     const by = new Map(TABS.filter(t => t.sid).map(t => [t.sid, t])), apps = TABS.filter(t => t.k !== "muse");
-    const mid = HV.order.map(id => {
+    const mid = vis.map(id => {
       const t = by.get(id) || { k: "muse", sid: id, ai: hvAi(id), mark: hvMark(id), cls: "a-mu", led: "#e6d9c2" };
       t.n = String(find(id).title || "세션").slice(0, 16); t.t = t.n; return t;
     });
@@ -247,7 +248,7 @@ function pdfMove(c, dx, dy) {
 function pdfZoom(c, ax, ay) {
   if (c.st !== "ok") { edge(); return }
   const z2 = c.z === 1 ? 2 : 1, r = z2 / c.z, vw = c.vw || 360, vh = c.vh || 500, oy = c.PH < vh ? (vh - c.PH) / 2 : 0;
-  const px = ax == null ? vw / 2 : ax, py = ay == null ? vh / 2 : ay;
+  const px = ax == null ? 0 : ax, py = ay == null ? 0 : ay;   // 1.4.18 키로 확대 = 보던 쪽의 왼쪽 위 기준 (가운데 기준이면 빈 곳만 보임)
   c.x = z2 === 1 ? 0 : (c.x + px) * r - px; c.y = (c.y - oy + py) * r - py; c.z = z2; tick(); draw();
 }
 const MUSE = (() => {
@@ -304,7 +305,7 @@ const MUSE = (() => {
       const its = (t.items || []).filter(x => x && x.t), fin = its.filter(x => x.final), mid = its.filter(x => !x.final);
       const raw = fin.map(x => x.t).join("\n\n");
       let a = plain(raw);
-      if (nx && i === all.length - 1) a = a.replace(/\n*[ \t]*▸\s*다음\s*:[^\n]*\s*$/, "");   // 아래 선택지와 같은 줄 → 답에선 숨김 (작은 화면)
+      if (nx || i < all.length - 1) a = a.replace(/^[ \t]*▸\s*다음\s*[:：][^\n]*\n?/gm, "").replace(/\s+$/, "");   // 아래 선택지와 같은 줄 · 지난 답의 다음 줄 → 숨김 (작은 화면)
       const sm = [...a.matchAll(SUM_RE)].pop(), sum = sm ? sm[1].trim() : "";   // 「▸ 요약:」 줄 = 접힌 자리에 (답 글에선 뺌)
       if (sm) a = a.replace(SUM_RE, "").replace(/\n{3,}/g, "\n\n").trim();
       return { me: plain(t.me), a, raw, sum, mid: mid.length ? plain(mid[mid.length - 1].t) : "" };
@@ -372,7 +373,7 @@ const MUSE = (() => {
     let selEl = null;
     L.forEach((t, i) => {
       const last = i === L.length - 1;
-      if (t.me) fd.appendChild(el("div", "me", t.me));
+      if (t.me) fd.appendChild(el("div", /^↳/.test(t.me) ? "me sys" : "me", t.me));   // ↳ = 사람이 안 쓴 말 (알림 · 넘겨받은 지시) → 회색 한 줄
       if (t.a) {
         const long = isLong(t.a), k = akeyOf(s, t), open = long && M.open[k], sel = long && k === M.akey;
         const sk = long && !open ? (t.sum ? { k: "요약", t: t.sum, pts: [] } : skel(t.raw)) : null;   // 접힌 답 = 요약 칸 (없으면 앞 4 줄)
@@ -2660,7 +2661,7 @@ function hdSnap() {
     current: sid,
     prompt: O && r ? { sid, rid: hdStr(r.id), kind: hdStr(r.kind), head: hdStr(O.head), tool: hdStr(r.tool), desc: hdStr(O.desc || r.desc), why: hdStr(r.why),
                        options: O.list.map(o => hdStr(o.t)), descs: O.list.map(o => hdStr(o.ds)), acts: O.list.map(o => hdStr(o.act)) } : null,
-    pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0 } : null,
+    pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0, stop: !!p.stop } : null,
     talk: HD.talk,
     view: hdView(),
     accts: ((data && data.accts) || []).map(a => ({ key: hdStr(a.key), kind: hdStr(a.kind), label: hdStr(a.label), def: !!a.def })),
@@ -2701,6 +2702,7 @@ window.HermesDevice = Object.freeze({
   send: hdSend,
   answer: hdAnswer,
   cancel() { if (!pendingSend) return false; cancelSend(); return true },
+  flush() { if (!pendingSend) return false; flushSend(); return true },   // 1.4.18 3 초 막대를 기다리지 않고 지금 (옆 칸 「지금 멈추기」)
   stop: hdStop,
   logo(kind) { return HV_LOGO[kind] || "" },
   files(text) { return docFiles(text).map(f => Object.assign({}, f)) },
@@ -2731,6 +2733,11 @@ window.HermesDevice = Object.freeze({
     if (now - tap.t < 320 && Math.hypot(a.bx - tap.x, a.by - tap.y) < 30) { tap.t = 0; pdfZoom(c, a.bx, a.by); return }
     tap = { t: now, x: a.bx, y: a.by };
   };
+  scr.addEventListener("click", e => {                           // 1.4.18 머리줄 왼쪽 「‹」 = 진짜 뒤로 (파일 뷰어면 닫기)
+    const h = e.target.closest && e.target.closest(".mh"); if (!h) return;
+    if ((e.clientX - h.getBoundingClientRect().left) / kOf() > 52) return;
+    if (input()) return; esc();
+  });
   scr.addEventListener("pointerup", end); scr.addEventListener("pointercancel", e => { if (g && e.pointerId === g.id) g = null });
 })();
 S.theme = "light";

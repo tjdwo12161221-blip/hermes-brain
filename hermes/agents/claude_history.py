@@ -89,6 +89,21 @@ def _msg(r):
 SR_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
 TAG_RE = re.compile(r"</?[A-Za-z][\w-]*(?:\s[^<>]*)?>")
 SUM_RE = re.compile(r"<summary>(.*?)</summary>", re.S)
+ANS_RE = re.compile(r'"[^"\n]*"\s*=\s*"([^"\n]*)"')
+
+
+def _picked(content, asks):
+    """AskUserQuestion 에 온 답 (도구 결과) → 「↳ 고른 답 · A · B」 한 줄. 그 질문의 답이 아니면 ""."""
+    for b in content if isinstance(content, list) else ():
+        if not (isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") in asks):
+            continue
+        c = b.get("content")
+        t = c if isinstance(c, str) else "\n".join(str(x.get("text") or "") for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+        got = [a.strip() for a in ANS_RE.findall(t) if a.strip()]
+        return "↳ 고른 답 · " + (" · ".join(got) if got else _line1(t) or "답함")
+    return ""
+
+
 DEV_RE = re.compile(r"\[Hermes 기기\][^:\n：]*[:：][ \t]*([^\n<]+)")
 XS_RE = re.compile(r'<cross-session-message[^>]*?from-name="([^"]*)"[^>]*>(.*?)(?:</cross-session-message>|\Z)', re.S)
 HUMAN_N = 70
@@ -224,6 +239,7 @@ def _scan(recs):
     """줄들 (오래된 것 먼저) → 차례 [{"me", "items": [글]}] · 차례 중인가 · 제목들 · 폴더들 (나온 순) · 마지막 말 사본."""
     turns, opened, start, cwds = [], False, None, []
     ct = an = lp = pend = None
+    asks = set()                                             # AskUserQuestion 도구 부름 id (답이 오면 「↳ 고른 답」 줄)
     for r in recs:
         t = r.get("type")
         if t == "custom-title":
@@ -245,7 +261,11 @@ def _scan(recs):
             if pend and any(isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") == pend["tid"]
                             for b in (m.get("content") if isinstance(m.get("content"), list) else ())):
                 pend = None                                  # 질문에 답이 옴
-            if res or text.startswith("Stop hook feedback"):  # 도구 결과 · 훅이 이어 쓰게 함 = 같은 차례
+            pk = _picked(m.get("content"), asks) if res and asks else ""
+            if pk and turns:                                 # 질문에 고른 답 = 내 말 자리 한 줄 (뒤 답은 그 아래로)
+                turns.append({"me": pk, "items": []})
+                opened = True
+            elif res or text.startswith("Stop hook feedback"):  # 도구 결과 · 훅이 이어 쓰게 함 = 같은 차례
                 opened = True
             elif text.startswith("[Request interrupted"):
                 opened, pend = False, None
@@ -268,6 +288,8 @@ def _scan(recs):
                     turns[-1]["items"].append(_Think(str(b["thinking"]).strip()))
                 elif b.get("type") == "tool_use":
                     opened = True
+                    if b.get("name") == ASK_TOOL and b.get("id"):
+                        asks.add(str(b["id"]))
                     if b.get("name") == ASK_TOOL and r.get("entrypoint") == APP_ENTRY and b.get("id"):
                         q = (b.get("input") or {}).get("questions") if isinstance(b.get("input"), dict) else None
                         pend = {"tid": str(b["id"]), "questions": q} if isinstance(q, list) and q else None

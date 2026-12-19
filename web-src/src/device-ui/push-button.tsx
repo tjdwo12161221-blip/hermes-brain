@@ -127,7 +127,12 @@ export function PushButton() {
           <PopoverTitle>폰 알림</PopoverTitle>
           <PopoverDescription className="text-xs">{TEXT[st]}</PopoverDescription>
           {msg && <p className="text-xs" role="status">{msg}</p>}
-          {st !== "on" && st !== "off" && <p className="text-[0.7rem] text-muted-foreground">{diag()}</p>}
+          {st !== "on" && st !== "off" && (
+            <details className="text-[0.7rem] text-muted-foreground">
+              <summary className="cursor-pointer">안 될 때 원인 보기 (만드는 사람용)</summary>
+              {diag()}
+            </details>
+          )}
           {pin && (
             <div className="rounded-md bg-muted px-3 py-2 text-center">
               <p className="font-mono text-2xl font-semibold tracking-widest">{pin.slice(0, 4) + " " + pin.slice(4)}</p>

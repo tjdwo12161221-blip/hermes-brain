@@ -295,3 +295,18 @@ def test_feed_machine_text_becomes_one_short_line(tmp_path):
     me = [t["me"] for t in reversed(ch.feed(p, 20)["feed"])]
     assert me == ["↳ 넘겨받은 지시 · 사례집 이어서 정리", "표 고쳐 줘", "↳ 자동 알림 · Agent \"검토\" finished",
                   "↳ 기기에서 · 남은 일 보기", "↳ 부모 세션이 보낸 말 · 새 규칙 알림", "↳ 자동 알림"]
+
+
+def test_feed_question_pick_becomes_my_line(tmp_path):
+    # 1.4.18: AskUserQuestion 에 고른 답 = 「↳ 고른 답 · …」 내 말 자리 한 줄, 그 뒤 답은 그 아래
+    ask = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "어느 판으로 할까요?"},
+        {"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {"questions": [{"question": "판", "options": []}]}}]},
+        "cwd": "C:\\proj\\a", "timestamp": "2026-12-18T01:00:05.000Z"}
+    ans = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1", "content":
+           'User has answered your questions: "판"="한국어판, 러시아어판". You can now continue with the user\'s answers in mind.'}]},
+           "cwd": "C:\\proj\\a"}
+    p = write(tmp_path, [U("브로셔 만들어"), ask, ans, A("두 판 만들게요")])
+    feed = list(reversed(ch.feed(p, 20)["feed"]))
+    assert [t["me"] for t in feed] == ["브로셔 만들어", "↳ 고른 답 · 한국어판, 러시아어판"]
+    assert [x["t"] for x in feed[1]["items"]] == ["두 판 만들게요"]

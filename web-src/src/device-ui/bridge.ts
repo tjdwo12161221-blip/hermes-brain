@@ -49,7 +49,7 @@ export type DeviceView = {
 }
 
 /** 기기의 3 초 보내기 막대 (전환 키 · cancel() 로 취소). until = 보내는 시각 (ms). */
-export type DevicePending = { sid: string; label: string; until: number }
+export type DevicePending = { sid: string; label: string; until: number; stop?: boolean }
 
 export type DeviceSnap = {
   conn: Conn
@@ -74,6 +74,7 @@ export interface HermesDevice {
   send(text: string): SendResult
   answer(sid: string, rid: string, index: number): boolean
   cancel(): boolean
+  flush(): boolean // 3 초 막대를 기다리지 않고 지금 보냄 (1.4.18)
   stop(): boolean // 지금 세션 멈추기 (기기 길게 누르기와 같은 길 = 3 초 보내기 막대)
   logo(kind: string): string
   files(text: string): DocFile[] // 답 원문 → 파일 (기기 세션 칸과 같은 규칙)

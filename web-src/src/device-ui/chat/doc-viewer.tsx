@@ -5,10 +5,13 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { device, type DocFile } from "../bridge"
+import { useBackClose } from "../back-close"
 
 // 옆 칸 파일 뷰어 = 큰 창 (폰에선 거의 전체 화면). 기기 작은 화면 대신 여기서 읽음.
 // 뇌 GET /api/view 로 쪽 크기를 받고, 쪽 그림 (/api/view/page) 은 창 폭 × 화소 배율에 맞는 너비로 받아서
-// 손가락으로 확대해도 글자가 보이게. 「크게」 = 2 배 (옆으로 밀어 봄). 「기기 화면」 = 예전처럼 기기에 열기.
+// 손가락으로 확대해도 글자가 보이게. − / + = 1 · 1.5 · 2 · 3 배 (옆으로 밀어 봄), 쪽 그림 두 번 누르기 = 한 단계 확대.
+// 처음 크기 = 한 쪽이 다 보이게 (폰은 폭에 맞춤). 「기기에서 보기」 = 기기 화면에 열고 이 창을 닫은 뒤 기기 그림으로 내림.
+// 폰 뒤로 가기 = 창 닫기 (back-close.ts).
 
 type Page = { w: number; h: number }
 type Got = { id: string; name: string; kind: string; pages: Page[] }
@@ -70,18 +73,24 @@ function PageImg({ src, pg, n }: { src: string; pg: Page; n: number }) {
   )
 }
 
+const ZOOMS = [1, 1.5, 2, 3]
+
 export function DocViewer({ sid, file, onClose }: { sid: string; file: DocFile | null; onClose: () => void }) {
   const [got, setGot] = useState<Got | null>(null)
   const [err, setErr] = useState("")
-  const [big, setBig] = useState(false)
+  const [zi, setZi] = useState(0)
   const [cw, setCw] = useState(0)
+  const [ch, setCh] = useState(0)
+  const [at, setAt] = useState(1)
   const box = useRef<HTMLDivElement>(null)
+  useBackClose(!!file, onClose)
 
   useEffect(() => {
     if (!file) return
     setGot(null)
     setErr("")
-    setBig(false)
+    setZi(0)
+    setAt(1)
     let live = true
     fetch("/api/view?sid=" + encodeURIComponent(sid) + "&path=" + encodeURIComponent(file.path), { headers: { "X-Hermes-Web": "1" }, cache: "no-store" })
       .then(async (r) => {
@@ -99,40 +108,75 @@ export function DocViewer({ sid, file, onClose }: { sid: string; file: DocFile |
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const ro = new ResizeObserver(() => setCw(el.clientWidth))
+    const ro = new ResizeObserver(() => {
+      setCw(el.clientWidth)
+      setCh(el.clientHeight)
+    })
     ro.observe(el)
     setCw(el.clientWidth)
+    setCh(el.clientHeight)
     return () => ro.disconnect()
   }, [got])
 
-  const css = (cw || 360) * (big ? 2 : 1)
+  const z = ZOOMS[zi]
+  const p0 = got?.pages[0]
+  const fitW = p0 && ch ? Math.min(cw || 360, Math.floor(((ch - 8) * p0.w) / Math.max(p0.h, 1))) : cw || 360 // 한 쪽이 다 보이는 폭
+  const baseW = Math.max(240, Math.min(cw || 360, fitW))
+  const css = baseW * z
+  const zoomTo = (n: number) => {
+    const el = box.current
+    const k = Math.max(0, Math.min(ZOOMS.length - 1, n))
+    if (!el || k === zi) return
+    const ry = el.scrollTop / Math.max(1, el.scrollHeight) // 보던 자리 유지
+    setZi(k)
+    requestAnimationFrame(() => (el.scrollTop = ry * el.scrollHeight))
+  }
+  const onScroll = () => {
+    const el = box.current
+    if (!el) return
+    const ps = el.querySelectorAll<HTMLElement>('[data-slot="doc-page"]')
+    let n = 1
+    ps.forEach((p, i) => p.offsetTop - el.scrollTop <= el.clientHeight / 2 && (n = i + 1))
+    setAt(n)
+  }
+  const toDevice = () => {
+    if (!file) return
+    device()?.open(sid, file.path)
+    onClose()
+    setTimeout(() => document.getElementById("p2-devbox")?.scrollIntoView({ behavior: "smooth", block: "center" }), 250)
+  }
   return (
     <Dialog open={!!file} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
-        className="flex h-[92dvh] w-[min(96vw,1100px)] max-w-none flex-col gap-2 p-3 sm:max-w-none"
+        className="flex h-[92dvh] w-[min(96vw,1100px)] max-w-none flex-col gap-2 p-3 sm:max-w-none [&>[data-slot=dialog-close]]:top-1.5 [&>[data-slot=dialog-close]]:right-1.5 [&>[data-slot=dialog-close]]:size-11"
         data-slot="doc-viewer"
+        finalFocus={false}
       >
-        <DialogHeader className="flex-row items-center gap-2 pr-8">
+        <DialogHeader className="flex-row items-center gap-1.5 pr-11">
           <div className="min-w-0 flex-1">
             <DialogTitle className="truncate">{got?.name || file?.name}</DialogTitle>
             <DialogDescription>
-              {got ? `${KIND[got.kind] ?? ""} · ${got.pages.length} 쪽 · 두 손가락으로 확대` : err ? "못 열었어요" : "여는 중"}
+              {got ? `${KIND[got.kind] ?? ""} · ${at} / ${got.pages.length} 쪽${zi ? ` · ${Math.round(z * 100)}%` : ""}` : err ? "못 열었어요" : "여는 중"}
             </DialogDescription>
           </div>
           {got ? (
-            <Button variant="outline" size="sm" onClick={() => setBig((b) => !b)} aria-pressed={big}>
-              {big ? <ZoomOutIcon aria-hidden="true" /> : <ZoomInIcon aria-hidden="true" />}
-              {big ? "원래대로" : "크게"}
-            </Button>
+            <div className="flex gap-1" role="group" aria-label="확대">
+              <Button variant="outline" size="icon" className="max-md:size-10" onClick={() => zoomTo(zi - 1)} disabled={!zi} aria-label="작게">
+                <ZoomOutIcon aria-hidden="true" />
+              </Button>
+              <Button variant="outline" size="icon" className="max-md:size-10" onClick={() => zoomTo(zi + 1)} disabled={zi >= ZOOMS.length - 1} aria-label="크게">
+                <ZoomInIcon aria-hidden="true" />
+              </Button>
+            </div>
           ) : null}
           {file ? (
-            <Button variant="ghost" size="sm" onClick={() => device()?.open(sid, file.path)} title="기기 화면에서 열기">
+            <Button variant="ghost" size="sm" className="max-md:h-10" onClick={toDevice} title="기기 화면에서 열고 이 창 닫기">
               <MonitorSmartphoneIcon aria-hidden="true" />
-              <span className="max-sm:sr-only">기기 화면</span>
+              <span className="max-sm:sr-only">기기에서 보기</span>
             </Button>
           ) : null}
         </DialogHeader>
-        <div ref={box} className="min-h-0 flex-1 overflow-auto rounded-md bg-muted" data-slot="doc-pages">
+        <div ref={box} className="min-h-0 flex-1 overflow-auto rounded-md bg-muted" data-slot="doc-pages" onScroll={onScroll}>
           {err ? (
             <Alert variant="destructive" className="m-3 w-auto">
               <CircleAlertIcon aria-hidden="true" />
@@ -143,7 +187,11 @@ export function DocViewer({ sid, file, onClose }: { sid: string; file: DocFile |
               <Spinner aria-label="여는 중" />
             </div>
           ) : (
-            <div className="flex flex-col gap-2" style={{ width: big ? "200%" : "100%" }}>
+            <div
+              className="mx-auto flex flex-col gap-2"
+              style={{ width: css }}
+              onDoubleClick={() => zoomTo(zi >= ZOOMS.length - 1 ? 0 : zi + 1)}
+            >
               {got.pages.map((pg, i) => (
                 <PageImg key={i} n={i + 1} pg={pg} src={`/api/view/page?id=${encodeURIComponent(got.id)}&n=${i + 1}&w=${pickW(css, pg, got.kind === "img")}`} />
               ))}

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react"
-import { PlusIcon, SearchIcon } from "lucide-react"
+import { ListPlusIcon, SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { device } from "./bridge"
 import { Logo } from "./session-tabs"
+import { useBackClose } from "./back-close"
 
 // 옆 칸 탭 줄 끝 「＋」 = PC 세션 더하기: 아직 기기에 안 보이는 PC 세션을 골라 기기 목록에 켬 (첫 화면 스위치와 같음).
 // 뇌 GET /api/pc/sessions · POST /api/pc/pick (가상 기기에만 있는 주소). 켠 뒤 그 탭이 생기면 바로 그 칸으로.
@@ -100,6 +101,7 @@ export function AddSession() {
     setBusy("")
   }
 
+  useBackClose(open, () => setOpen(false))
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
@@ -113,7 +115,7 @@ export function AddSession() {
           />
         }
       >
-        <PlusIcon />
+        <ListPlusIcon />
       </DialogTrigger>
       <DialogContent className="flex max-h-[80dvh] flex-col gap-3 sm:max-w-md">
         <DialogHeader>
@@ -131,7 +133,7 @@ export function AddSession() {
           {rows === null ? (
             <Spinner className="mx-auto my-6" aria-label="목록 읽는 중" />
           ) : !shown.length ? (
-            <p className="px-2 py-6 text-center text-sm text-muted-foreground">{words ? "맞는 세션이 없어요" : "더할 세션이 없어요"}</p>
+            <p className="px-2 py-6 text-center text-sm text-muted-foreground">{words ? "맞는 세션이 없어요" : "PC 세션이 모두 기기에 보이는 중이에요"}</p>
           ) : (
             shown.map((r) => {
               const key = `${r.agent}:${r.id}`
