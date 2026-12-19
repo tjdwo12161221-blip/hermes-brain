@@ -393,6 +393,7 @@ const MUSE = (() => {
     F.forEach((f, i) => {
       const r = el("div", "hvfile" + (i === M.fsel ? " sel" : "")); r.appendChild(el("b", "fk " + f.kind, f.kind === "img" ? "IMG" : f.kind.toUpperCase()));
       r.appendChild(el("span", null, f.name)); fd.appendChild(r);
+      r.onclick = () => { if (input() || !s) return; M.fsel = i; tick(); docOpen(s.id, f) };   // 1.4.16+ 손가락으로 눌러도 열림
     });
     if (working) { const b = el("div", "md hvtyping"), ph = -(Date.now() % 1200); for (let k = 0; k < 3; k++) { const d = el("i"); d.style.animationDelay = (ph + k * 160) + "ms"; b.appendChild(d) } fd.appendChild(b) }
     if (s && s.state === "stalled") fd.appendChild(el("div", "md err", s.note || "멈춤"));
@@ -410,6 +411,7 @@ const MUSE = (() => {
         const on = i === M.osel && M.fsel < 0 && !selEl, x = el("div", "hvopt" + (on ? " sel" : "")), sp = el("span", null, o.t);
         if (on && o.ds) sp.appendChild(el("i", "ds", o.ds));        // 고른 보기만 설명 한 줄
         x.appendChild(el("b", null, String(i + 1))); x.appendChild(sp); ob.appendChild(x);
+        x.onclick = () => { if (input()) return; M.fsel = -1; M.osel = i; tick(); pick(s, o) };   // 누르면 고르고 바로 보냄 (가운데 누르기와 같음, 3 초 막대)
       });
       b2.appendChild(ob); if (!selEl) fd.scrollTop = fd.scrollHeight;
     }
