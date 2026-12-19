@@ -19,6 +19,8 @@ on_turn_end(sid) = 차례가 끝날 때마다 (정상 · 오류 · 시간 초과
   답의 session_id 가 sid 와 다르면 (다른 판에서 갈라짐) 오류로 끝내고 native 는 안 바꿈.
   허락 문 · 권한 모드 · 시간 제한 · 멈추기 · on_turn_end 는 뇌 세션과 같음. 차례 기록 · 대기열 = 따로 picked_runs.json.
   덧막이: 뇌 차례가 아닌데 기록이 20 초 안에 바뀌었거나 PC 차례가 열려 있으면 (PC 창에서 쓰는 중) 안 보냄.
+  PC 앱 훅 (1.4.14): hook(sid, 말) 이 참이면 (그 세션이 PC 앱에 열려 Stop 훅이 기다림 → 관제탑이 깨워 넣음, pc_hook)
+  claude -p 를 안 띄움 → 같은 세션이 두 갈래로 안 갈라짐. 첨부는 경로를 말 끝에 붙임.
 계정 여럿 (1.2): 어댑터 하나 = 클로드 로그인 폴더 하나. key = "claude" (기본 계정) · "claude2" … (더한 계정).
   더한 계정 = claude_dir 를 줌 → 자식 claude 에 CLAUDE_CONFIG_DIR=<폴더> + 환경 토큰 (CLAUDE_CODE_OAUTH_TOKEN) 지움
   (안 지우면 환경 토큰이 폴더 로그인을 조용히 이김). 기본 계정 = 로그인 파일 (.credentials.json) 이 있으면 토큰 지움,
@@ -35,7 +37,7 @@ from pathlib import Path
 from . import claude_history
 from .base import Agent
 from .runner import ASK_N, NOTE_N, TEXT_N, TITLE_N, Runner, one_line, run_cmd, safe_arg
-from ..config import write_atomic
+from ..config import clean_text, write_atomic
 from ..update import IN_BRAIN
 
 log = logging.getLogger("hermes.claude")
@@ -85,7 +87,7 @@ class ClaudeCodeAgent(Agent):
     caps = {"ask": True, "photo": True}      # ask = 2 차 허락 문
 
     def __init__(self, store, work, timeout=1800, which=shutil.which, run=run_cmd, claude_dir=None,
-                 permit=None, mode=None, on_turn_end=None, key="claude", name=""):
+                 permit=None, mode=None, on_turn_end=None, key="claude", name="", hook=None):
         self.key, self.name = key, name                         # name = 계정 표시 이름 (기본 계정은 "")
         self.work, self.timeout, self.which, self.run = Path(work), timeout, which, run
         self.permit, self.mode, self.on_turn_end = permit, mode, on_turn_end
@@ -96,6 +98,7 @@ class ClaudeCodeAgent(Agent):
         self._plk = threading.Lock()
         self._last_picked = []
         self._pc_end = {}                                        # sid -> 뇌 차례가 끝난 시각 (덧막이용)
+        self.hook = hook                                         # PC 앱 세션에 훅으로 넣기 (pc_hook.tell) · None = 안 씀
 
     def claude_dir(self):
         return self._cdir or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -297,6 +300,10 @@ class ClaudeCodeAgent(Agent):
             d = claude_history.info(p)
         except OSError:
             return sid, "없는 세션이에요"
+        if self.hook and not self.pc.busy(sid):               # PC 앱에서 기다리는 세션 = 앱 세션을 깨워 넣음 (안 갈라짐)
+            msg = clean_text(str(text or "")).strip() + "".join("\n첨부: %s" % f for f in files)
+            if msg.strip() and self.hook(sid, msg.strip()):
+                return sid, None
         if not d["cwd"] or not os.path.isdir(d["cwd"]):
             return sid, NO_DIR
         if not self.pc.busy(sid) and self._pc_writing(sid, d):

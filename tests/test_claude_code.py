@@ -550,3 +550,63 @@ def test_history_reads_each_account_folder(tmp_path):
     assert other.pick(PC, True) is False                         # 다른 계정의 세션은 못 고름
     assert other.pick("bbbbbbbb-1111-2222-3333-444444444444", True) is True
     assert (tmp_path / "b" / "picked.json").is_file() and not (tmp_path / "a" / "picked.json").exists()
+
+
+def test_tell_picked_goes_through_pc_app_hook(tmp_path):
+    # 1.4.14: PC 앱에서 기다리는 세션 = 훅으로 넣고 claude -p 를 안 띄움 (같은 세션이 두 갈래로 안 갈라짐) · 훅이 못 받으면 원래 길
+    run = FakeRun([(0, ok_json("됨", PC), "")])
+    got, ok = [], [True]
+    a = make_p(tmp_path, run, hook=lambda sid, t: got.append((sid, t)) or ok[0])
+    pc_log(tmp_path, talk(proj(tmp_path)), age=60)
+    a.pick(PC, True)
+    f = str(tmp_path / "a.jpg")
+    assert a.tell(PC, " 시험 알림 왔어 ", files=[f]) == (PC, None)
+    assert got == [(PC, "시험 알림 왔어\n첨부: " + f)] and run.calls == []
+    ok[0] = False
+    assert a.tell(PC, "또") == (PC, None)
+    wait_until(lambda: run.calls and not a.pc.busy(PC))
+    assert run.calls[0]["args"][5:7] == ["--resume", PC] and got[-1] == (PC, "또")
+
+
+def test_pc_hook_tell(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from hermes.agents import pc_hook
+    seen = []
+    state = {"sessions": [{"id": PC, "req": {"kind": "next", "status": "open"}},
+                          {"id": "asking", "req": {"kind": "ask", "status": "open"}}, {"id": "working"}]}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def out(self, d):
+            b = json.dumps(d).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            self.out(state if self.path == "/api/state" else {})
+
+        def do_POST(self):
+            seen.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            self.out({"ok": True, "how": "sent"})
+
+    s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d" % s.server_address[1]
+    try:
+        monkeypatch.setenv("HERMES_HOOK_URL", url)
+        assert pc_hook.tell(PC, "말") is True and seen == [("/api/tell", {"sid": PC, "text": "말"})]
+        for sid in ("asking", "working", "모름"):                # 질문 중 · 일하는 중 · 관제탑이 모름 = 안 넣음
+            assert pc_hook.tell(sid, "말") is False
+        assert len(seen) == 1
+        monkeypatch.setenv("HERMES_HOOK_URL", "http://192.0.2.1:8791")
+        assert pc_hook.base_url() is None and pc_hook.tell(PC, "말") is False   # 이 PC 밖 주소는 안 씀
+    finally:
+        s.shutdown()
+        s.server_close()
+    monkeypatch.setenv("HERMES_HOOK_URL", url)
+    assert pc_hook.tell(PC, "말") is False                                   # 관제탑 없음 = 원래 길

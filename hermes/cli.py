@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import (__version__, accounts, appask, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update, viewer,
                webapp, webpush, winjob, winsetup)
+from .agents import pc_hook
 from .agents.claude_code import ClaudeCodeAgent
 from .agents.echo import EchoAgent
 from .agents.gemini_agy import GeminiAgyAgent
@@ -47,7 +48,8 @@ def claude_agent(cfg, key="claude", permit_cfg=None):
     a = cfg.agent(key)
     return ClaudeCodeAgent(config.agent_store(key), config.work_dir(), timeout=int(cfg.get("turn_timeout_s") or 1800),
                            permit=permit_cfg(key) if permit_cfg else None, mode=cfg.get("claude_mode"), key=key,
-                           claude_dir=None if key == "claude" else a.get("dir"), name=str(a.get("name") or ""))
+                           claude_dir=None if key == "claude" else a.get("dir"), name=str(a.get("name") or ""),
+                           hook=pc_hook.tell)
 
 
 def build_agents(cfg, permit_cfg=None):
