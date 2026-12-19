@@ -2,10 +2,11 @@
 지금 기기 펌웨어가 관제탑에 쓰는 주소 · JSON 모양 그대로 답합니다 (펌웨어 안 고침).
 
 1 차 주소: GET /api/settings · /api/state · /api/session
-           POST /api/answer · /api/tell · /api/new · /api/stop · /api/settings
+           POST /api/answer · /api/tell · /api/new · /api/stop · /api/settings · /api/bell (1.4.23 끝나면 알림)
 1.4 주소: GET /api/view · /api/view/page (답 속 PDF · HTML · 그림 → 쪽 JPEG, viewer.py).
 3 차 주소: GET /dev/fw/info · /dev/fw/bin (펌웨어 새 판) · POST /dev/crash (고장 기록) — 관제탑 기기 입구와 같은 계약 (devfw.py).
-그 밖 = 404 (사진 · 음성 · 녹음 등은 다음 차례).
+1.4.23: 기기 앱 길 = 가상 기기와 같은 devapps (brain.devapps) — /api/voice · /api/photo · /api/meet/* (자막 live 포함) ·
+       /api/rec · /api/games* (이진 본문 = 경로마다 상한 · 종류 검사). 그 밖 = 404.
 4 차: 1 차 주소 처리 (parse_query · load_body · api_get · api_post) 는 웹앱 가상 기기 (webapp.py) 도 같이 부름.
 토큰은 기기마다 하나, gate.json 에 해시만 (pair.py). 원문은 QR 이나 device_nvs.csv (USB 굽기용) 에만.
 gate.json 이 바뀌면 다시 읽어서 짝 추가 · 끊기가 재시작 없이 듣습니다.
@@ -43,7 +44,7 @@ BUSY_MAX = 16                      # 동시에 처리하는 요청 수
 CONN_MAX = 32                      # 동시에 잡고 있는 연결 수 (넘치면 그 연결만 바로 닫음)
 IP_CONN_MAX = 8                    # 주소 하나가 동시에 잡는 연결 수 (인증 전에 한 주소가 다 채우지 못하게)
 API_GET = ("/api/settings", "/api/state", "/api/session", "/api/view", "/api/view/page")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
-API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings")
+API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings", "/api/bell")
 BAD = 400, {"ok": False, "error": "요청 모양이 이상해요"}
 OOPS = 500, {"ok": False, "error": "뇌 오류"}
 
@@ -123,6 +124,12 @@ def api_post(brain, path, d):
         return brain.answer(d)
     if path == "/api/settings":
         err = brain.set_settings(d)
+        return (400 if err else 200), {"ok": not err, "error": err}
+    if path == "/api/bell":                            # 끝나면 알림 (1.4.23)
+        sid = d.get("id") or ""
+        if not ok_id(sid):
+            raise ValueError("id 모양")
+        err = brain.set_bell(sid, bool(d.get("on")))
         return (400 if err else 200), {"ok": not err, "error": err}
     return 404, {}
 
@@ -415,6 +422,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _get(self):
         path, q = self.query()
+        if self.vapp("GET", path):
+            return
         if path in devfw.FW:
             return self.fw(path, devfw.query(urllib.parse.urlsplit(self.path).query, devfw.FW[path]))
         if path == "/api/view":
@@ -426,12 +435,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, _ = self.query()
         if path == "/dev/crash":
             return self.crash()
+        if self.vapp("POST", path):
+            return
         if path not in API_POST:
             return self.out(404, {})                 # 본문은 안 읽고 연결을 닫음
         if path == "/api/answer" and self.from_self():
             log.warning("같은 PC 에서 온 허락 답을 막았어요 %s", self.client_address[0])
             return self.out(403, {"ok": False, "error": "허락은 기기에서만 할 수 있어요"})
         self.out(*api_post(self.server.brain, path, self.body()))
+
+    def vapp(self, method, path):
+        """기기 앱 길이면 처리하고 참 (말하기 · 사진 · 회의 녹음 · 녹음 카드 · 게임 = 웹앱 가상 기기와 같은 devapps)."""
+        from . import devapps                         # 늦게 읽기 (devapps 가 gate 를 읽어서)
+        apps = getattr(self.server.brain, "devapps", None)
+        if not apps or path not in (devapps.GET_PATHS if method == "GET" else devapps.POST_PATHS):
+            return False
+        try:
+            code, obj = apps.route(method, path, urllib.parse.urlsplit(self.path).query, self.raw, self.body)
+        except devapps.BodyError as e:
+            code, obj = e.code, {"ok": False, "error": str(e)}
+        self.out(code, obj, "application/octet-stream") if isinstance(obj, bytes) else self.out(code, obj)
+        return True
+
+    def raw(self, ctype, limit, empty=False):
+        """이진 본문: Content-Type 이 ctype, 0 < n ≤ limit (empty = 0 도 됨). 아니면 BodyError (조금 넘치면 읽어 버림)."""
+        from .devapps import BodyError
+        n = int(self.headers.get("Content-Length") or 0)
+        got = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if self.headers.get("Transfer-Encoding") or n < 0:
+            raise BodyError(411, "본문 크기를 알 수 없어요")
+        if got != ctype or n > limit or (n == 0 and not empty):
+            if 0 < n <= limit + DRAIN_MAX:
+                self.rfile.read(n)
+            raise BodyError(415 if got != ctype else 413, "본문 종류 · 크기가 달라요 (%s, %d 바이트까지)" % (ctype, limit))
+        data = self.rfile.read(n) if n else b""
+        if len(data) != n:
+            raise ValueError("본문이 덜 옴")
+        return data
 
     def fw(self, path, q):
         """info = 지금 올려 둔 판 · bin = 그 판의 조각 (sha 가 지금 판이 아니면 409 → 기기가 처음부터).

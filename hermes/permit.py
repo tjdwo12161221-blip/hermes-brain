@@ -10,9 +10,13 @@ sid = 뇌 전체 id (예 "claude:<uuid>"). 같은 세션의 물음은 하나씩 
 「다 허용」 (3 차, auto) = auto() 가 참이면 묻지 않고 바로 허용 (웹앱 스위치 → 뇌 메모리 · 설정 파일엔 안 남음).
 객관식 (1.4, AskUserQuestion) = kind "ask" 물음 (questions · 보기). 「다 허용」 이어도 기기에 띄움.
   답 = {"id", "answers": {질문 글: 고른 보기 (여러 개면 ", " 로)}} → 허용 + updatedInput.answers (원래 질문 글로 되돌려).
+바뀔 내용 (1.4.23) = perm 물음의 what: [요약, "− 지운 줄", "+ 더한 줄", …] (Edit · MultiEdit · Write · NotebookEdit 만).
+  permit_mcp 가 원본 입력으로 만들어 slim 결과의 "_what" 칸에 실어 보냄 (Write 는 지금 파일과 비교, 512 KB 까지).
 """
+import difflib
 import itertools
 import logging
+import os
 import secrets
 import threading
 import time
@@ -36,6 +40,8 @@ DENIED = "기기에서 거절했어요"
 ENDED = "클로드 차례가 끝나 거절했어요"
 SAID = "사용자가 기기에서 보기 대신 말로 답했어요: %s"
 SAY_N = 2000
+WHAT_N, WHAT_W = 7, 80                          # 바뀔 내용 = 요약 + 6 줄, 줄마다 80 자
+WHAT_FILE_MAX, WHAT_LINES_MAX = 512 * 1024, 5000 # Write 비교: 지금 파일 크기 · 줄 수 상한 (넘으면 줄 수만)
 FIELD = {"Bash": "command", "PowerShell": "command", "Edit": "file_path", "Write": "file_path",
          "MultiEdit": "file_path", "Read": "file_path", "NotebookEdit": "notebook_path", "WebFetch": "url"}
 
@@ -69,6 +75,72 @@ def ask_qs(v):
     return out
 
 
+def _lines(s):
+    return s.splitlines() if isinstance(s, str) else []
+
+
+def _diff(a, b):
+    """옛 줄 · 새 줄 → (지운 수, 더한 수, ["−" 또는 "+" 와 줄 글, …])."""
+    rm = add = 0
+    out = []
+    for ln in list(difflib.unified_diff(a, b, n=0, lineterm=""))[2:]:   # 앞 두 줄 = 파일 머리
+        if ln.startswith("@@"):
+            continue
+        if ln[:1] == "-":
+            rm += 1
+            out.append(("−", ln[1:]))
+        elif ln[:1] == "+":
+            add += 1
+            out.append(("+", ln[1:]))
+    return rm, add, out
+
+
+def _now_file(path):
+    """Write 대상의 지금 줄들: 없음 = None · 너무 큼 = False."""
+    if not isinstance(path, str) or not path or not os.path.isfile(path):
+        return None
+    if os.path.getsize(path) > WHAT_FILE_MAX:
+        return False
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8", "replace").splitlines()
+
+
+def change_lines(tool, inp):
+    """허락 물음에 보일 바뀔 내용 → [요약, "− 줄", "+ 줄", …] (7 개 · 80 자까지) 또는 [] (모르는 도구 · 오류)."""
+    try:
+        d = []
+        if tool == "Edit":
+            rm, add, d = _diff(_lines(inp.get("old_string")), _lines(inp.get("new_string")))
+            head = "−%d +%d 줄" % (rm, add) + (" · 전부 바꿈" if inp.get("replace_all") else "")
+        elif tool == "MultiEdit":
+            eds = [e for e in inp.get("edits") if isinstance(e, dict)] if isinstance(inp.get("edits"), list) else []
+            rm = add = 0
+            for e in eds[:50]:
+                r, a, x = _diff(_lines(e.get("old_string")), _lines(e.get("new_string")))
+                rm, add, d = rm + r, add + a, d + x
+            head = "−%d +%d 줄 · %d 군데" % (rm, add, len(eds))
+        elif tool == "Write":
+            new = _lines(inp.get("content"))
+            old = _now_file(inp.get("file_path"))
+            if old is None:
+                head, d = "새 파일 · %d 줄" % len(new), [("+", x) for x in new[:WHAT_N]]
+            elif old is False or len(old) + len(new) > WHAT_LINES_MAX:
+                head = "덮어쓰기 · %s → %d 줄" % ("큰 파일" if old is False else "%d" % len(old), len(new))
+            else:
+                rm, add, d = _diff(old, new)
+                head = "덮어쓰기 · −%d +%d 줄" % (rm, add)
+        elif tool == "NotebookEdit":
+            mode = inp.get("edit_mode") if inp.get("edit_mode") in ("insert", "delete") else "replace"
+            new = [] if mode == "delete" else _lines(inp.get("new_source"))
+            head = {"insert": "새 칸", "delete": "칸 지움", "replace": "칸 바꿈"}[mode] + ("" if mode == "delete" else " · %d 줄" % len(new))
+            d = [("+", x) for x in new[:WHAT_N]]
+        else:
+            return []
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+    return [head] + [one_line("%s %s" % (m, _flat(x) or "(빈 줄)"), WHAT_W) for m, x in d[:WHAT_N - 1]]
+
+
 def slim(tool, inp):
     """permit_mcp → local 로 보낼 입력 = 표시 칸 · description 만, 한 줄로 펴서 SEND_N 자까지.
     객관식은 질문 · 보기만 (ask_qs). → (입력, 표시 칸을 잘랐나)"""
@@ -87,6 +159,9 @@ def slim(tool, inp):
             v = v[:SEND_N // 2] + " " + v[-(SEND_N - SEND_N // 2 - 1):]
             cut = cut or f == k
         out[f] = v
+    what = change_lines(tool, inp)
+    if what:
+        out["_what"] = what
     return out, cut
 
 
@@ -103,9 +178,15 @@ def make_req(qid, tool, inp, cut=False):
         v, cut = v[:HEAD_N] + " … " + v[-TAIL_N:], True
     why = inp.get("description")
     name = one_line(clean_text(tool), TOOL_N)
-    return {"id": qid, "kind": "perm", "tool": name, "desc": v,
-            "why": one_line(clean_text(why), WHY_N) if isinstance(why, str) else "",
-            "always": "" if cut or tool in NO_ALWAYS else name, "pc": False}
+    req = {"id": qid, "kind": "perm", "tool": name, "desc": v,
+           "why": one_line(clean_text(why), WHY_N) if isinstance(why, str) else "",
+           "always": "" if cut or tool in NO_ALWAYS else name, "pc": False}
+    what = inp.get("_what")
+    if isinstance(what, list):
+        what = [one_line(clean_text(x), WHAT_W) for x in what[:WHAT_N] if isinstance(x, str)]
+        if what:
+            req["what"] = what
+    return req
 
 
 def _ask_answers(qs, answers):

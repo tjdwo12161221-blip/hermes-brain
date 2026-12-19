@@ -1,6 +1,6 @@
 // tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 시안 sha256 8248d4a56e56
 "use strict";
-const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin"];
+const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/bell", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin"];
 const fetchRaw = window.fetch.bind(window);
 function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (!p) return; p.hidden = !on; if (on && !p.querySelector(".pinf")) pinForm(p) }
 // 1.4.12 홈 화면 앱 = 사파리 쿠키를 안 이어받음 → 로그인된 화면 「알림」 의 일회용 숫자 8 자리를 여기 넣고 들어감
@@ -402,7 +402,7 @@ const MUSE = (() => {
     const max = Math.max(0, fd.scrollHeight - fd.clientHeight); M.off = Math.min(M.off, max); fd.scrollTop = max - M.off;
     if (O && !(selEl && M.open[M.akey])) {                       // 펼친 답을 읽는 동안엔 선택지 · 허락 칸 숨김 (화면 작음)
       const r = s.req;
-      if (r.kind === "perm") { const c = el("div", "hvcard"); c.appendChild(el("div", "ct", (r.tool || "도구") + " 허락 요청")); c.appendChild(el("div", "cx", r.desc || r.tool || "")); if (r.why) c.appendChild(el("div", "ca", r.why)); b2.appendChild(c) }
+      if (r.kind === "perm") { const c = el("div", "hvcard"); c.appendChild(el("div", "ct", (r.tool || "도구") + " 허락 요청")); c.appendChild(el("div", "cx", r.desc || r.tool || "")); if (r.why) c.appendChild(el("div", "ca", r.why)); whatBox(c, r.what); b2.appendChild(c) }
       if (r.kind === "ask" && O.q) {                                // AI 가 묻는 중 = 질문 글을 카드로 (다음 후보와 다른 모양)
         const c = el("div", "hvcard ask"); c.appendChild(el("div", "ct", ["질문", O.qn, O.tag, O.multi ? "여럿 고르기" : ""].filter(Boolean).join(" · ")));
         c.appendChild(el("div", "cx", O.q)); b2.appendChild(c);
@@ -670,7 +670,19 @@ function stallItems(s) {
   return out;
 }
 function fileItems(s) { return FEAT ? (s.files || []).map((f, i) => ({ t: f.name, file: f, fi: i, act: "file" })) : [] }
-function notifyItems(s) { return FEAT && (s.state === "working" || s.state === "stalled" || s.state === "question") ? [{ t: "끝나면 알림 · " + (NOTIFY[s.id] ? NOTIFY_T[NOTIFY[s.id]] : "꺼짐"), act: "notify", cls: "sub" }] : [] }
+function notifyItems(s) { return s.state === "working" || s.state === "stalled" || s.state === "question" ? [{ t: "끝나면 알림 · " + (s.bell ? "켜짐" : "꺼짐"), act: "notify", cls: "sub" }] : [] }
+function whatBox(box, what) {                       // 허락 물음의 바뀔 내용 (1.4.23): 첫 줄 요약 · − 지운 줄 빨강 · + 더한 줄 초록
+  if (!Array.isArray(what) || !what.length) return;
+  const w = el("div", "what"); w.appendChild(el("div", "wh", String(what[0])));
+  what.slice(1).forEach(x => { x = String(x); w.appendChild(el("div", "wl" + (x[0] === "−" ? " rm" : x[0] === "+" ? " add" : ""), x)) });
+  box.appendChild(w);
+}
+async function bellSet(s) {                          // 끝나면 알림 켜고 끄기 → 뇌가 끝날 때 기기 진동 + 폰 알림
+  const on = !s.bell; s.bell = on; tick(); toast(on ? "끝나면 알려 줄게요" : "끝나면 알림 끔"); draw();
+  if (DEMO) return;
+  try { const r = await fetch("/api/bell", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: s.id, on }) }); const j = await r.json(); if (!j.ok) throw j.error }
+  catch (e) { s.bell = !on; edge(); toast(typeof e === "string" && e ? e : "뇌에 못 붙었어요"); draw() }
+}
 function readItems(s, c) { return fileItems(s).concat(s.req ? pickItems(s, c) : stallItems(s), notifyItems(s)) }
 const cur = () => stack[stack.length - 1];
 const UNDO_MS = 3000;
@@ -939,6 +951,7 @@ function draw() {
           box.appendChild(el("div", "hd", (s.req.tool || "") + " 허락 요청"));
           box.appendChild(el("div", "qq code", s.req.desc || s.req.tool || ""));
           if (s.req.why) box.appendChild(el("div", "why", s.req.why));
+          whatBox(box, s.req.what);
         }
         const m0 = opEls.length;
         mIts.forEach((it, j) => {
@@ -979,8 +992,15 @@ function draw() {
     }
   } else if (c.v === "meet") {
     const mv = el("div", "mv");
-    if (meet) { const t = el("div", "t", meetClock()); t.id = "meetBig"; mv.appendChild(t); const lv = el("div", "lv"), i = el("i"); i.id = "meetLv"; lv.appendChild(i); mv.appendChild(lv);
-      mv.appendChild(el("div", "s", "회의 녹음 중" + (meet.q.length > 1 ? " · 못 올린 조각 " + meet.q.length : ""))); mv.appendChild(el("div", "s", "누르면 끝내고 정리 · Esc 는 계속 녹음")) }
+    if (meet) { mv.classList.add("cap");               // 1.4.23: 위 작은 시계 · 아래 한국어 자막 크게 (새 줄 아래, 앞 줄 흐리게)
+      const top = el("div", "mtop"); top.appendChild(el("span", "dot", "●")); const t = el("span", "t", meetClock()); t.id = "meetBig"; top.appendChild(t);
+      const lv = el("div", "lv"), i = el("i"); i.id = "meetLv"; lv.appendChild(i); top.appendChild(lv); mv.appendChild(top);
+      const cap = el("div", "caps"), L = meet.live.lines.slice(-4);
+      if (!L.length) cap.appendChild(el("div", "cl wait", "듣는 중…"));
+      L.forEach((x, k) => cap.appendChild(el("div", "cl" + (k === L.length - 1 ? " new" : ""), x.x)));
+      mv.appendChild(cap);
+      const note = [meet.live.err, meet.q.length > 1 ? "못 올린 조각 " + meet.q.length : ""].filter(Boolean).join(" · ");
+      mv.appendChild(el("div", "s", note || "회의 녹음 중 · 누르면 끝내고 정리")) }
     else mv.appendChild(el("div", "s", "녹음 끝"));
     view.appendChild(mv); hint(["가운데", "끝내기"], ["Esc", "계속"]);
   } else if (c.v === "rec") {
@@ -1352,7 +1372,7 @@ function decorate(g, s) {
   g.appendChild(ic); g.appendChild(bd); if (ag) g.appendChild(ag); if (nd) g.prepend(nd);
   if (s.allSeen || s.meetItem) g.classList.add("nochev");
   if (s.newSess) bd.querySelector(".tt").textContent = "새 세션";
-  if (FEAT && s.id && NOTIFY[s.id]) { const tt = bd.querySelector(".tt"); if (tt) { const b = el("span", "bell"); b.innerHTML = BELL_SVG; tt.appendChild(b) } }
+  if (s.id && s.bell) { const tt = bd.querySelector(".tt"); if (tt) { const b = el("span", "bell"); b.innerHTML = BELL_SVG; tt.appendChild(b) } }
 }
 function h1Rows(view, items, c, T, calm) {
   let sec = null, last = null;
@@ -1709,6 +1729,7 @@ const HAP = {
   rampUp:   { drv: 82, vib: [6, 50, 12, 40, 22, 30, 40] },
   rampDown: { drv: 70, vib: [40, 30, 22, 40, 12, 50, 6] },
   long:     { drv: 15, vib: [600] },
+  bell:     { drv: 12, vib: [12, 70, 12, 70, 90] },   // 끝나면 알림 (1.4.23): 짧게 두 번 + 길게
 };
 const HAP_GAIN = [0, 0.6, 1, 1.5];
 let inRoll = false, lastHap = null;
@@ -1914,7 +1935,7 @@ function click() {
     const s = find(c.id);
     if (c.zone === "opts" && s) { const it = readItems(s, c)[c.opt]; if (!it) return;
       if (it.act === "file") { stack.push({ v: "file", sid: s.id, fi: it.fi, sel: 0 }); tick(); draw(); return }
-      if (it.act === "notify") { stack.push({ v: "notify", sid: s.id, sel: Math.max(0, NOTIFY_OPTS.indexOf(NOTIFY[s.id] || "")) }); tick(); draw(); return }
+      if (it.act === "notify") { bellSet(s); return }
       if (s.req) pickAct(s, c, it); else stallAct(s, it); return }
     if ((c.scroll || 0) >= (c.max || 0)) { edge(); return }
     c.scroll = Math.min(c.max, (c.scroll || 0) + Math.round((c.viewH || 500) * 0.8)); c.mode = s && s.state === "working" && c.scroll >= c.max - 2 ? "follow" : "free"; tick(); draw();
@@ -2341,7 +2362,8 @@ function toPcm16(chunks, rate) {
   return out;
 }
 let meet = null;
-const MEET_SLICE_S = 10;
+const MEET_SLICE_S = 5;                             // 1.4.23: 자막이 빨리 오게 10 → 5 초
+let rangAt = null;
 function meetClock() { if (!meet) return ""; const s = Math.floor((Date.now() - meet.t0) / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0") }
 async function meetStart() {
   if (!audio) { toast("먼저 화면을 한 번 눌러 시작하세요"); return }
@@ -2350,7 +2372,7 @@ async function meetStart() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     const src = audio.createMediaStreamSource(stream), proc = audio.createScriptProcessor(4096, 1, 1), mute = audio.createGain(); mute.gain.value = 0;
-    meet = { id, t0: Date.now(), stream, src, proc, rate: audio.sampleRate, buf: [], n: 0, seq: 0, q: [], sending: false, lv: 0 };
+    meet = { id, t0: Date.now(), stream, src, proc, rate: audio.sampleRate, buf: [], n: 0, seq: 0, q: [], sending: false, lv: 0, live: { n: 0, lines: [], err: "", at: 0, busy: false } };
     proc.onaudioprocess = ev => {
       if (!meet) return; const x = new Float32Array(ev.inputBuffer.getChannelData(0)); meet.buf.push(x); meet.n += x.length;
       if (rec && rec.shared) rec.chunks.push(x);
@@ -2367,7 +2389,18 @@ function meetTick() {
   [$("meetT"), $("meetBig")].forEach(e => { if (e) e.textContent = (e.id === "meetT" ? "● " : "") + t });
   const lv = $("meetLv"); if (lv) lv.style.width = Math.min(100, meet.lv * 260) + "%";
   const ag = document.querySelector(".it.meet.on .ag"); if (ag) ag.textContent = t;
-  if (meet.stream.getAudioTracks().every(tr => tr.readyState === "ended")) { toast("마이크가 끊겨 녹음을 끝냈어요"); meetStop() }
+  if (meet.stream.getAudioTracks().every(tr => tr.readyState === "ended")) { toast("마이크가 끊겨 녹음을 끝냈어요"); meetStop(); return }
+  const c = cur(); if (!DEMO && c && c.v === "meet" && !meet.live.busy && Date.now() - meet.live.at > 1800) meetLive(meet);
+}
+async function meetLive(m) {                         // 실시간 자막 (1.4.23): 회의 화면이 보이는 동안 1.8 초마다 새 줄
+  const L = m.live; L.busy = true; L.at = Date.now();
+  try {
+    const j = await (await fetch("/api/meet/live?id=" + m.id + "&n=" + L.n, { cache: "no-store" })).json();
+    if (j.ok) { const was = L.lines.length + "|" + L.err;
+      (j.lines || []).forEach(x => { if (x.n > L.n) { L.lines.push(x); L.n = x.n } }); L.lines = L.lines.slice(-40); L.err = j.err || "";
+      const c = cur(); if (meet === m && c && c.v === "meet" && was !== L.lines.length + "|" + L.err) draw() }
+  } catch (e) {}
+  L.busy = false;
 }
 function meetFlush() { if (!meet || !meet.n) return; meet.q.push({ seq: meet.seq++, data: toPcm16(meet.buf, meet.rate) }); meet.buf = []; meet.n = 0; meetSend(meet) }
 async function meetSend(m) {
@@ -2460,15 +2493,18 @@ async function poll() {
     else { const on = !sleeping && !document.body.classList.contains("dim") && document.visibilityState === "visible" ? 1 : 0;
            const r = await fetch("/api/state?dev=1&on=" + on + "&idle=" + Math.round((Date.now() - lastInput) / 1000), { cache: "no-store" }); if (!r.ok) throw 0; d = await r.json() }
     lastOk = Date.now(); trackSess(d);
+    let rung = null;                                  // 종 (1.4.23): 뇌의 rang.at 이 커지면 울림 (처음 본 값 = 기준)
+    if (!DEMO) { const ra = d.rang && +d.rang.at || 0;
+      if (rangAt == null) rangAt = ra;
+      else if (ra > rangAt) { rangAt = ra; rung = d.rang.id; beep([660, 880, 1175], 0.09, 0.2); hap("bell"); wakeScreen(); toast("끝남 · " + (d.rang.title || "세션")) } }
     if (!DEMO && d.phone != null) { const a = $("phoneLink"); if (a) a.textContent = "받은 사진" + (d.phone ? " " + d.phone : "") }
     if (prev && prev.v !== d.v) {
       const before = new Map(prev.sessions.map(s => [s.id, s.state])), rank = { question: 3, stalled: 2, done: 1 };
       let pick = null; for (const s of d.sessions) { const w = before.get(s.id); if (w && w !== s.state && rank[s.state] && (!pick || rank[s.state] > rank[pick.state])) pick = s }
       const pr = new Set((prev.recs || []).filter(c => c.status === "ready").map(c => c.id)), newRec = (d.recs || []).some(c => c.status === "ready" && !pr.has(c.id));
       data = d; prev = d; lastChange = Date.now();
-      if (FEAT) d.sessions.forEach(s => { const k = NOTIFY[s.id], w = before.get(s.id); if (k && w && w !== "done" && s.state === "done") { delete NOTIFY[s.id]; notifySave(); if (k === "dev") { beep([660, 880, 1175], 0.09, 0.2); hap("double"); wakeScreen(); toast("끝남 · " + s.title) } } });
       if (newRec && S.alerts !== "off") { beep([523, 784], 0.1, 0.18); hap("double"); wakeScreen() }
-      if (pick && S.alerts !== "off" && !(S.alerts === "important" && pick.state === "done")) { alertFor(pick); return }
+      if (pick && pick.id !== rung && S.alerts !== "off" && !(S.alerts === "important" && pick.state === "done")) { alertFor(pick); return }
     }
     if (!prev) lastChange = Date.now();
     prev = d; data = d; usageAlert(); if (cur().v !== "voice") draw(); else leds();
@@ -2660,7 +2696,7 @@ function hdSnap() {
                since: x.since != null && isFinite(+x.since) ? +x.since : null, stopping: hdStopping(t.sid, x) };
     }),
     current: sid,
-    prompt: O && r ? { sid, rid: hdStr(r.id), kind: hdStr(r.kind), head: hdStr(O.head), tool: hdStr(r.tool), desc: hdStr(O.desc || r.desc), why: hdStr(r.why),
+    prompt: O && r ? { sid, rid: hdStr(r.id), kind: hdStr(r.kind), head: hdStr(O.head), tool: hdStr(r.tool), desc: hdStr(O.desc || r.desc), why: hdStr(r.why), what: Array.isArray(r.what) ? r.what.map(hdStr) : [],
                        options: O.list.map(o => hdStr(o.t)), descs: O.list.map(o => hdStr(o.ds)), acts: O.list.map(o => hdStr(o.act)) } : null,
     pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0, stop: !!p.stop } : null,
     talk: HD.talk,

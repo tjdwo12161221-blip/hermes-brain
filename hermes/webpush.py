@@ -219,6 +219,16 @@ class Push:
             log.warning("폰 알림 푸시 서버 답 %d", code)
         return code
 
+    def ring(self, r):
+        """종 (1.4.23): 켠 세션이 끝남 → 알림 설정과 상관없이 보냄. 이 끝은 tick 이 다시 안 보냄."""
+        self._sent[(r["id"], "done", None)] = self.clock()
+        subs = self.subs()
+        if not subs:
+            return 0
+        obj = self.line(r)
+        threading.Thread(target=lambda: [self.send(s, obj) for s in subs], name="hermes-ring", daemon=True).start()
+        return len(subs)
+
     def test(self):
         return [{"host": urllib.parse.urlsplit(s["endpoint"]).hostname, "code": self.send(s, TEST)} for s in self.subs()]
 
@@ -248,6 +258,8 @@ class Push:
         st, req = r.get("state"), r.get("req") or {}
         if st == "question" and req.get("kind") == "perm":
             text = "허락 요청: " + str(req.get("desc") or req.get("tool") or "도구 쓰기")
+            if req.get("what"):                        # 바뀔 내용 요약 (1.4.23)
+                text += " · " + str(req["what"][0])
         elif st == "question":
             qs = [q for q in req.get("questions") or [] if isinstance(q, dict)]
             text = (qs[0].get("q") if qs else "") or r.get("note") or "답을 기다려요"

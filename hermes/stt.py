@@ -4,6 +4,7 @@
 키는 머리말 x-goog-api-key 로만 보냄 (주소 · 로그 · 응답 · 오류 글에 안 남김).
 모델 = 설정 stt_model (기본 gemini-flash-latest). generativelanguage v1beta models/<모델>:generateContent.
 입력 = PCM16 · 16 kHz · 모노 → WAV 로 감싸 inline_data audio/wav. 한 번에 5 분까지, 긴 녹음은 5 분씩 나눠 시각을 이어 붙임.
+실시간 자막 (1.4.23) = live(): 회의 녹음 조각 몇 초를 한국어로 (다른 말은 번역), 시간 상한 짧게 · 다시 안 함.
 받아 적은 글은 로그에 안 남김 (길이 · 시간만). urllib 만 씀 (새 의존 없음). 시험은 HTTP 를 바꿔 끼움 (네트워크 안 씀).
 """
 import base64
@@ -33,6 +34,13 @@ RETRY = (429, 500, 502, 503, 504)
 NO_KEY = "받아쓰기 키가 없어요 (PC 웹앱 설정)"
 TS = re.compile(r"^\s*\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*(.*)$")
 
+LIVE_TIMEOUT_S = 30
+LIVE_X_N = 200                      # 자막 한 줄 글자 수 상한
+LIVE_PROMPT = ("회의 녹음의 몇 초짜리 조각이다. 들린 말을 한국어 글로만 적어 그 글만 출력하세요. "
+               "한국어로 한 말은 들린 그대로 받아 적고, 다른 언어 (러시아어 · 영어 등) 로 한 말은 자연스러운 한국어로 "
+               "번역해서 적으세요 (원문은 쓰지 말 것). 말 한 마디가 끝날 때마다 줄을 바꾸고, 시각 · 화자 · 설명 · 따옴표는 "
+               "쓰지 마세요. 앞뒤가 잘린 말은 들린 만큼만. 말소리가 없으면 아무것도 출력하지 마세요.")
+LIVE_PREV = "\n바로 앞 자막 (이어지는 말 참고만, 다시 쓰지 말 것):\n"
 VOICE_PROMPT = ("짧은 한국어 음성이다. 들린 말을 그대로 받아 적어 그 글만 출력하세요 (설명 · 따옴표 없이). "
                 "영어 낱말은 들린 그대로. 말소리가 없으면 아무것도 출력하지 마세요.")
 MEET_PROMPT = ("회의 녹음{part}이다. 한국어로 빠짐없이 받아 적어 주세요. 다른 언어로 말한 부분은 들린 그 언어 그대로.\n"
@@ -176,7 +184,7 @@ def _text(raw):
     return text
 
 
-def _ask(parts, cfg, json_out=False, tries=1):
+def _ask(parts, cfg, json_out=False, tries=1, timeout=TIMEOUT_S):
     """generateContent 한 번 (429 · 5xx · 끊김은 tries 번까지) → 글."""
     k, _ = key()
     if not k:
@@ -191,7 +199,7 @@ def _ask(parts, cfg, json_out=False, tries=1):
         if i:
             SLEEP(2 * i)
         try:
-            code, raw = HTTP("POST", url, {"Content-Type": "application/json", "x-goog-api-key": k}, data, TIMEOUT_S)
+            code, raw = HTTP("POST", url, {"Content-Type": "application/json", "x-goog-api-key": k}, data, timeout)
         except (OSError, http.client.HTTPException) as e:     # URLError · 시간 초과도 OSError
             err = SttError("제미나이에 못 닿았어요 (%s)" % type(e).__name__)
             continue
@@ -216,6 +224,20 @@ def voice(pcm, cfg):
     text = " ".join(_ask([{"text": VOICE_PROMPT}, _audio(pcm)], cfg).split())
     log.info("말하기 받아씀 %.1f 초 → %.1f 초 걸림", len(pcm) / BPS, time.monotonic() - t0)
     return text
+
+
+def live(pcm, cfg, prev=()):
+    """회의 녹음 조각 (몇 초) → 한국어 자막 줄들. 0.3 초 미만 = []."""
+    pcm = pcm[:len(pcm) // 2 * 2]
+    if len(pcm) < BPS * SHORT_S:
+        return []
+    t0 = time.monotonic()
+    prompt = LIVE_PROMPT + (LIVE_PREV + "\n".join(prev) if prev else "")
+    txt = _ask([{"text": prompt}, _audio(pcm)], cfg, timeout=LIVE_TIMEOUT_S)
+    out = [" ".join(x.split())[:LIVE_X_N] for x in txt.splitlines()]
+    out = [x for x in out if x and not x.startswith("```")]
+    log.info("자막 %.1f 초 → %d 줄 · %.1f 초 걸림", len(pcm) / BPS, len(out), time.monotonic() - t0)
+    return out
 
 
 def transcribe(path, cfg):

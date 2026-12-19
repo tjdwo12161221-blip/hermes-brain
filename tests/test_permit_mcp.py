@@ -179,7 +179,8 @@ def test_big_input_sends_display_fields_only(mcp_on):
     r = call_permit(m, 4, inp, tool="Write")
     d = json.loads(r["result"]["content"][0]["text"])
     assert d == {"behavior": "allow", "updatedInput": inp}
-    assert perms.calls == [(SID, "Write", {"file_path": "big.txt", "description": "큰 파일 쓰기"}, False)]
+    assert perms.calls == [(SID, "Write", {"file_path": "big.txt", "description": "큰 파일 쓰기",
+                                           "_what": ["새 파일 · 1 줄", "+ " + "가" * 77 + "…"]}, False)]
 
 
 def test_long_command_sent_head_and_tail(mcp_on):

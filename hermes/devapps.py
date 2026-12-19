@@ -2,7 +2,9 @@
 
 POST /api/voice                    PCM16 16 kHz 모노 (90 초까지) → {"text"} 또는 {"error"} (stt.py)
 POST /api/photo?sid=&note=         JPEG → photos/YYMMDD_HHMMSS(_n).jpg + 그 세션에 tell (/api/tell 과 같은 길) → {"ok", "how", "error"}
-POST /api/meet/start · chunk?id=&seq= · stop {"id"}
+POST /api/meet/start · chunk?id=&seq= · stop {"id"}   ·   GET /api/meet/live?id=&n= (1.4.23 실시간 자막)
+     자막 = 조각이 붙을 때 새 소리가 LIVE_MIN_S 넘고 앞 자막이 안 돌면 뒤에서 stt.live (한국어, 다른 말은 번역) →
+     메모리 줄 {"n", "t" (녹음 초), "x"}. 밀리면 (LIVE_MAX_S 넘게) 앞을 건너뜀 · 실패 = LIVE_WAIT_S 쉬고 다시 (소리는 안 버림).
      조각 = meet_parts/<id>.pcm 에 이어 붙임 (다시 온 조각 무시 · 빠진 칸은 gaps 로 세기만).
      끝 (또는 10 분 조각 없음) → 뒤 스레드: 1 초 미만 = 버림, 아니면 recordings/회의 녹음_<id>.wav + 카드 → 받아쓰기 → 요약
 GET  /api/rec?id=  · POST /api/rec {"id", "act": send|done|retry, "sid"}
@@ -29,7 +31,7 @@ from . import config, gate, stt
 from .config import write_atomic
 
 log = logging.getLogger("hermes.apps")
-GET_PATHS = frozenset(("/api/rec", "/api/games", "/api/games/rom", "/api/games/file"))
+GET_PATHS = frozenset(("/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/meet/live"))
 POST_PATHS = frozenset(("/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
                         "/api/rec", "/api/games/file"))
 PATHS = GET_PATHS | POST_PATHS
@@ -45,6 +47,11 @@ SLOT = re.compile(r"^[0-9]{1,2}$")
 MEET_MIN = 16000 * 2                # 1 초 미만 녹음은 버림
 MEET_IDLE_S = 600                   # 조각이 10 분 안 오면 거기까지로 마무리
 WATCH_S = 30
+LIVE_MIN_S = 6                      # 자막: 새 소리가 이만큼 쌓이면 받아 적기 (제미나이 1 분 10 번 안쪽)
+LIVE_MAX_S = 30                     # 이보다 밀리면 앞을 건너뛰고
+LIVE_BACK_S = 12                    #   끝에서 이만큼만
+LIVE_WAIT_S = 30                    # 실패 (한도 · 끊김) 뒤 쉬는 시간
+LIVE_KEEP, LIVE_SEND = 200, 30      # 들고 있는 줄 · 한 번에 주는 줄
 REC_KEYS = ("id", "kind", "who", "at", "dur", "status", "step", "title", "gist", "todos", "decisions", "session",
             "sent_to", "err")
 REC_SHOW = ("working", "ready", "failed", "queued")
@@ -97,6 +104,8 @@ class Apps:
         self._glk = threading.Lock()                   # 게임 세이브 (15 초 저장 · 메뉴 저장이 같은 .tmp 를 쓰지 않게)
         self._wlk = threading.Lock()
         self._watching = False
+        self._llk = threading.Lock()                   # 자막
+        self._live = {}                                # 녹음 id → {"cur" 바이트, "lines", "n", "busy", "err", "until"}
 
     # ---- 폴더 ----
 
@@ -125,6 +134,8 @@ class Apps:
                 return self.rom(q)
             if path == "/api/games/file":
                 return self.save_get(q)
+            if path == "/api/meet/live":
+                return self.live_get(q)
             return 404, {}
         if path == "/api/voice":
             return self.voice(read(PCM, VOICE_MAX))
@@ -230,7 +241,73 @@ class Apps:
                 f.write(data)
             m["seq"], m["at"] = seq + 1, self.clock()
             write_atomic(d / ("%s.json" % mid), json.dumps(m))
+        self.live_kick(mid)
         return 200, {"ok": True, "error": None}
+
+    # ---- 실시간 자막 (1.4.23) ----
+
+    def live_kick(self, mid):
+        """새 소리가 LIVE_MIN_S 넘고 앞 자막이 안 돌면 뒤에서 받아 적기."""
+        try:
+            size = (self.dir("meet_parts") / ("%s.pcm" % mid)).stat().st_size
+        except OSError:
+            return
+        with self._llk:
+            L = self._live.setdefault(mid, {"cur": 0, "lines": [], "n": 0, "busy": False, "err": "", "until": 0.0})
+            if L["busy"] or self.clock() < L["until"] or size - L["cur"] < LIVE_MIN_S * stt.BPS:
+                return
+            L["busy"] = True
+        self.spawn(lambda: self._live_run(mid, L))
+
+    def _live_run(self, mid, L):
+        data, cur, err, lines = b"", L["cur"], "", []
+        try:
+            with self._mlk:                            # 마무리 (파일 지움) 와 안 겹치게 읽는 동안만
+                with open(self.dir("meet_parts") / ("%s.pcm" % mid), "rb") as f:
+                    size = f.seek(0, 2)
+                    size -= size % 2
+                    if size - cur > LIVE_MAX_S * stt.BPS:          # 밀림 = 끝 몇 초만
+                        cur = size - LIVE_BACK_S * stt.BPS
+                    f.seek(cur)
+                    data = f.read(size - cur)
+            lines = stt.live(data, self.cfg, [x["x"] for x in L["lines"][-2:]])
+        except stt.SttError as e:
+            err = str(e)
+        except OSError:                                # 녹음이 끝나 조각 파일이 없어짐
+            data = b""
+        except Exception:
+            log.exception("자막 실패 %s", mid)
+            err = "자막을 못 만들었어요"
+        with self._llk:
+            L["busy"] = False
+            if err:
+                L["err"], L["until"] = err, self.clock() + (600 if err == stt.NO_KEY else LIVE_WAIT_S)
+                return
+            L["err"], L["cur"] = "", cur + len(data)
+            for x in lines:
+                L["n"] += 1
+                L["lines"].append({"n": L["n"], "t": round(cur / stt.BPS, 1), "x": x})
+            del L["lines"][:-LIVE_KEEP]
+        if data:
+            self.live_kick(mid)                        # 그새 더 쌓였으면 이어서
+
+    def live_get(self, q):
+        mid = q.get("id", "")
+        if not MEET_ID.match(mid):
+            raise ValueError("id")
+        try:
+            n = int(q.get("n") or 0)
+        except ValueError:
+            raise ValueError("n")
+        try:
+            size = (self.dir("meet_parts") / ("%s.pcm" % mid)).stat().st_size
+        except OSError:
+            size = 0
+        with self._llk:
+            L = self._live.get(mid) or {"cur": 0, "lines": [], "n": 0, "err": ""}
+            new = [x for x in L["lines"] if x["n"] > n][-LIVE_SEND:]
+            return 200, {"ok": True, "lines": new, "n": L["n"], "err": L["err"],
+                         "lag": round(max(0, size - L["cur"]) / stt.BPS, 1) if size else 0}
 
     def meet_stop(self, d):
         mid = d.get("id")
@@ -267,6 +344,8 @@ class Apps:
                 _replace(tmp, out)
             pcm.unlink(missing_ok=True)
             meta.unlink(missing_ok=True)
+        with self._llk:
+            self._live.pop(mid, None)
         log.info("회의 녹음 끝 %s %d 초%s", mid, size // MEET_MIN, "" if out else " (버림)")
         if out:
             at = datetime.datetime.strptime("20" + mid, "%Y%m%d_%H%M%S")

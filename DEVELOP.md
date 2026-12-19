@@ -56,7 +56,10 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `POST /api/tell` `{sid, text}` | 세션에 말 보내기 |
 | `POST /api/new` `{text}` | 새 세션 |
 | `POST /api/stop` `{id}` | 멈추기 |
-| `POST /api/answer` | 허락 · 객관식 답 (같은 PC 에서 온 답은 403) |
+| `POST /api/answer` | 허락 · 객관식 답 (같은 PC 에서 온 답은 403). 파일 고치는 허락 물음엔 `what` = 바뀔 내용 줄 |
+| `POST /api/bell` `{id, on}` | 끝나면 알림 켜기 · 끄기. 켠 세션 줄엔 `bell`, 끝나면 `/api/state` 의 `rang` {at, id, title, text} |
+| `POST /api/voice` · `/api/photo` · `/api/meet/start` · `chunk` · `stop` · `GET /api/meet/live?id=&n=` | 말하기 · 사진 · 회의 녹음 · 실시간 자막 (`devapps.py`) |
+| `GET /api/rec` · `POST /api/rec` · `GET /api/games*` | 녹음 카드 · 게임 롬 · 세이브 |
 | `GET /api/view?sid=&path=` · `GET /api/view/page` | 답 속 파일 열기 · 쪽 JPEG |
 | `GET /dev/fw/info?chip=` · `GET /dev/fw/bin?chip=&sha=&off=&n=` | 펌웨어 새 판 알림 · 조각 |
 | `POST /dev/crash?kind=&id=&chip=` | 고장 기록 올리기 |

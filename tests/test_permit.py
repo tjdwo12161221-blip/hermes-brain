@@ -182,7 +182,8 @@ def test_cut_flag_means_no_always():
 def test_slim_keeps_display_fields_only():
     # permit_mcp → local 로 보낼 입력: 표시 칸 · description 만, 각 2000 자까지 (넘으면 앞 · 끝 반씩)
     big = {"file_path": "a.txt", "content": "x" * 300000, "description": "큰 파일"}
-    assert permit.slim("Write", big) == ({"file_path": "a.txt", "description": "큰 파일"}, False)
+    assert permit.slim("Write", big) == ({"file_path": "a.txt", "description": "큰 파일",
+                                          "_what": ["새 파일 · 1 줄", "+ " + "x" * 77 + "…"]}, False)
     assert permit.slim("mcp__x__y", {"n": 3, "q": "첫 글자", "r": "둘째"}) == ({"q": "첫 글자"}, False)
     assert permit.slim("Bash", {"timeout": 5}) == ({}, False)
     got, cut = permit.slim("Bash", {"command": "h" * 3000 + "t" * 3000, "description": "d" * 2500})

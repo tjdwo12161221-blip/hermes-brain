@@ -29,6 +29,7 @@ export type DevicePrompt = {
   tool: string
   desc: string
   why: string
+  what?: string[] // 허락 물음의 바뀔 내용 (1.4.23): 첫 줄 요약 · "− " 지운 줄 · "+ " 더한 줄
   options: string[]
   descs: string[] // 보기마다 설명 (없으면 "")
   acts: string[] // 보기마다 할 일 (opt · multiDone · text · allow …)

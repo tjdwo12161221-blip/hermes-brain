@@ -14,6 +14,8 @@ acct = 계정 표시 이름 (기본 계정 · 다른 AI = ""). id 앞붙임은 �
 웹앱이 계정을 더하고 빼면 add_agent · drop_agent (목록을 통째로 바꿔 끼움 → 도는 중인 state 와 안 부딪힘).
 PC 앱 질문 (1.4, apps = appask.AppAsk): 기기에 올린 PC 세션이 데스크톱 앱 질문 창에서 기다리면 같은 객관식을
 req (kind ask, id "<세션 id>:a-<6 자>") 로 띄움. 기기 답 → apps 가 앱 창 보기를 대신 누름 (앱 창은 그대로 떠 있음).
+끝나면 알림 (1.4.23, 종): set_bell 로 켠 세션 = 줄에 bell 참. 그 세션이 끝 (done) 으로 바뀌면 종을 끄고
+rang {"at", "id", "title", "text"} 을 새로 씀 (기기 = at 이 커지면 진동) + on_ring(줄) (폰 알림). 메모리에만 (뇌를 끄면 잊음).
 """
 import hashlib
 import json
@@ -38,6 +40,8 @@ DEV_TITLE_N = 16                                       # 기기 목록 제목 �
 FULL_TITLE_N = 60                                      # 가상 기기 옆 칸 (넓은 화면) 제목 글자 수
 GONE = "이미 끝난 물음이에요"
 NO_PC = "이 세션은 기기에서 답해요"
+BELL_MAX = 20                                          # 종 켠 세션 수 상한
+RANG_N = 80                                            # 울림 글 글자 수
 HIDE_N = 200                                           # 기기가 「PC에서 답하기」 · 「끝」 으로 닫은 물음 id 기억 수
 SET_KEYS, SET_KEY_N, SET_VAL_B = 64, 40, 2048      # 기기 설정: 모두 합쳐 키 수 · 키 길이 · 값 하나 JSON 바이트
 
@@ -59,6 +63,10 @@ class Brain:
         self._new_t = -1e9
         self._hidden = []                              # 기기가 닫은 다음 후보 · PC 앱 질문 id (다시 안 띄움)
         self.full = {}                                 # 마지막 목록의 세션 id → 안 자른 제목 (가상 기기 옆 칸용, 기기 문엔 안 감)
+        self.bells = set()                             # 끝나면 알릴 세션 id (1.4.23)
+        self._last_st = {}                             # 세션 id → 지난 목록의 상태 (종 울림 판단)
+        self.rang = None                               # 마지막 울림 {"at", "id", "title", "text"}
+        self.on_ring = None                            # 울릴 때 부름 (줄) → 폰 알림
 
     def _hook(self, a):
         if self.permits and hasattr(a, "on_turn_end") and a.on_turn_end is None:
@@ -159,6 +167,7 @@ class Brain:
                     rows.append(r)
         rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
         rows = rows[:MAX_ROWS]
+        self._ring(rows)
         self.full = {r["id"]: full[r["id"]] for r in rows if r["id"] in full}
         for r in rows[FULL_ROWS:]:
             t = r.get("text")
@@ -166,10 +175,49 @@ class Brain:
                 r["text"] = t[:ROW_TEXT_N] + " …"
         # 물음 id 도 넣음: 같은 세션에 다음 물음이 바로 떠도 v 가 바뀌게
         allow_all = bool(self.permits and self.permits.auto and self.permits.auto())   # 기기가 「다 허용 중」 표시
-        sig = json.dumps([allow_all] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),
-                                         r.get("title"), r.get("acct")) for r in rows], ensure_ascii=False)
-        return {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
-                "allow_all": allow_all, "sessions": rows}
+        rang = self.rang
+        sig = json.dumps([allow_all, rang and rang["at"]] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),
+                                         r.get("title"), r.get("acct"), r.get("bell")) for r in rows], ensure_ascii=False)
+        out = {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
+               "allow_all": allow_all, "sessions": rows}
+        if rang:
+            out["rang"] = dict(rang)
+        return out
+
+    def _ring(self, rows):
+        """종: 켠 세션이 끝으로 바뀌었으면 울림 (종 끔 · rang · on_ring), 아니면 줄에 bell 참."""
+        rung = []
+        with self._lk:
+            for r in rows:
+                sid, st = r["id"], r.get("state")
+                if sid in self.bells:
+                    if st == "done" and self._last_st.get(sid) != "done":
+                        self.bells.discard(sid)
+                        from .webpush import _summary          # 늦게 읽기 (webpush 가 암호 꾸러미를 읽어서)
+                        self.rang = {"at": float(self.clock()), "id": sid, "title": str(r.get("title") or ""),
+                                     "text": one_line(_summary(r.get("text") or r.get("note")) or "다 됐어요", RANG_N)}
+                        rung.append(r)
+                    else:
+                        r["bell"] = True
+            self._last_st = {r["id"]: r.get("state") for r in rows}
+        for r in rung:
+            log.info("종 울림 %s", r["id"])
+            if self.on_ring:
+                try:
+                    self.on_ring(r)
+                except Exception:
+                    log.exception("종 폰 알림 실패")
+
+    def set_bell(self, sid, on):
+        """끝나면 알림 켜기 · 끄기 → 오류 글 또는 None."""
+        a, _ = self._split(sid)
+        if not a:
+            return "없는 세션이에요"
+        with self._lk:
+            if on and sid not in self.bells and len(self.bells) >= BELL_MAX:
+                return "종은 %d 개까지예요" % BELL_MAX
+            (self.bells.add if on else self.bells.discard)(sid)
+        return None
 
     def _app_req(self, r, pend):
         st, why = self.apps.status(r["id"], pend["tid"])

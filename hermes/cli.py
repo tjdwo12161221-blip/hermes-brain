@@ -134,6 +134,7 @@ def start(cfg, host=None, port=None):
     addr = srv.server_address
     push = webpush.Push(brain, data)                   # 폰 알림 (1.4.12): 구독한 폰에 질문 · 멈춤 · 끝
     threading.Thread(target=push.loop, args=(srv.stop_ev,), name="hermes-push", daemon=True).start()
+    brain.on_ring = push.ring                          # 끝나면 알림 (1.4.23): 종 켠 세션이 끝나면 폰에도
     web_key = webapp.load_key(data / "web.key")       # 웹앱 키: 자료 폴더 (이 계정만 읽음) 그대로, 웹앱 「키 새로 만들기」 로만 바뀜
     loc.web = webapp.Web(brain, cfg, gdir, types.SimpleNamespace(
         host=lambda: addr[0], port=lambda: addr[1], mdns=mdns.host_name, fingerprint=lambda: gate.fingerprint(gdir),
@@ -144,6 +145,7 @@ def start(cfg, host=None, port=None):
             make=lambda k: claude_agent(cfg, k, writer), used=lambda k: config.agent_store(k).parent.exists(),
             extra=lambda: [a.claude_dir() for a in brain.agents.values() if hasattr(a, "claude_dir")]),
         push=push)
+    brain.devapps = loc.web.apps                       # 실물 기기 문도 같은 기기 앱 길 (1.4.23)
     try:
         loc.web.apps.boot()                            # 처리 중에 꺼진 녹음 카드 · 남은 회의 조각
     except Exception:

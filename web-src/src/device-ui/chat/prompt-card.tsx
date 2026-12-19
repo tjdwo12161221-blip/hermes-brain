@@ -80,6 +80,19 @@ function Confirmation({ prompt }: { prompt: DevicePrompt }) {
           {prompt.desc}
         </pre>
       ) : null}
+      {prompt.what?.length ? (
+        <div className="basis-full overflow-hidden rounded-md border px-2.5 py-1.5 font-mono text-xs" data-slot="prompt-what">
+          <div className="font-semibold text-muted-foreground">{prompt.what[0]}</div>
+          {prompt.what.slice(1).map((x, i) => (
+            <div
+              key={i}
+              className={"truncate " + (x.startsWith("−") ? "text-destructive" : x.startsWith("+") ? "text-success" : "text-muted-foreground")}
+            >
+              {x}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <ItemActions className="basis-full flex-wrap justify-end">
         {order.map((i) => (
           <Button
