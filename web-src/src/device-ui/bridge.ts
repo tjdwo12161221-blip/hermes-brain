@@ -16,6 +16,8 @@ export type DeviceTab = {
   text: string
   ask: string
   unseen: boolean
+  since: number | null // 일하는 중이면 지금 차례가 몇 초째인지 (뇌가 준 값, 받은 때 기준)
+  stopping: boolean // 멈추기를 보냈고 아직 일하는 중
 }
 
 /** 지금 칸 세션이 묻는 것 (허락 · 선택지). options 차례 = answer 의 번호. */
@@ -28,6 +30,8 @@ export type DevicePrompt = {
   desc: string
   why: string
   options: string[]
+  descs: string[] // 보기마다 설명 (없으면 "")
+  acts: string[] // 보기마다 할 일 (opt · multiDone · text · allow …)
 }
 
 /** 답 속 파일 (AI 답의 Windows 경로 중 PDF · HTML · 그림). path = 답 원문 글자 그대로. */
@@ -70,6 +74,7 @@ export interface HermesDevice {
   send(text: string): SendResult
   answer(sid: string, rid: string, index: number): boolean
   cancel(): boolean
+  stop(): boolean // 지금 세션 멈추기 (기기 길게 누르기와 같은 길 = 3 초 보내기 막대)
   logo(kind: string): string
   files(text: string): DocFile[] // 답 원문 → 파일 (기기 세션 칸과 같은 규칙)
   open(sid: string, path: string): boolean // 기기 화면에 뷰어 열기 (그 세션 칸으로 가서)

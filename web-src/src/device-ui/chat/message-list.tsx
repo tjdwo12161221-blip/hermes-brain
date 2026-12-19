@@ -11,6 +11,8 @@ import { dropNext, RichText } from "./rich-text"
 
 // 대화 목록 = shadcn.io Message (내 말 align="end" · AI 말 start). 말풍선은 작은 Bubble 하나 (shadcn.io bubble 부품 자리).
 // 받는 것: 차례 · 일하는 중 · 멈춤 글 · 기기 뷰어 상태 (답 속 파일 줄 = FileList).
+// 1.4.16: 「일하는 중」 줄은 글 칸 위 자리 (side-panel) 로 옮김. 내가 멈춘 것 (뇌 note 「멈춤」) = 회색 안내, 그 밖 멈춤 = 빨간 오류.
+// 내 말 칸의 「↳ …」 = 사람이 안 쓴 말 (넘겨받은 지시 · 자동 알림 · 기기 답, 뇌가 한 줄로 줄임) → 작은 회색 글.
 
 function Bubble({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: boolean; children: ReactNode }) {
   return (
@@ -138,10 +140,20 @@ export function MessageList({
           ) : null}
           {turns.map((t, i) => (
             <MessageGroup key={i}>
-              {t.me ? <Say me>{t.me}</Say> : null}
+              {t.me && t.me.startsWith("↳") ? (
+                <Message align="end" data-role="machine">
+                  <MessageContent>
+                    <p className="max-w-[86%] self-end truncate px-1 text-xs text-muted-foreground" title={t.me}>
+                      {t.me}
+                    </p>
+                  </MessageContent>
+                </Message>
+              ) : t.me ? (
+                <Say me>{t.me}</Say>
+              ) : null}
               {t.answer ? (
                 <Say>
-                  <RichText text={hideNext && i === turns.length - 1 ? dropNext(t.raw) : t.raw} />
+                  <RichText text={hideNext || i < turns.length - 1 ? dropNext(t.raw) : t.raw} />
                 </Say>
               ) : t.mid ? (
                 <Say wait>{t.mid}</Say>
@@ -149,15 +161,11 @@ export function MessageList({
               {t.raw ? <FileList sid={sid} files={device()?.files(t.raw) ?? []} view={view} /> : null}
             </MessageGroup>
           ))}
-          {working ? (
-            <Message data-role="working">
-              <MessageContent className="flex-row items-center gap-2 px-1 text-muted-foreground">
-                <Spinner aria-hidden="true" role="presentation" />
-                일하는 중…
-              </MessageContent>
-            </Message>
+          {stalled === "멈춤" ? (
+            <Say wait>내가 멈춤 · 이어서 말하면 다시 시작해요</Say>
+          ) : stalled ? (
+            <Say err>{stalled}</Say>
           ) : null}
-          {stalled ? <Say err>{stalled}</Say> : null}
         </MessageGroup>
       )}
     </div>

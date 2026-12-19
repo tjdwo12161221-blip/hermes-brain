@@ -86,12 +86,55 @@ def _msg(r):
     return m if isinstance(m, dict) else {}
 
 
+SR_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
+TAG_RE = re.compile(r"</?[A-Za-z][\w-]*(?:\s[^<>]*)?>")
+SUM_RE = re.compile(r"<summary>(.*?)</summary>", re.S)
+DEV_RE = re.compile(r"\[Hermes 기기\][^:\n：]*[:：][ \t]*([^\n<]+)")
+XS_RE = re.compile(r'<cross-session-message[^>]*?from-name="([^"]*)"[^>]*>(.*?)(?:</cross-session-message>|\Z)', re.S)
+HUMAN_N = 70
+
+
+def _line1(t):
+    """태그 · 「…:」 머리 줄을 뺀 첫 내용 줄 (한 줄로)."""
+    for ln in TAG_RE.sub(" ", t).split("\n"):
+        ln = ln.strip()
+        if ln and not ln.endswith((":", "：")):
+            return one_line(ln, HUMAN_N)
+    return ""
+
+
+def _human(text, r):
+    """사람 말 칸 글 다듬기 (1.4.16): 앱이 끼워 넣은 <system-reminder> 는 빼고, 사람이 안 쓴 말 = 「↳ …」 한 줄.
+    기기 답 (Stop 훅) · 작업 알림 · 다른 세션이 보낸 말 · 세션을 연 세션의 지시 · 이어 쓰기 요약. 그 밖은 그대로."""
+    raw = text or ""
+    t = SR_RE.sub("", raw).strip()
+    o = r.get("turnOrigin")
+    d = DEV_RE.search(raw)
+    if d and (not t or o == "task_notification"):
+        return "↳ 기기에서 · " + one_line(d.group(1), HUMAN_N)
+    if o == "task_notification" or (not t and "<task-notification>" in raw):
+        m = SUM_RE.search(raw)
+        return "↳ 자동 알림" + (" · " + one_line(m.group(1), HUMAN_N) if m else "")
+    x = XS_RE.search(t)
+    if x:
+        return "↳ %s 세션이 보낸 말 · %s" % (one_line(x.group(1), 30), _line1(x.group(2)))
+    if o == "host_synthetic":
+        head = "↳ 다른 세션 소식" if t.startswith("<side-sessions-event>") else "↳ 넘겨받은 지시"
+        body = _line1(t)
+        return head + (" · " + body if body else "")
+    if t.startswith("This session is being continued from a previous conversation"):
+        return "↳ 이전 대화 요약 (이어서)"
+    if not t and raw.strip():
+        return "↳ 자동 알림"
+    return t
+
+
 def _prompt(r):
     """사람이 실제로 한 말이면 그 글, 아니면 None."""
     if r.get("type") != "user" or r.get("isMeta") or r.get("isSidechain") or r.get("isCompactSummary"):
         return None
     text, res = _text(_msg(r).get("content"))
-    text = text.strip()
+    text = text.strip() if res else _human(text, r)
     if res or not text or text.startswith(SKIP_PROMPT) or text.startswith(("[Request interrupted", "Stop hook feedback")):
         return None
     return text
@@ -198,7 +241,7 @@ def _scan(recs):
         m = _msg(r)
         if t == "user":
             text, res = _text(m.get("content"))
-            text = text.strip()
+            text = text.strip() if res else _human(text, r)
             if pend and any(isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") == pend["tid"]
                             for b in (m.get("content") if isinstance(m.get("content"), list) else ())):
                 pend = None                                  # 질문에 답이 옴

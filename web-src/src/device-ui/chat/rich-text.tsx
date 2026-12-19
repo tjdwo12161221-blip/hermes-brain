@@ -1,9 +1,11 @@
 import type { ReactNode } from "react"
+import { Badge } from "@/components/ui/badge"
 
 // 옆 칸 답 글 = 마크다운 일부만 살림 (기기 작은 화면은 plain 그대로): 문단 · 글머리표 · 번호 목록 · 제목 · 코드 칸 ·
-// 굵게 · 코드 · 링크 (http · https 만, 새 탭). HTML 은 안 씀 (React 글자로만) → 답 속 <태그> 는 그대로 글자.
+// 굵게 · 코드 · 링크 (http · https 만, 새 탭) · 표 (| 칸 | 줄, 폰은 표만 옆으로 밀기) · 「▸ 요약:」 줄 = 작은 「요약」 표.
+// http 아닌 링크 [이름](경로 · #세션) = 이름만. HTML 은 안 씀 (React 글자로만) → 답 속 <태그> 는 그대로 글자.
 
-const INLINE = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"」』])/g
+const INLINE = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\[[^\]\n]+\]\([^)\n]+\)|https?:\/\/[^\s<>()]+[^\s<>().,!?;:'"」』])/g
 
 function Link({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -30,10 +32,17 @@ function inline(text: string, key: string): ReactNode[] {
       )
     else if (s.startsWith("[")) {
       const j = s.indexOf("](")
+      const href = s.slice(j + 2, -1)
       out.push(
-        <Link key={k} href={s.slice(j + 2, -1)}>
-          {s.slice(1, j)}
-        </Link>,
+        /^https?:\/\//.test(href) ? (
+          <Link key={k} href={href}>
+            {s.slice(1, j)}
+          </Link>
+        ) : (
+          <span key={k} className="font-medium">
+            {s.slice(1, j)}
+          </span>
+        ),
       )
     } else
       out.push(
@@ -48,10 +57,25 @@ function inline(text: string, key: string): ReactNode[] {
 }
 
 type List = { k: "ul" | "ol"; items: string[] }
-type Block = { k: "p"; lines: string[] } | { k: "h"; text: string } | { k: "code"; text: string } | List
+type Block =
+  | { k: "p"; lines: string[] }
+  | { k: "h"; text: string }
+  | { k: "code"; text: string }
+  | { k: "sum"; text: string }
+  | { k: "table"; rows: string[][] }
+  | List
 
 const BULLET = /^\s*[-*•]\s+(.*)$/
 const NUMBER = /^\s*\d+[.)]\s+(.*)$/
+const SUM = /^[\s>*_-]*▸\s*요약\s*[:：]\s*(.+?)\s*$/
+const ROW = /^\s*\|.*\|\s*$/
+const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+const cells = (ln: string) =>
+  ln
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|")
+    .map((c) => c.trim())
 
 const isList = (b: Block | undefined): b is List => !!b && (b.k === "ul" || b.k === "ol")
 
@@ -67,6 +91,18 @@ function blocks(src: string): Block[] {
       continue
     }
     if (!ln.trim()) continue
+    const sm = SUM.exec(ln)
+    if (sm) {
+      out.push({ k: "sum", text: sm[1] })
+      continue
+    }
+    if (ROW.test(ln)) {
+      const rows: string[][] = []
+      for (; i < lines.length && ROW.test(lines[i]); i++) if (!RULE.test(lines[i])) rows.push(cells(lines[i]))
+      i--
+      out.push({ k: "table", rows })
+      continue
+    }
     const h = /^#{1,6}\s+(.*)$/.exec(ln)
     if (h) {
       out.push({ k: "h", text: h[1] })
@@ -103,6 +139,33 @@ export function RichText({ text }: { text: string }) {
               {b.text}
             </pre>
           )
+        if (b.k === "sum")
+          return (
+            <p key={k} className="flex items-start gap-1.5 text-[13px] leading-snug text-muted-foreground" data-slot="summary">
+              <Badge variant="secondary" className="mt-px shrink-0 px-1.5">
+                요약
+              </Badge>
+              <span>{inline(b.text, k)}</span>
+            </p>
+          )
+        if (b.k === "table")
+          return (
+            <div key={k} className="hd-noscroll -mx-1 max-w-full overflow-x-auto overscroll-x-contain" data-slot="table">
+              <table className="min-w-full border-collapse text-[13px] leading-snug">
+                <tbody>
+                  {b.rows.map((r, j) => (
+                    <tr key={j} className={j === 0 ? "border-b border-foreground/15 font-semibold" : "border-b border-foreground/[0.07]"}>
+                      {r.map((c, m) => (
+                        <td key={m} className="px-2 py-1.5 align-top whitespace-nowrap first:ps-1">
+                          {inline(c, `${k}.${j}.${m}`)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
         if (b.k === "h")
           return (
             <p key={k} className="font-semibold">
@@ -135,7 +198,7 @@ export function RichText({ text }: { text: string }) {
   )
 }
 
-/** 답 끝 「▸ 다음: …」 줄 (아래 버튼과 같은 내용) 을 뗌. */
+/** 답 속 「▸ 다음: …」 줄 (기기 · 아래 버튼과 같은 내용, 지난 답이면 이미 지나간 후보) 을 뗌. */
 export function dropNext(text: string): string {
-  return text.replace(/\n*[ \t]*▸\s*다음\s*:[^\n]*\s*$/, "")
+  return text.replace(/^[ \t]*▸\s*다음\s*[:：][^\n]*\n?/gm, "").replace(/\s+$/, "")
 }

@@ -6,11 +6,41 @@ import { Suggestion, Suggestions } from "./suggestions"
 
 // 세션이 묻는 것. 누르면 기기와 같은 길 (3 초 보내기 막대 → 전환 키 · 취소 단추로 되돌림).
 //  perm = shadcn.io confirmation 꼴 (Item + 단추): 도구 · 까닭 · 할 일 + 거부 · 항상 허용 · 허용
-//  ask  = 질문 Item + suggestion 칩 (선택지). 질문이 여럿이면 기기가 하나씩 (head 「· 1/2」), 여럿 고르기 = ☐ 칩 + 「다 골랐어」
-//  next = suggestion 칩만 (세션 답 끝 「▸ 다음:」 후보), 글 칸 바로 위
+//  ask  = 질문 Item + 보기 세로 목록 (이름 + 설명, 1.4.16: 칩 줄은 폰에서 잘려서). 질문이 여럿이면 기기가 하나씩 (head 「· 1/2」),
+//         여럿 고르기 = ☐ 보기 + 맨 아래 꽉 찬 「다 골랐어」
+//  next = suggestion 칩만 (세션 답 끝 「▸ 다음:」 후보), 글 칸 바로 위 자리 (NextChoices)
 
 function pick(p: DevicePrompt, i: number) {
   device()?.answer(p.sid, p.rid, i)
+}
+
+function AskOptions({ prompt }: { prompt: DevicePrompt }) {
+  return (
+    <div className="flex max-h-[46vh] flex-col gap-1.5 overflow-y-auto overscroll-contain" role="group" aria-label={prompt.head || "선택지"} data-slot="ask-options">
+      {prompt.options.map((o, i) => {
+        const act = prompt.acts?.[i] ?? ""
+        if (act === "multiDone")
+          return (
+            <Button key={i} className="mt-0.5 h-11 w-full shrink-0 md:h-9" onClick={() => pick(prompt, i)} data-option={i}>
+              {o}
+            </Button>
+          )
+        const d = prompt.descs?.[i] ?? ""
+        return (
+          <Button
+            key={i}
+            variant="outline"
+            className="h-auto min-h-11 w-full shrink-0 flex-col items-start gap-0.5 px-3 py-2 text-start whitespace-normal md:min-h-9"
+            onClick={() => pick(prompt, i)}
+            data-option={i}
+          >
+            <span className="font-medium">{o}</span>
+            {d ? <span className="text-xs leading-snug font-normal text-muted-foreground">{d}</span> : null}
+          </Button>
+        )
+      })}
+    </div>
+  )
 }
 
 function Choices({ prompt, label }: { prompt: DevicePrompt; label: string }) {
@@ -70,7 +100,7 @@ function Question({ prompt }: { prompt: DevicePrompt }) {
         {prompt.desc ? <ItemDescription>{prompt.desc}</ItemDescription> : null}
       </ItemContent>
       <div className="basis-full min-w-0">
-        <Choices prompt={prompt} label={prompt.head || "선택지"} />
+        <AskOptions prompt={prompt} />
       </div>
     </Item>
   )
@@ -89,8 +119,13 @@ export function PromptCard({ prompt }: { prompt: DevicePrompt }) {
         <Question prompt={prompt} />
       </div>
     )
+  return <NextChoices prompt={prompt} />
+}
+
+/** 「▸ 다음」 후보 칩 줄 (글 칸 위 자리에 그대로 넣음) */
+export function NextChoices({ prompt }: { prompt: DevicePrompt }) {
   return (
-    <div className="shrink-0 px-3 pb-2" data-slot="prompt-card" data-kind={prompt.kind || "next"}>
+    <div className="w-full min-w-0" data-slot="prompt-card" data-kind={prompt.kind || "next"}>
       <Choices prompt={prompt} label="다음 후보" />
     </div>
   )

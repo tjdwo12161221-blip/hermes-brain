@@ -13,7 +13,7 @@ export function PendingBar({ pending }: { pending: DevicePending }) {
   const left = Math.max(0, Math.ceil((pending.until - now) / 1000))
   return (
     <div
-      className="mx-3 mb-2 flex shrink-0 items-center gap-3 rounded-xl bg-muted px-3 py-1.5 text-sm"
+      className="flex h-12 w-full min-w-0 items-center gap-3 rounded-xl bg-muted ps-3 pe-1 text-sm md:h-10"
       role="status"
       data-slot="pending-bar"
     >
@@ -21,7 +21,7 @@ export function PendingBar({ pending }: { pending: DevicePending }) {
         <span className="text-muted-foreground">보내는 중 {left}초 · </span>
         {pending.label}
       </span>
-      <Button variant="outline" className="h-11 min-w-11 px-4 md:h-8" onClick={() => device()?.cancel()}>
+      <Button variant="outline" className="h-10 min-w-11 px-4 md:h-8" onClick={() => device()?.cancel()}>
         취소
       </Button>
     </div>

@@ -803,7 +803,7 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 .hd-side { grid-area: side; min-width: 0 }
 .hd-keys { grid-area: keys; min-width: 0 }
 @media (max-width: 900px) {
-  .hd-page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "dev" "side" "keys"; grid-template-rows: none; padding: 0 12px 32px; gap: 8px }
+  .hd-page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "side" "dev" "keys"; grid-template-rows: none; padding: 0 12px 32px; gap: 8px }
   .hd-head { min-height: 60px }
   .hd-dev { width: 100%; max-width: 440px; margin: 0 auto }
 }

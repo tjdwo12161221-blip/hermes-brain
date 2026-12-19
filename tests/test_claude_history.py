@@ -274,3 +274,24 @@ def test_feed_shows_progress_only_while_working(tmp_path):
     f = ch.feed(p, n=2)["feed"]
     assert f[0]["items"] == [{"t": "파일을 찾는 중", "final": False}]
     assert [x["t"] for x in f[1]["items"]] == ["앞 답"]
+
+
+def test_feed_machine_text_becomes_one_short_line(tmp_path):
+    # 1.4.16: 앱이 끼워 넣은 <system-reminder> 는 빼고, 사람이 안 쓴 말은 「↳ …」 한 줄
+    sr = "<system-reminder>\nLinked sessions now: a = b\n</system-reminder>\n"
+    recs = [
+        U(sr + "Background (from the session that started this one):\n사례집 이어서 정리\n둘째 줄", turnOrigin="host_synthetic"), A("네"),
+        U(sr + "표 고쳐 줘", turnOrigin="human"), A("고침"),
+        U("<system-reminder>\n[SYSTEM NOTIFICATION]\n<task-notification><summary>Agent \"검토\" finished</summary></task-notification>\n"
+          "</system-reminder>", turnOrigin="task_notification"), A("검토 끝"),
+        U("<system-reminder><task-notification><summary>Stop hook feedback</summary></task-notification>\n"
+          "Stop hook blocking error from command \"Stop\": [Hermes 기기] 답: 남은 일 보기\n</system-reminder>", turnOrigin="task_notification"),
+        A("남은 일"),
+        U('Another Claude session sent a message:\n<cross-session-message from="local_x" from-name="부모">\n새 규칙 알림\n'
+          '</cross-session-message>'), A("알겠어요"),
+        U(sr), A("끝"),
+    ]
+    p = write(tmp_path, recs)
+    me = [t["me"] for t in reversed(ch.feed(p, 20)["feed"])]
+    assert me == ["↳ 넘겨받은 지시 · 사례집 이어서 정리", "표 고쳐 줘", "↳ 자동 알림 · Agent \"검토\" finished",
+                  "↳ 기기에서 · 남은 일 보기", "↳ 부모 세션이 보낸 말 · 새 규칙 알림", "↳ 자동 알림"]

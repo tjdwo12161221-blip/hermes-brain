@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
-import { ArrowUpIcon } from "lucide-react"
+import { ArrowUpIcon, SquareIcon } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from "@/components/ui/input-group"
 import { device } from "../bridge"
 
@@ -7,17 +8,24 @@ import { device } from "../bridge"
 // Enter = 보내기 · Shift+Enter = 줄 바꿈 · Esc = 칸 나가기. 기기 L1 · 키보드 L 짧게 = 이 칸으로 (talk).
 // 보내기 = 기기와 같은 길 (/api/tell, 3 초 되돌리기). 못 보내면 글을 남겨 둠. 세션이 없으면 칸을 막음.
 // onSend 가 있으면 그쪽으로 (새 세션 = /api/new).
+// 1.4.16: 세션이 일하는 중이고 칸이 비었으면 보내기 단추 = 「멈추기」 (onStop, 기기 길게 누르기와 같은 길). 멈추는 중이면 도는 표시.
 
 export function PromptInput({
   placeholder,
   talk,
   disabled,
   onSend,
+  working,
+  stopping,
+  onStop,
 }: {
   placeholder: string
   talk: number
   disabled?: boolean
   onSend?: (text: string) => Promise<boolean>
+  working?: boolean
+  stopping?: boolean
+  onStop?: () => void
 }) {
   const [text, setText] = useState("")
   const [busy, setBusy] = useState(false)
@@ -91,17 +99,34 @@ export function PromptInput({
         />
         <InputGroupAddon align="block-end">
           <InputGroupText className="text-xs font-normal max-md:hidden">Enter 보내기 · Shift+Enter 줄 바꿈</InputGroupText>
-          <InputGroupButton
-            type="submit"
-            variant="default"
-            size="icon-sm"
-            pill
-            className="ms-auto max-md:size-11"
-            aria-label="보내기"
-            disabled={disabled || busy || !text.trim()}
-          >
-            <ArrowUpIcon aria-hidden="true" strokeWidth={2.5} />
-          </InputGroupButton>
+          {working && onStop && !text.trim() ? (
+            <InputGroupButton
+              type="button"
+              variant="default"
+              size="icon-sm"
+              pill
+              className="ms-auto max-md:size-11"
+              aria-label={stopping ? "멈추는 중" : "멈추기"}
+              title={stopping ? "멈추는 중" : "멈추기"}
+              disabled={disabled || stopping}
+              onClick={onStop}
+              data-slot="stop"
+            >
+              {stopping ? <Spinner aria-hidden="true" role="presentation" /> : <SquareIcon aria-hidden="true" className="fill-current" />}
+            </InputGroupButton>
+          ) : (
+            <InputGroupButton
+              type="submit"
+              variant="default"
+              size="icon-sm"
+              pill
+              className="ms-auto max-md:size-11"
+              aria-label="보내기"
+              disabled={disabled || busy || !text.trim()}
+            >
+              <ArrowUpIcon aria-hidden="true" strokeWidth={2.5} />
+            </InputGroupButton>
+          )}
         </InputGroupAddon>
       </InputGroup>
     </form>
