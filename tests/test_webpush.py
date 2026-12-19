@@ -119,3 +119,24 @@ def test_key_kept(tmp_path):
     p, _, _ = _push(tmp_path)
     k = p.public()
     assert len(wp.unb64u(k)) == 65 and wp.Push(FakeBrain(), tmp_path).public() == k
+
+
+def test_only_question_and_done_with_clean_text(tmp_path):
+    # 1.4.15: 질문 · 끝만 (멈춤은 안 보냄) · 끝 본문 = 요약 줄, 없으면 「▸ 다음」 · 마크다운 뺀 답 앞부분 · 허락 · 여러 질문 표시
+    p, sent, t = _push(tmp_path)
+    b = p.brain
+    p.add(_sub())
+    b.rows = [{"id": "claude:a", "state": "working"}]
+    p.tick()
+    b.rows = [{"id": "claude:a", "state": "stalled", "note": "한도"}]
+    assert p.tick() == 0 and not sent                                  # 멈춤 = 안 보냄
+    row = {"id": "claude:a", "title": "주문", "state": "done", "note": "짧게 잘린 …",
+           "text": "**알겠어요.** 확인해 보니\n- 커밋 안 된 변경은 없어요\n\n▸ 다음: 남은 일 보기 | 멈추기"}
+    assert p.line(row)["b"] == "끝 · 알겠어요. 확인해 보니 커밋 안 된 변경은 없어요"
+    row["text"] = "▸ 요약: 표 고침 · 올림 · 남은 것 없음\n\n본문 …\n▸ 다음: 끝"
+    assert p.line(row)["b"] == "끝 · 표 고침 · 올림 · 남은 것 없음"
+    assert p.line(dict(row, text="▸ 다음: a | b"))["b"] == "끝 · 다 됐어요"
+    q = {"id": "claude:a", "state": "question", "req": {"kind": "ask", "questions": [{"q": "종류는?"}, {"q": "문구는?"}]}}
+    assert p.line(q)["b"] == "질문 · 종류는? (질문 2 개)"
+    perm = {"id": "claude:a", "state": "question", "req": {"kind": "perm", "tool": "Bash", "desc": "git push"}}
+    assert p.line(perm)["b"] == "질문 · 허락 요청: git push"

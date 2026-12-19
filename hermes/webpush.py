@@ -1,10 +1,11 @@
 """폰 알림 (1.4.12, 웹 푸시): 홈 화면에 추가한 가상 기기 화면이 「알림 켜기」 를 누르면 구독을 받아 두고,
-기기에 보이는 세션이 질문 · 멈춤 · 끝으로 바뀌면 그 구독으로 짧은 글 하나를 보냄. 알림 소리 · 진동은 폰이 냄.
+기기에 보이는 세션이 질문 · 끝으로 바뀌면 (1.4.15 부터 멈춤은 안 보냄) 그 구독으로 짧은 글 하나를 보냄. 알림 소리 · 진동은 폰이 냄.
 
 구독 = 브라우저가 준 {endpoint, keys: {p256dh, auth}} (자료 폴더 push_subs.json, SUB_MAX 개까지).
 보내는 곳 = 구독 endpoint 뿐이고, 그것도 이름난 푸시 서버 (애플 · 구글 · 모질라 · MS) 만 받음.
 글 암호 = RFC 8291 (aes128gcm), 보낸 이 증명 = VAPID (RFC 8292, ES256). 키 = 자료 폴더 push_key.pem (만든 뒤 그대로).
-기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 끝은 안 보냄.
+기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 질문만 (끝은 안 보냄).
+끝 본문 = 답의 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분.
 """
 import base64
 import hashlib
@@ -12,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import ssl
 import struct
 import threading
@@ -38,8 +40,10 @@ TTL = 6 * 3600                                          # 폰이 꺼져 있으�
 EVERY = 5                                               # 상태 보는 간격 (초)
 REPEAT_S = 600                                          # 같은 세션 · 같은 상태는 10 분 안에 다시 안 보냄
 TITLE_N, BODY_N = 40, 110
-HEAD = {"question": "질문", "stalled": "멈춤", "done": "끝"}
+HEAD = {"question": "질문", "done": "끝"}                # 1.4.15: 질문 · 끝만 (멈춤 = 오류로 멈춤은 안 보냄)
 SUM_HEAD = ("▸ 요약:", "▸ 요약 :", "▸ 요약：")
+NEXT_HEAD = "▸ 다음"
+MD = re.compile(r"\*\*|__|`|^#{1,6}\s+|^\s*(?:[-*•]|\d+\.)\s+|^\s*>\s?", re.M)   # 알림 글에 안 맞는 마크다운 기호
 TEST = {"t": "Hermes", "b": "시험 알림이에요. 이게 보이면 폰 알림이 됩니다.", "sid": "test"}
 
 
@@ -134,11 +138,13 @@ def _post(url, body, headers, timeout=15):
 
 
 def _summary(text):
-    t = str(text or "").strip()
-    for h in SUM_HEAD:
-        if t.startswith(h):
-            return t[len(h):].strip()
-    return t
+    """끝 알림 본문: 답 속 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분."""
+    lines = [x.strip() for x in str(text or "").splitlines()]
+    for x in lines:
+        for h in SUM_HEAD:
+            if x.startswith(h):
+                return x[len(h):].strip()
+    return " ".join(y for y in (MD.sub("", x).strip() for x in lines if not x.startswith(NEXT_HEAD)) if y)
 
 
 class Push:
@@ -218,7 +224,7 @@ class Push:
 
     # ---- 상태 보기 ----
     def events(self, rows):
-        """지난번과 비교해 알릴 세션 줄들 (기기 가상 화면 alertFor 와 같은 기준: 질문 · 멈춤 · 끝으로 바뀐 것)."""
+        """지난번과 비교해 알릴 세션 줄들: 질문 · 끝으로 바뀐 것 (1.4.15 부터 멈춤은 안 알림)."""
         now, cur, out = self.clock(), {}, []
         for r in rows:
             sid = r.get("id")
@@ -240,12 +246,15 @@ class Push:
 
     def line(self, r):
         st, req = r.get("state"), r.get("req") or {}
-        if st == "question":
-            qs = req.get("questions") or []
-            q = qs[0].get("q") if qs and isinstance(qs[0], dict) else ""
-            text = q or req.get("tool") or r.get("note") or "답을 기다려요"
+        if st == "question" and req.get("kind") == "perm":
+            text = "허락 요청: " + str(req.get("desc") or req.get("tool") or "도구 쓰기")
+        elif st == "question":
+            qs = [q for q in req.get("questions") or [] if isinstance(q, dict)]
+            text = (qs[0].get("q") if qs else "") or r.get("note") or "답을 기다려요"
+            if len(qs) > 1:
+                text += " (질문 %d 개)" % len(qs)
         else:
-            text = _summary(r.get("note")) or ("다 됐어요" if st == "done" else "멈췄어요")
+            text = _summary(r.get("text") or r.get("note")) or "다 됐어요"   # text = 답 전체 (note 는 70 자로 잘림)
         title = (getattr(self.brain, "full", None) or {}).get(r["id"]) or r.get("title") or "Hermes"
         return {"t": one_line(title, TITLE_N), "b": HEAD[st] + " · " + one_line(text, BODY_N), "sid": r["id"]}
 
