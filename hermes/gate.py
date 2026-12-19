@@ -101,7 +101,7 @@ def api_get(brain, path, q):
         sid = q.get("sid", "")
         if not ok_id(sid):
             raise ValueError("sid 모양")
-        return v.open(sid, q.get("path", ""))
+        return v.open(sid, q.get("path", ""), q.get("fit") == "phone")
     if path == "/api/view/page" and v:
         return v.page(*viewer.query_page(q))          # 200 = JPEG bytes
     return 404, {}
@@ -417,6 +417,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path, q = self.query()
         if path in devfw.FW:
             return self.fw(path, devfw.query(urllib.parse.urlsplit(self.path).query, devfw.FW[path]))
+        if path == "/api/view":
+            q.setdefault("fit", "phone")              # 실물 기기 화면은 늘 좁음 → HTML 은 폰 폭 종이로 (펌웨어 안 고쳐도 됨)
         code, obj = api_get(self.server.brain, path, q)
         self.out(code, obj, "image/jpeg") if isinstance(obj, bytes) else self.out(code, obj)
 

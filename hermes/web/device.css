@@ -805,7 +805,10 @@ body { font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans
 .hd-dev { grid-area: dev; min-width: 0 }
 .hd-side { grid-area: side; min-width: 0 }
 .hd-keys { grid-area: keys; min-width: 0 }
-@media (max-width: 900px) {
+@media (min-width: 768px) and (max-width: 900px) {   /* 폴드 펼침 · 작은 태블릿: 두 칸 그대로, 기기 칸만 좁게 */
+  .hd-page { grid-template-columns: minmax(300px, 340px) minmax(0, 1fr); gap: 8px 16px; padding: 0 12px 32px }
+}
+@media (max-width: 767px) {
   .hd-page { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "side" "dev" "keys"; grid-template-rows: none; padding: 0 12px 32px; gap: 8px }
   .hd-head { min-height: 60px }
   .hd-dev { width: 100%; max-width: 440px; margin: 0 auto }

@@ -5,11 +5,14 @@
   GET /api/view/page?id=<보기 id>&n=<1부터>&w=<360|720|1080> → image/jpeg
 경로는 그 세션 답 (/api/session 최근 차례) 에 글자 그대로 나온 것만 엶 (기기가 아무 파일이나 못 열게).
 HTML = 엣지 headless 로 PDF 인쇄 → PDF 와 같게. 그린 결과는 자료 폴더 view/ 에 (최근 KEEP 개만 남김).
+1.4.18+: &fit=phone 이면 HTML 을 폰 폭 종이 (96 × 160 mm) 로 인쇄 → 글이 좁은 폭에 맞춰 다시 흘러 폰 · 기기 화면에서 읽힘.
+  원본은 안 건드리고 view/<id>/narrow.html 사본 (<base> = 원본 폴더 · @page 크기만 넣음) 을 인쇄.
 """
 import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,6 +31,9 @@ MAX_PX = 3 * 2160 * 2160           # 한 쪽 그림 픽셀 상한 (아주 긴 �
 EDGE_S = 40                         # HTML → PDF 인쇄 마감
 KEEP = 20                           # view/ 에 남길 보기 수
 QUALITY = 88                        # 글자 가장자리가 뭉개지지 않게
+NARROW_HEAD = b"<style>@page{size:96mm 160mm !important;margin:4mm !important}</style>"
+HEAD_RE = re.compile(rb"<head(?:\s[^>]*)?>", re.I)
+HTML_RE = re.compile(rb"<html(?:\s[^>]*)?>", re.I)
 EDGES = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
          r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")
 
@@ -55,8 +61,8 @@ class Viewer:
         self._meta = {}                              # 보기 id → meta (view/<id>/meta.json 과 같음)
 
     # ── 열기 ──
-    def open(self, sid, path):
-        """→ (코드, JSON 값)."""
+    def open(self, sid, path, narrow=False):
+        """→ (코드, JSON 값). narrow = HTML 을 폰 폭 종이로 (다른 보기 id)."""
         path = str(path or "").strip()
         kind = KINDS.get(os.path.splitext(path)[1].lower())
         if not kind:
@@ -73,11 +79,12 @@ class Viewer:
             return 404, {"error": "파일이 없어요"}
         if st.st_size > MAX_B:
             return 413, {"error": "파일이 너무 커요 (%d MB 까지)" % (MAX_B // 1024 // 1024)}
-        vid = hashlib.sha1(("%s|%d|%d" % (p, st.st_mtime_ns, st.st_size)).encode("utf-8", "replace")).hexdigest()[:16]
+        narrow = bool(narrow) and kind == "html"
+        vid = hashlib.sha1(("%s|%d|%d%s" % (p, st.st_mtime_ns, st.st_size, "|phone" if narrow else "")).encode("utf-8", "replace")).hexdigest()[:16]
         m = self._load(vid)
         if not m:
             try:
-                m = self._make(vid, p, kind)
+                m = self._make(vid, p, kind, narrow)
             except Exception as e:                   # 깨진 파일 · 엣지 없음 등
                 log.warning("보기 실패 %s: %s", kind, e)
                 return 503, {"error": "그리지 못했어요 (%s)" % (str(e)[:80] or type(e).__name__)}
@@ -97,12 +104,12 @@ class Viewer:
         self._meta[vid] = m
         return m
 
-    def _make(self, vid, p, kind):
+    def _make(self, vid, p, kind, narrow=False):
         d = self._dir(vid)
         d.mkdir(parents=True, exist_ok=True)
         if kind == "html":
             src = d / "page.pdf"
-            self._print(p, src)
+            self._print(narrow_copy(p, d / "narrow.html") if narrow else p, src)
             kind_src = "pdf"
         else:
             src, kind_src = p, kind
@@ -216,6 +223,17 @@ class Viewer:
             finally:
                 doc.close()
         return im.crop((0, 0, w, min(h, im.height))) if im.height > h or im.width > w else im
+
+
+def narrow_copy(p, out):
+    """원본 HTML 바이트에 <base> (원본 폴더) + 폰 폭 @page 만 끼운 사본 (글자 인코딩은 원본 그대로)."""
+    raw = Path(p).read_bytes()
+    base = ('<base href="%s/">' % Path(p).resolve().parent.as_uri().rstrip("/")).encode("ascii", "replace")
+    add = base + NARROW_HEAD
+    m = HEAD_RE.search(raw) or HTML_RE.search(raw)
+    out = Path(out)
+    out.write_bytes(raw[:m.end()] + add + raw[m.end():] if m else add + raw)
+    return out
 
 
 def query_page(q):

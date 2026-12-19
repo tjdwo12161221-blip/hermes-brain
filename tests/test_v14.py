@@ -4,6 +4,8 @@ import time
 
 import pytest
 
+from pathlib import Path
+
 from hermes import permit, permit_mcp, viewer
 from hermes.agents.runner import next_opts
 from tests.helpers import wait_until
@@ -97,6 +99,31 @@ def test_view_pdf(pdf, tmp_path):
     assert v.page("0" * 16, 1, 360)[0] == 404
     v2 = viewer.Viewer(_B(""), tmp_path / "view")                   # 다시 켜도 그린 것 씀
     assert v2.page(d["id"], 2, 360)[0] == 200
+
+
+def test_view_html_phone_fit(tmp_path, monkeypatch):
+    # 1.4.18+: fit=phone = 폰 폭 종이 사본을 인쇄 (원본 그대로 · 다른 보기 id)
+    h = tmp_path / "보고서.html"
+    h.write_bytes("<!doctype html><html lang=ko><head><meta charset=utf-8><title>t</title></head><body>안녕</body></html>".encode("utf-8"))
+    got = []
+
+    def fake_print(self, src, out):
+        got.append(Path(src))
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument.new()
+        doc.new_page(272, 454)
+        doc.save(str(out))
+        doc.close()
+    monkeypatch.setattr(viewer.Viewer, "_print", fake_print)
+    v = viewer.Viewer(_B(str(h)), tmp_path / "view")
+    c1, d1 = v.open("claude:aaa", str(h))
+    c2, d2 = v.open("claude:aaa", str(h), True)
+    assert c1 == c2 == 200 and d1["id"] != d2["id"] and got[0] == h
+    t = got[1].read_bytes()
+    assert got[1].name == "narrow.html" and t.startswith(b"<!doctype html><html lang=ko><head><base href=\"file:///")
+    assert b"@page{size:96mm 160mm" in t and "안녕".encode("utf-8") in t and h.read_bytes().count(b"@page") == 0
+    assert v.open("claude:aaa", str(h), True)[1]["id"] == d2["id"]          # 두 번째는 그린 것 씀
+    assert len(got) == 2
 
 
 def test_view_routes(pdf, tmp_path):

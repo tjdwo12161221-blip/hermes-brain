@@ -188,7 +188,7 @@ function docOpen(sid, f) {
 async function docLoad(c) {
   let j = null, code = -1;
   try {
-    const r = await fetch("/api/view?sid=" + encodeURIComponent(c.sid) + "&path=" + encodeURIComponent(c.path), { cache: "no-store" });
+    const r = await fetch("/api/view?sid=" + encodeURIComponent(c.sid) + "&path=" + encodeURIComponent(c.path) + "&fit=phone", { cache: "no-store" });   // 기기 화면은 늘 좁음 → HTML 은 폰 폭 종이로
     code = r.status; j = await r.json().catch(() => null);
   } catch (e) {}
   if (code === 200 && j && j.id && Array.isArray(j.pages) && j.pages.length) Object.assign(c, { st: "ok", id: String(j.id), pages: j.pages, name: j.name || c.name, kind: j.kind || c.kind });

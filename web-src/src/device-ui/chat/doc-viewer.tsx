@@ -92,7 +92,8 @@ export function DocViewer({ sid, file, onClose }: { sid: string; file: DocFile |
     setZi(0)
     setAt(1)
     let live = true
-    fetch("/api/view?sid=" + encodeURIComponent(sid) + "&path=" + encodeURIComponent(file.path), { headers: { "X-Hermes-Web": "1" }, cache: "no-store" })
+    const phone = window.matchMedia("(max-width: 767px)").matches // 폰 = HTML 을 폰 폭 종이로 다시 그림 (글이 화면 폭에 맞춰 흐름)
+    fetch("/api/view?sid=" + encodeURIComponent(sid) + "&path=" + encodeURIComponent(file.path) + (phone ? "&fit=phone" : ""), { headers: { "X-Hermes-Web": "1" }, cache: "no-store" })
       .then(async (r) => {
         const j = await r.json().catch(() => null)
         if (!live) return

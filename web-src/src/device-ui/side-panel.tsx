@@ -133,7 +133,7 @@ export function SidePanel() {
   const myStop = tab?.state === "stalled" && tab.note === "멈춤"
   return (
     <div onKeyDown={guardKeys} onKeyUp={guardKeys}>
-      <Card className="h-[min(640px,78vh)] min-h-[440px] gap-0 py-0 max-[900px]:h-auto max-[900px]:min-h-0" data-slot="session-panel">
+      <Card className="h-[min(640px,78vh)] min-h-[440px] gap-0 py-0 max-md:h-auto max-md:min-h-0" data-slot="session-panel">
         <div className="flex flex-col gap-2.5 px-3 pt-3 pb-2.5">
           <div className="flex min-w-0 items-center gap-2 px-1">
             <h2 className="min-w-0 truncate text-base font-semibold" data-slot="panel-title">
@@ -148,7 +148,7 @@ export function SidePanel() {
         <div
           className={
             "flex min-h-0 flex-1 flex-col " +
-            (big && tab ? "max-[900px]:max-h-[26vh] max-[900px]:min-h-[170px]" : "max-[900px]:max-h-[56vh] max-[900px]:min-h-[300px]") // 질문 · 허락 카드가 뜨면 폰에선 대화 칸을 줄여 카드가 첫 화면에
+            (big && tab ? "max-md:max-h-[26vh] max-md:min-h-[170px]" : "max-md:max-h-[56vh] max-md:min-h-[300px]") // 질문 · 허락 카드가 뜨면 폰에선 대화 칸을 줄여 카드가 첫 화면에
           }
         >
           <MessageList
@@ -166,7 +166,7 @@ export function SidePanel() {
         </div>
         {big && tab ? <PromptCard prompt={prompt!} /> : null}
         {slot ? (
-          <div className="flex h-14 shrink-0 items-center px-3 md:h-12" data-slot="bottom-slot">
+          <div className="flex min-h-14 shrink-0 items-center px-3 max-md:py-1.5 md:h-12" data-slot="bottom-slot">
             {pending ? (
               <PendingBar pending={pending} />
             ) : next ? (

@@ -52,10 +52,11 @@ function AskOptions({ prompt }: { prompt: DevicePrompt }) {
 }
 
 function Choices({ prompt, label }: { prompt: DevicePrompt; label: string }) {
+  // 1.4.19: 폰에선 옆으로 넘기지 않고 줄바꿈 (세 번째 후보가 잘려 안 보이던 것)
   return (
-    <Suggestions aria-label={label}>
+    <Suggestions aria-label={label} className="max-md:flex-wrap max-md:gap-1.5 max-md:overflow-visible">
       {prompt.options.map((o, i) => (
-        <Suggestion key={i} text={o} onPick={() => pick(prompt, i)} data-option={i} />
+        <Suggestion key={i} text={o} onPick={() => pick(prompt, i)} data-option={i} className="max-md:h-10 max-md:px-3" />
       ))}
     </Suggestions>
   )
