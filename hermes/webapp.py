@@ -83,6 +83,7 @@ PC_GET, PC_POST = "/api/pc/sessions", "/api/pc/pick"   # 가상 기기 옆 칸�
 PUSH_GET, PUSH_POST = "/api/push", ("/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin")   # 가상 기기만: 폰 알림 (1.4.12)
 COOKIE_S = 400 * 86400                         # 로그인 쿠키 400 일 (1.4.25): 홈 화면 앱을 껐다 켜도 숫자 다시 안 물음
 PIN_S, PIN_MAX, PIN_BAD_MAX = 180, 3, 5   # 홈 화면 앱 로그인 숫자 (8 자리): 3 분 · 한 번에 3 개 · 5 번 틀리면 다 버림
+PUSH_LOGIN, LOGIN_GAP_S = "/api/push/login", 20   # 잠금 화면 「폰 알림으로 들어가기」 (1.4.27): 키 없이 · 20 초에 한 번
 VDEV_PATHS = frozenset(gate.API_GET + gate.API_POST + (PC_GET, PC_POST, PUSH_GET) + PUSH_POST) | devapps.PATHS
 LOOPBACK = ("127.0.0.1", "::1")
 BODY_MAX = 64 * 1024
@@ -161,6 +162,7 @@ class Web:
         self._alk = threading.Lock()                   # 계정 더하기 · 빼기 하나씩
         self._codes = {}                               # 폰 코드 → 마감 (메모리에만)
         self._pins, self._pin_bad = {}, 0              # 홈 화면 앱 로그인 숫자 → 마감 · 틀린 수 (메모리에만)
+        self._login_at = -1e9                          # 마지막 「폰 알림으로 들어가기」
         self._doc, self._doc_busy = None, False        # (시각, 줄) · 지금 확인 중
         self._default = {
             "host": self._host, "port": lambda: int(cfg.get("gate_port")), "mdns": mdns.host_name,
@@ -518,6 +520,24 @@ class Web:
         log.info("앱 로그인 숫자를 만들었어요")
         return 200, {"ok": True, "pin": pin, "expires_s": PIN_S}
 
+    def push_login(self):
+        """잠금 화면 「폰 알림으로 들어가기」 (1.4.27): 알림을 켠 폰에만 로그인 숫자 + 그 숫자로 들어가는 주소가 든 알림.
+        키 없이 부르지만 숫자는 알림을 켠 폰 (= 한 번 들어왔던 홈 화면 앱) 에만 감 → 남이 눌러도 내 폰만 울림."""
+        subs = self.push.subs() if self.push else []
+        if not subs:
+            return 409, {"ok": False, "error": "알림을 켠 폰이 없어요 · 사파리 Hermes 화면 → 알림 → 「앱 로그인 숫자 받기」"}
+        now = self.clock()
+        with self._lk:
+            if now - self._login_at < LOGIN_GAP_S:
+                return 429, {"ok": False, "error": "방금 보냈어요 · 폰 알림을 확인해 주세요"}
+            self._login_at = now
+        pin = self.push_pin({})[1]["pin"]
+        obj = {"t": "Hermes 로그인", "b": "누르면 바로 들어가요 · 숫자 %s (3 분)" % pin, "sid": "login",
+               "u": "/open?k=%s&to=device" % pin}
+        threading.Thread(target=lambda: [self.push.send(s, obj) for s in subs], name="hermes-login", daemon=True).start()
+        log.info("폰 알림으로 로그인 숫자를 보냈어요")
+        return 200, {"ok": True, "n": len(subs)}
+
     def pin_ok(self, k):
         """8 자리 숫자가 살아 있으면 참 (한 번 쓰면 버림). 틀린 숫자가 PIN_BAD_MAX 번이면 살아 있는 숫자도 다 버림."""
         if not re.fullmatch(r"[0-9]{8}", k or ""):
@@ -615,7 +635,7 @@ class Web:
     def mine(self, path):
         """웹앱이 받을 경로인가 (나머지는 PC 안 문이 그대로)."""
         p = urllib.parse.urlsplit(path).path
-        return (p in FILES or p in VDEV_PATHS or p == "/open" or p.startswith("/web/")
+        return (p in FILES or p in VDEV_PATHS or p in ("/open", PUSH_LOGIN) or p.startswith("/web/")
                 or p.startswith("/api/web/"))
 
     def key_ok(self, v):
@@ -662,6 +682,10 @@ class Web:
                 return self.out(h, 403, {"error": LOCKED})
             cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d" % (port, self.key.decode(), COOKIE_S)
             return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", to), ("Set-Cookie", cookie)))
+        if path == PUSH_LOGIN:                         # 잠금 화면 (웹 키 없음): 머리말 + 같은 주소 POST 만
+            if method != "POST" or h.headers.get("X-Hermes-Web") != "1" or not self.same_origin(h, here):
+                return self.out(h, 403, {})
+            return self.out(h, *self.push_login())
         dev = path in VDEV_PATHS                       # 가상 기기 = 기기 약속과 같은 주소
         if not dev and not path.startswith("/api/web/"):
             if method != "GET" or path not in FILES:

@@ -878,4 +878,7 @@ body.locked > :not(#locked) { display: none !important }
 #scr.light .ptv .ptk div { background: #fff; color: #000; box-shadow: 0 1px 4px rgba(0,0,0,.14) } #scr.light .ptv .ptk div.on { background: #0a84ff; color: #fff }
 #scr .ptv .ptn { font-size: 17px; color: #8e8e93; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #scr .ptv .ptn.pte { color: #ff3b30; white-space: normal }
 #scr[data-app="star"] .view .sic.pt { background: linear-gradient(#ffb340, #ff8a00) } #scr[data-app="star"] .view .sic.brd { background: linear-gradient(#3a3a3c, #1c1c1e) }
+/* 1.4.27: 잠금 화면 「폰 알림으로 들어가기」 */
+#locked .pinf button.pinp { flex-basis: 100%; background: transparent; color: #0a84ff; padding: 6px 10px }
+#locked .pinf button.pinp:disabled { color: #8e8e93 }
 }

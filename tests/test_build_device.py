@@ -242,7 +242,7 @@ def test_committed_device_js_only_brain_api():
                                  "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
                                  "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
                                  "/api/pc/sessions", "/api/pc/pick",      # 1.4.7: 옆 칸 「세션 더하기」 (가상 기기만)
-                                 "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin",   # 1.4.12: 폰 알림 (가상 기기만)
+                                 "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin", "/api/push/login",   # 1.4.12: 폰 알림 (가상 기기만)
                                  "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key"}                  # 1.4.23: 회의 자막 · 끝나면 알림
     assert js.count("/api/pc/sessions") == 1 and js.count("/api/pc/pick") == 1
     assert js.count("/api/new") == 1 and 'h.delete("X-Hermes")' in js     # 허용 목록에만 (기기 화면 코드는 안 부름)

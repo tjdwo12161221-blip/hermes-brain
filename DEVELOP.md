@@ -60,6 +60,7 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `POST /api/bell` `{id, on}` | 끝나면 알림 켜기 · 끄기. 켠 세션 줄엔 `bell`, 끝나면 `/api/state` 의 `rang` {at, id, title, text} |
 | `GET /api/phrases` · `POST /api/phrases` `{add}` · `{del}` | 자주 쓰는 말 (1.4.25) `{ok, items: [{t, mine}], busy}`. 내 말 먼저 · 추천 = 최근 세션에서 두 번 넘게 보낸 짧은 말. 추천을 빼면 숨김 |
 | `POST /api/pc/key` `{key: next \| prev}` | 발표 리모컨 (1.4.25): PC 맨 앞 창에 PageDown · PageUp 하나. `{ok, app (앞 창 이름 40 자), error}` · 잠김 = 409 |
+| `POST /api/push/login` (웹 키 없이 · `X-Hermes-Web: 1` + 같은 주소만) | 홈 화면 앱 잠금 화면 「폰 알림으로 들어가기」 (1.4.27): 알림을 켠 폰에만 로그인 숫자 + `u` = `/open?k=<숫자>&to=device` 알림, 누르면 sw.js 가 그 주소로 → 바로 들어감. 20 초에 한 번 (429) · 켠 폰 없음 = 409 |
 | `POST /api/voice` · `/api/photo` · `/api/meet/start` · `chunk` · `stop` · `GET /api/meet/live?id=&n=` | 말하기 · 사진 · 회의 녹음 · 실시간 자막 (`devapps.py`) |
 | `GET /api/rec` · `POST /api/rec` · `GET /api/games*` | 녹음 카드 · 게임 롬 · 세이브 |
 | `GET /api/view?sid=&path=` · `GET /api/view/page` | 답 속 파일 열기 · 쪽 JPEG |

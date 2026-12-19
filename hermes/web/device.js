@@ -1,6 +1,6 @@
 // tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 시안 sha256 8248d4a56e56
 "use strict";
-const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin"];
+const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin", "/api/push/login"];
 const fetchRaw = window.fetch.bind(window);
 function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (!p) return; p.hidden = !on; if (on && !p.querySelector(".pinf")) pinForm(p) }
 // 1.4.12 홈 화면 앱 = 사파리 쿠키를 안 이어받음 → 로그인된 화면 「알림」 의 일회용 숫자 8 자리를 여기 넣고 들어감
@@ -10,7 +10,15 @@ function pinForm(p) {
   b.type = "submit"; b.textContent = "들어가기";
   const bad = /[?&]pin=bad/.test(location.search); if (bad) t.className = "bad";
   t.textContent = bad ? "숫자가 틀렸거나 지났어요. 새로 받아 주세요" : "또는 로그인된 사파리 Hermes 화면 → 알림 → 「앱 로그인 숫자 받기」";
-  f.append(i, b, t);
+  const pb = document.createElement("button"); pb.type = "button"; pb.className = "pinp"; pb.textContent = "폰 알림으로 들어가기";
+  pb.addEventListener("click", async () => {        // 1.4.27: 알림을 켠 폰에 로그인 알림 → 누르면 바로 들어감
+    pb.disabled = true; setTimeout(() => { pb.disabled = false }, 20000);
+    try {
+      const r = await fetchRaw("/api/push/login", { method: "POST", headers: { "X-Hermes-Web": "1" } }), j = await r.json().catch(() => ({}));   // 날 fetch: 200 이 잠금 화면을 걷지 않게
+      t.className = j.ok ? "" : "bad"; t.textContent = j.ok ? "폰 알림을 눌러 주세요 (숫자를 넣어도 돼요 · 3 분)" : (j.error || "못 보냈어요");
+    } catch (e) { t.className = "bad"; t.textContent = "뇌에 못 붙었어요" }
+  });
+  f.append(i, b, pb, t);
   f.addEventListener("submit", e => { e.preventDefault(); const k = i.value.replace(/\D/g, ""); if (k.length === 8) location.href = "/open?k=" + k + "&to=device" });
   p.append(f);
 }

@@ -39,7 +39,7 @@ BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/n
              "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/rec",
              "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page",
              "/api/pc/sessions", "/api/pc/pick",       # 이 둘 = 가상 기기 옆 칸만 (기기 문엔 없음)
-             "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin",
+             "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin", "/api/push/login",
              "/api/bell", "/api/phrases", "/api/pc/key")                              # 1.4.23 끝나면 알림   # 1.4.12 폰 알림 (가상 기기만, 머리 줄 「알림」)
 LOCKED = "터미널에서 hermes open 으로 여세요"
 LOGOS = ("claude", "gemini")

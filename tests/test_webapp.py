@@ -820,3 +820,34 @@ def test_home_app_pin(app, caplog):
     p4 = app.jcall("POST", "/api/push/pin", {})[1]["pin"]
     app.call("POST", "/api/web/key_new", {})
     assert app.call("GET", "/open?k=" + p4, cookie=None)[0] == 403              # 키를 바꾸면 숫자도 버림
+
+
+def test_home_app_push_login(app):
+    # 1.4.27 잠금 화면 「폰 알림으로 들어가기」: 웹 키 없이 · 머리말 + 같은 주소 POST 만 · 알림 켠 폰에만 숫자 · 20 초에 한 번
+    sent = []
+
+    class P:
+        def subs(self):
+            return [{"endpoint": "https://web.push.apple.com/x"}]
+
+        def send(self, s, obj):
+            sent.append(obj)
+            return 201
+    app.web.push = None
+    code, d = app.jcall("POST", "/api/push/login", {}, cookie=None)
+    assert code == 409 and "사파리" in d["error"]
+    app.web.push = P()
+    assert app.call("POST", "/api/push/login", {}, cookie=None, xweb=None)[0] == 403
+    assert app.call("POST", "/api/push/login", {}, cookie=None, origin="http://evil.example")[0] == 403
+    assert app.call("GET", "/api/push/login", cookie=None)[0] == 403
+    assert app.jcall("POST", "/api/push/login", {}, cookie=None) == (200, {"ok": True, "n": 1})
+    for _ in range(100):
+        if sent:
+            break
+        time.sleep(0.02)
+    u = sent[0]["u"]
+    pin = u.split("k=")[1].split("&")[0]
+    assert sent[0]["sid"] == "login" and pin in sent[0]["b"] and u == "/open?k=%s&to=device" % pin
+    assert app.jcall("POST", "/api/push/login", {}, cookie=None)[0] == 429          # 20 초에 한 번
+    code, h, _ = app.call("GET", u, cookie=None, xweb=None, origin=None)
+    assert code == 303 and h["Location"] == "/device" and "Max-Age=%d" % webapp.COOKIE_S in h["Set-Cookie"]
