@@ -1,0 +1,101 @@
+# 만드는 사람 안내
+
+쓰는 법은 [README.md](README.md), 설치는 [INSTALL.md](INSTALL.md). 이 문서는 코드를 읽거나 고칠 사람용입니다.
+판마다 바뀐 점 = 저장소 Releases 의 릴리스 노트 (판 하나 = 태그 하나).
+
+## 한눈에
+
+```
+기기 (같은 와이파이) ── https :47620 ── 기기 문 gate.py ──┐
+                                                         ├─ 뇌 sessions.py ── 어댑터 agents/ ── claude -p · agy -p (사용자 구독)
+PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘        │
+             (웹앱 webapp.py · 가상 기기 /device)                    └─ PC 클로드 기록 읽기 claude_history.py (PC 에서 연 세션)
+클로드 「해도 돼?」 ── permit_mcp.py (MCP, stdio) ── local.py ── permit.py ── 기기에 띄우고 답을 기다림
+```
+
+- 뇌는 판단만, 기기는 그리기 · 입력 전달만. 기기 문은 기기 펌웨어가 원래 쓰던 주소 · JSON 그대로 답합니다 (펌웨어를 안 고치고 붙음).
+- AI 하나 = 어댑터 파일 하나 (`agents/base.py` 의 계약 5 가지). 뇌는 어댑터 안을 모릅니다.
+- 자료 폴더 = `%USERPROFILE%\hermes-brain` (`HERMES_DATA` 로 바꿈). 설정 = 그 안 `config.json`.
+
+## 코드 지도
+
+| 파일 | 하는 일 |
+|---|---|
+| `cli.py` | `hermes` 명령 (setup · doctor · open · run · pair · update …) |
+| `config.py` | 설정 파일 하나 + 자료 폴더 |
+| `sessions.py` | 뇌: 어댑터들의 세션을 한 목록으로. 기기 문 · 웹앱은 이 클래스만 부름 |
+| `agents/base.py` | AI 어댑터 계약 |
+| `agents/claude_code.py` | 클로드 코드: 뇌가 연 세션 + 웹앱에서 고른 PC 세션 |
+| `agents/claude_history.py` | PC 클로드 대화 기록 읽기 (읽기만): 차례 · 질문 대기 · 앱이 보낸 파일 |
+| `agents/gemini_agy.py` | 제미나이 (agy) |
+| `agents/runner.py` | 화면 없는 AI 도구를 차례마다 한 번씩 부르는 공통 일꾼 |
+| `agents/pc_hook.py` | PC 클로드 앱에 열린 세션에 기기 말 넣기 (세션 갈라짐 막기) |
+| `agents/echo.py` | 시험용 AI (구독 안 씀) |
+| `gate.py` | 기기 문: https (자체 인증서) + 기기 토큰 |
+| `pair.py` | 기기 짝: 기기별 토큰 · QR · USB 굽기 파일 |
+| `local.py` · `webapp.py` | PC 안 문 · 웹앱 (127.0.0.1 에서만) |
+| `permit.py` · `permit_mcp.py` | 클로드 허락을 기기에 묻기 |
+| `appask.py` · `appask.ps1` | PC 클로드 데스크톱 앱의 객관식을 기기에서 답하기 (UI Automation, 윈도우만) |
+| `viewer.py` | 답 속 PDF · HTML · 그림 → 쪽 JPEG |
+| `devapps.py` · `stt.py` | 가상 기기 앱 (말하기 · 사진 · 녹음 · 게임 세이브) · 받아쓰기 (제미나이 API) |
+| `devfw.py` | 기기 펌웨어 새 판 나눠 주기 · 고장 기록 받기 |
+| `webpush.py` | 폰 알림 (웹 푸시) |
+| `update.py` | `hermes update`: 깃허브 태그로 바꾸기 + 펌웨어 받기 |
+| `setup.py` · `winsetup.py` · `winjob.py` · `mdns.py` | doctor · 윈도우 설정 (방화벽 · 자동 시작) · 자식 프로세스 같이 끄기 · 사내망 알림 |
+| `accounts.py` · `titles.py` · `consent.py` · `plugins.py` | 클로드 계정 여럿 · 세션 이름 · 제미나이 동의 · 덧붙이기 |
+
+## 기기 문 계약 (`gate.py`)
+
+머리말 `X-Hermes-Token` = 짝 맞출 때 받은 기기 토큰. 그 밖 주소 = 404.
+
+| 주소 | 하는 일 |
+|---|---|
+| `GET /api/settings` · `POST /api/settings` | 기기 설정 읽기 · 쓰기 |
+| `GET /api/state` | 세션 목록 · 상태 (질문 · 일하는 중 · 다 됨) |
+| `GET /api/session?id=&n=` | 세션 하나의 최근 차례 (n ≤ 30) |
+| `POST /api/tell` `{sid, text}` | 세션에 말 보내기 |
+| `POST /api/new` `{text}` | 새 세션 |
+| `POST /api/stop` `{id}` | 멈추기 |
+| `POST /api/answer` | 허락 · 객관식 답 (같은 PC 에서 온 답은 403) |
+| `GET /api/view?sid=&path=` · `GET /api/view/page` | 답 속 파일 열기 · 쪽 JPEG |
+| `GET /dev/fw/info?chip=` · `GET /dev/fw/bin?chip=&sha=&off=&n=` | 펌웨어 새 판 알림 · 조각 |
+| `POST /dev/crash?kind=&id=&chip=` | 고장 기록 올리기 |
+
+웹앱의 가상 기기도 같은 처리 (`api_get` · `api_post`) 를 부릅니다.
+
+## 소스에서 돌리기 (윈도우)
+
+```powershell
+uv venv
+uv pip install -e ".[test]"
+.venv\Scripts\python -m pytest -q
+```
+
+직접 켜 볼 때는 자료 폴더를 따로 두세요 (깐 뇌와 섞이지 않게). 깐 뇌가 켜져 있으면 그 폴더 `config.json` 에 `gate_port` · `web_port` 를 다른 값으로.
+
+```powershell
+$env:HERMES_DATA = "$env:TEMP\hermes-dev"
+.venv\Scripts\python -m hermes doctor
+.venv\Scripts\python -m hermes run
+```
+
+시험은 깃허브에 묻지 않습니다 (`tests/conftest.py`). 웹 화면 누르기 검사 = `tools/check_web*.py` (윈도우 파이썬 + Playwright, 창 없이).
+
+## 화면
+
+- 웹앱 · 가상 기기 바깥 = `web-src/` (React + shadcn) → `npm run build` → `hermes/web/` 에 빌드 결과만 커밋 ([web-src/README.md](web-src/README.md)).
+- 가상 기기 화면 안쪽 = `hermes/web/device.html` · `device.js` · `device.css`. `tools/build_device.py` 가 디자인 시안 (이 저장소 밖) 에서 만들고 1.4.13 까지는 둘을 같이 고쳤지만, 1.4.16 부터는 이 파일들만 바로 고칩니다. 지금 다시 빌드하면 그 뒤 고친 것이 사라집니다 (`device.js` 첫 줄 「손으로 고치지 말 것」 은 그 전 글). 검사 = `tests/test_build_device.py` 의 `committed_*` 시험.
+
+## 판 올리기
+
+1. `pyproject.toml` · `hermes/__init__.py` 판 올리기 → `pytest -q`
+2. 화면을 바꿨으면 `npm run build`
+3. `python tools/release.py 주인/이름 vX.Y.Z --fw <펌웨어 bin 폴더> --out <폴더>` = 올릴 파일 (INSTALL.md 채운 사본 · firmware.json · `hermes_v3.bin` · `hermes_v1.bin`) 만 만들고 개인 정보 흔적을 검사. 코드에 못 적는 낱말은 환경 변수 `HERMES_PRIVATE` 에 `;` 로 (그 PC 에서만)
+4. `python tools/install_sim.py` = 이 PC 에서 흉내 설치
+5. 커밋 · 푸시 → `gh release create vX.Y.Z <out 폴더의 파일들> --notes-file <릴리스 노트>`
+6. 사용자 PC 는 `hermes update` 로 받음
+
+## 공개 저장소라서
+
+- 실명 · 토큰 · 키 · 개인 경로 · 사내 주소 · 와이파이 이름 · PC 주소를 커밋하지 않습니다. 커밋 작성자 = `Hermes team`.
+- 사용자 PC 엔 node 가 없습니다. 의존성 판은 시험한 그대로 고정 (`pyproject.toml`).

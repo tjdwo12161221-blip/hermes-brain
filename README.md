@@ -2,6 +2,8 @@
 
 Hermes 손 기기의 뇌. 사용자 PC 에서 그 PC 의 AI 도구 (클로드 코드 · 제미나이 agy) 를 사용자 본인 구독으로 화면 없이 돌리고, 기기는 같은 와이파이로 붙습니다.
 
+코드를 읽거나 고칠 사람 = [DEVELOP.md](DEVELOP.md) (구조 · 기기 문 계약 · 시험 · 판 올리기). 판마다 바뀐 점 = Releases 의 릴리스 노트.
+
 ## 설치 · 업데이트
 
 설치: 자기 AI (클로드 코드 등) 에 「공개 저장소의 `releases/latest/download/INSTALL.md` 대로 Hermes 뇌 설치해 줘」 한 줄. AI 는 [INSTALL.md](INSTALL.md) 의 PowerShell 명령만 실행하고, 사람 손은 「허용」 몇 번 + UAC 창 한 번 (`hermes setup` 의 방화벽). 파이썬은 uv 실행 파일 하나가 따로 깔아서 (스토어 파이썬 안 씀) 이미 있는 파이썬과 안 섞입니다.
