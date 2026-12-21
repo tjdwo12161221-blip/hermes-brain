@@ -48,6 +48,34 @@ export interface WebState {
   device?: boolean
   stt?: Stt // 1.3: 받아쓰기 (제미나이 API 키)
   games?: { dir: string; n: number } // 1.3: 게임 롬 폴더
+  tg?: TgLink | null // 1.6.0: 받은 말 연결 (null = 이 뇌엔 없음)
+  mail?: MailLink | null
+}
+
+/** 텔레 연결 단계: off · code (코드 기다림) · password (2 단계) · on · error. api_hash 원문은 안 옴 */
+export interface TgLink {
+  step: "off" | "code" | "password" | "on" | "error"
+  who?: string
+  error?: string
+  keys?: boolean
+}
+
+export interface MailPreset {
+  label: string
+  imap: string
+  imap_port: number
+  smtp: string
+  smtp_port: number
+}
+
+/** 메일 연결 (비밀번호 원문은 안 옴) */
+export interface MailLink {
+  on: boolean
+  addr: string
+  imap: string
+  smtp: string
+  error?: string
+  presets?: Record<string, MailPreset>
 }
 
 /** 받아쓰기 키: set = 웹앱에서 넣은 키 · env = PC 환경 변수 GEMINI_API_KEY · "" = 없음 (키 원문은 안 옴) */

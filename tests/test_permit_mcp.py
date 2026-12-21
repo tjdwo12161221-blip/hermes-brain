@@ -88,7 +88,8 @@ def test_initialize_list_call_allow(mcp_on):
     m.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     r = m.recv()
     assert r["id"] == 2                                                          # 알림에는 답이 안 옴
-    (tool,) = r["result"]["tools"]
+    tool, rd = r["result"]["tools"]                                             # 1.6.0: 답장 준비 도구도
+    assert rd["name"] == "reply_draft" and rd["inputSchema"]["required"] == ["src", "msg_id", "text"]
     assert tool["name"] == "permit" and tool["description"] == "Hermes 기기에 허락을 물음"
     sch = tool["inputSchema"]
     assert sch["properties"]["tool_name"]["type"] == "string" and sch["properties"]["input"]["type"] == "object"

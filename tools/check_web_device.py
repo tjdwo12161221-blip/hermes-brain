@@ -7,8 +7,8 @@
 가짜 자료 = tests/fixtures/web_fake.json (공용 약속) 위에 web-src/dev/device_fake.json 을 덮어씀. 가짜 뇌 포트 = 47660~47669.
 보는 것: 칸 = 세션들 + 앱 칸 (새 세션 칸 없음, 처음 = 첫 세션) · crossOriginIsolated · 세션 탭 ↔ 기기 칸 (양쪽으로) · 대화
 (GET /api/session, X-Hermes-Web: 1) · 글 보내기 (Enter · Shift+Enter · 3 초 막대 → POST /api/tell) · 글 칸 키가 기기로 안 감 ·
-기기 L 짧게 → 글 칸 · 전환 → 앱 칸 (옆 칸은 마지막 세션 그대로) · 녹음 칸 (카드 목록 → 카드 → L 길게 말하기 → POST /api/voice →
-말한 세션으로 POST /api/rec · 회의 녹음 시작 · 끝 → /api/meet/*) · 세션 칸에서 L 길게 → /api/voice → /api/tell · 게임 칸
+기기 L 짧게 → 글 칸 · 전환 → 앱 칸 (옆 칸은 마지막 세션 그대로) · 녹음 칸 (카드 목록 → 카드 → L 길게 한마디 → POST /api/voice →
+넘기기 화면 → 길게 = POST /api/recs/hand · 회의 녹음 시작 · 끝 → /api/meet/*) · 세션 칸에서 L 길게 → /api/voice → /api/tell · 게임 칸
 (별 받기 · 롬 칸 → 해 보기 → 메뉴로 나가기) · 카메라 칸 (찍기 → 갤러리) · 갤러리 (사진 → 세션으로 보내기 → POST /api/photo?sid=) ·
 허락 물음 카드 (취소 → 안 보냄, 거부 → POST /api/answer) · 질문 칩 · 다음 후보 칩 (→ POST /api/tell) · 폰 = 기기 위 · 옆 칸 아래 ·
 가로 스크롤 없음 · 누를 곳 44 px · CSP 위반 · 콘솔 오류 · 페이지 오류 0.
@@ -304,19 +304,23 @@ def check_page(pg, fx, run, size, shot):
     run.wait(scr_has(card["title"]) + " && !!document.querySelector('#scr .recb')", "녹음 카드 목록 · 회의 녹음 단추")
     shot("3_rec")
 
-    # 녹음 카드 → 상세 (GET /api/rec) → L 길게 말하기 → POST /api/voice → 말한 세션으로 POST /api/rec
+    # 녹음 카드 → 상세 (GET /api/rec) → L 길게 = 한마디 → 넘기기 화면 (세션 고르기 → 0.7 초 길게) → POST /api/recs/hand (1.6)
     run.key("Enter", 400)
-    run.wait(scr_has("어느 세션에 보낼까") + " && " + scr_has("받아 적은 글"), "녹음 카드 상세 (요점 · 받아 적은 글 · 세션 고르기)")
+    run.wait(scr_has("세션에 넘기기") + " && !" + scr_has("받아 적은 글"), "녹음 카드 상세 (세션에 넘기기 · 받아 적은 글 없음)")
     shot("4_rec_card")
     run.hold("l", 1300)
-    run.wait("!!window.HermesDevice.snapshot().pending", "녹음 → 세션 보내기 막대", 8000)
+    run.wait(scr_has("어느 세션에 넘길까") + " && " + scr_has(voice), "녹음 → 넘기기 화면 (한마디)", 8000)
     v = run.posts("/api/voice")
     run.need(len(v) == 1 and v[0]["headers"].get("content-type") == "application/octet-stream" and len(v[0]["raw"]) > 3200
              and len(v[0]["raw"]) % 2 == 0 and v[0]["headers"].get("x-hermes-web") == "1",
              "POST /api/voice (octet-stream PCM16) %r" % [(r["headers"].get("content-type"), len(r["raw"])) for r in v])
-    pg.wait_for_timeout(UNDO_S * 1000)
-    rec = [json.loads(r["body"]) for r in run.posts("/api/rec")]
-    run.need(rec == [{"id": card["id"], "act": "send", "sid": sid_b}], "POST /api/rec (말한 세션) %r" % rec)
+    to = pg.evaluate("handSess()[0].id")
+    run.key("Enter", 300)
+    run.wait(scr_has("넘기기") + " && " + scr_has("세션 다시 고르기"), "넘기기 줄")
+    run.hold("Enter", 1000)
+    pg.wait_for_timeout(600)
+    rec = [nocid(json.loads(r["body"])) for r in run.posts("/api/recs/hand")]
+    run.need(rec == [{"ids": [card["id"]], "sid": to, "text": voice}] and not run.posts("/api/rec"), "POST /api/recs/hand %r" % rec)
 
     # 회의 녹음: 시작 → 1 초 → 끝 (조각 · 끝 신호)
     run.wait("%s === 'rec' && window.HermesDevice.snapshot().current === %s" % (tab_kind(), json.dumps(sid_b)), "녹음 칸으로 돌아옴")

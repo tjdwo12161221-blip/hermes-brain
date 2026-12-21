@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MessageSquareTextIcon, MicIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MailIcon, MessageSquareTextIcon, MicIcon, SendIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, Trash2Icon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,9 +13,10 @@ import { api, call, errText } from "./api"
 import { Confirm, QrImage, QrTimer, SHEET_CLS, SWITCH_HIT, useQr, useSheetSide } from "./bits"
 import { useBrain } from "./brain"
 import { ago, size } from "./format"
+import { MailPane, TgPane, mailSub, tgSub } from "./Links"
 import type { QrData } from "./types"
 
-type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "phr" | "key" | null
+type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "tg" | "mail" | "phr" | "key" | null
 
 /** 아래 작은 카드: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 · 게임 롬 · 웹앱 열쇠 (누르면 시트) */
 export function More() {
@@ -46,11 +47,13 @@ export function More() {
     },
     { k: "stt", icon: <MicIcon />, title: "받아쓰기", sub: !S?.stt ? "" : S.stt.key ? STT_SHORT[S.stt.key] : <Bad>키 없음</Bad> },
     { k: "games", icon: <Gamepad2Icon />, title: "게임 롬", sub: !S?.games ? "" : S.games.n ? "롬 " + S.games.n + " 개" : "롬 없음" },
+    { k: "tg", icon: <SendIcon />, title: "텔레그램", sub: tgSub(S?.tg) },
+    { k: "mail", icon: <MailIcon />, title: "메일", sub: mailSub(S?.mail) },
     { k: "phr", icon: <MessageSquareTextIcon />, title: "자주 쓰는 말", sub: "기기 세션 화면에서 골라 보냄" },
     { k: "key", icon: <KeyRoundIcon />, title: "웹앱 열쇠", sub: "다시 켜도 그대로" },
   ]
   // 뇌가 아직 안 주는 칸 (받아쓰기 · 게임 롬) 은 숨김. 읽기 전에는 자리만 (카드 수가 안 바뀌게)
-  const shown = cards.filter((c) => !S || ((c.k !== "stt" || !!S.stt) && (c.k !== "games" || !!S.games)))
+  const shown = cards.filter((c) => !S || ((c.k !== "stt" || !!S.stt) && (c.k !== "games" || !!S.games) && (c.k !== "tg" || !!S.tg) && (c.k !== "mail" || !!S.mail)))
 
   return (
     <>
@@ -76,6 +79,8 @@ export function More() {
           {open === "ver" && <VerPane />}
           {open === "stt" && <SttPane />}
           {open === "games" && <GamesPane />}
+          {open === "tg" && <TgPane />}
+          {open === "mail" && <MailPane />}
           {open === "phr" && <PhrasesPane />}
           {open === "key" && <KeyPane />}
           <SheetClose render={<Button variant="ghost" size="icon" className="absolute top-2 right-2 size-11" />}>
@@ -93,11 +98,11 @@ function sheetFocus() {
   return document.querySelector<HTMLElement>("[data-slot=sheet-content]")
 }
 
-function Bad({ children }: { children: ReactNode }) {
+export function Bad({ children }: { children: ReactNode }) {
   return <span className="text-destructive">{children}</span>
 }
 
-function Head({ title, desc }: { title: string; desc?: ReactNode }) {
+export function Head({ title, desc }: { title: string; desc?: ReactNode }) {
   return (
     <SheetHeader className="pr-14">
       <SheetTitle className="text-lg">{title}</SheetTitle>
@@ -107,11 +112,11 @@ function Head({ title, desc }: { title: string; desc?: ReactNode }) {
 }
 
 /** 시트 안 묶음 (1.1 의 카드) */
-function Group({ children, className }: { children: ReactNode; className?: string }) {
+export function Group({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn("mx-4 mb-4 overflow-hidden rounded-xl ring-1 ring-foreground/10", className)}>{children}</div>
 }
 
-function Row({ title, sub, right, className }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; className?: string }) {
+export function Row({ title, sub, right, className }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; className?: string }) {
   return (
     <div className={cn("flex min-h-12 items-center gap-3 px-4 py-2.5 [&+&]:border-t", className)}>
       <div className="min-w-0 flex-1">
@@ -129,7 +134,7 @@ function Quiet({ children }: { children: ReactNode }) {
 
 // ---- 실물 기기 ----
 
-const ARM_MS = 4000
+export const ARM_MS = 4000
 const NAME_N = 40
 const SSID_N = 32
 const PW_N = 64
@@ -399,7 +404,7 @@ const STT_SHORT: Record<string, string> = { set: "직접 넣은 키", env: "환�
 const STT_LINE: Record<string, string> = {
   set: "직접 넣은 키 사용 중",
   env: "PC 환경 변수 GEMINI_API_KEY 사용 중",
-  "": "키 없음 — 가상 기기 말하기 · 녹음 받아쓰기가 안 돼요",
+  "": "키 없음 — 가상 기기 말하기 · 녹음 중 자막이 안 돼요",
 }
 const KEY_N = 200
 const KEY_RE = /^[A-Za-z0-9_-]{20,200}$/ // 뇌와 같은 규칙 (20~200 자 · 영숫자 · - _)
@@ -454,7 +459,7 @@ function SttPane() {
   const label = st.key === "set" ? "다른 키로 바꾸기" : st.key === "env" ? "직접 넣기 (환경 변수보다 먼저 써요)" : "키 넣기"
   return (
     <>
-      <Head title="받아쓰기" desc="녹음 · 말하기를 제미나이로 받아 써요. 키는 이 PC 자료 폴더에만 저장" />
+      <Head title="받아쓰기" desc="말하기 · 녹음 중 자막을 제미나이로 받아 써요 (녹음 파일 받아쓰기는 넘긴 세션이). 키는 이 PC 자료 폴더에만 저장" />
       <Group>
         <Row
           title="제미나이 API 키"

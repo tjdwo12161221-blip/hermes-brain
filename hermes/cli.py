@@ -26,8 +26,8 @@ import types
 import webbrowser
 from pathlib import Path
 
-from . import (__version__, accounts, appask, config, consent, devfw, gate, local, mdns, pair, permit, plugins, setup, update, viewer,
-               phrases, pckey, webapp, webpush, winjob, winsetup)
+from . import (__version__, accounts, appask, config, consent, devfw, gate, local, mail, mdns, msgs, pair, permit, plugins, setup,
+               tg, update, viewer, phrases, pckey, webapp, webpush, winjob, winsetup)
 from .agents import pc_hook
 from .agents.claude_code import ClaudeCodeAgent
 from .agents.echo import EchoAgent
@@ -115,11 +115,18 @@ def start(cfg, host=None, port=None):
     key = secrets.token_urlsafe(24)
     loc = local.serve(permits, "127.0.0.1", int(cfg.get("web_port")), key)
     url = "http://127.0.0.1:%d" % loc.server_address[1]
+    try:                                               # PC 앱 세션에 따로 붙인 MCP (reply_draft) 가 읽는 키 (자료 폴더 = 이 계정만)
+        config.write_atomic(config.data_dir() / "local.key", key)
+    except OSError:
+        log.warning("local.key 를 못 썼어요")
     writer = permit_writer(url, key)
     agents = build_agents(cfg, writer)
     brain = Brain(agents, cfg, permits=permits, titles=Titles(config.data_dir() / "titles.json"), apps=appask.AppAsk())
     brain.viewer = viewer.Viewer(brain, config.data_dir() / "view")    # 답 속 PDF · HTML · 그림 → 쪽 그림 (1.4)
     plugins.load([REPO_PLUGINS, config.data_dir() / "plugins"], brain)
+    box = msgs.Msgs(brain)                             # 받은 말 · 답장 준비 (1.6.0)
+    box.links = {"tg": tg.Tg(box), "mail": mail.Mail(box)}
+    brain.msgs, loc.msgs = box, box
     gdir, data = config.gate_dir(), config.data_dir()
     gate.ensure_keys(gdir)
     if (host or cfg.get("gate_host") or "lan") == "lan":
@@ -144,7 +151,7 @@ def start(cfg, host=None, port=None):
         key=web_key, mem=mem, accounts=accounts.Accounts(           # 웹앱 계정 더하기 · 빼기
             make=lambda k: claude_agent(cfg, k, writer), used=lambda k: config.agent_store(k).parent.exists(),
             extra=lambda: [a.claude_dir() for a in brain.agents.values() if hasattr(a, "claude_dir")]),
-        push=push)
+        push=push, links=box.links)
     brain.devapps = loc.web.apps                       # 실물 기기 문도 같은 기기 앱 길 (1.4.23)
     brain.phrases = phrases.Phrases(cfg, lambda: [(a.claude_dir(), a.work) for a in list(brain.agents.values())
                                                   if hasattr(a, "claude_dir")])   # 자주 쓰는 말 (1.4.25)
@@ -153,6 +160,11 @@ def start(cfg, host=None, port=None):
         loc.web.apps.boot()                            # 처리 중에 꺼진 녹음 카드 · 남은 회의 조각
     except Exception:
         log.exception("녹음 카드 정리 실패")
+    for ln in box.links.values():                      # 붙여 둔 텔레 · 메일 다시 받기 (뒤에서)
+        try:
+            ln.boot()
+        except Exception:
+            log.exception("받은 말 연결 켜기 실패")
     ip = srv.server_address[0]
     if not ip.startswith("127.") and ip != "0.0.0.0":
         try:

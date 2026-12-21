@@ -898,4 +898,35 @@ body.locked > :not(#locked) { display: none !important }
 #scr .mu .hvopt.go span { font-weight: 800 }
 #scr .lock .lhint.sm { bottom: 62px; font-size: 14px }
 #scr .toast { pointer-events: none }                 /* 알림 글이 아래 선택지를 덮어도 손가락은 지나감 (짧게 누른 뒤 바로 길게) */
+/* 1.6 텔레 · 메일 · 보낼 준비 · 넘기기 · 연결 */
+.xops .op.xr { display: block; position: relative; overflow: hidden }
+.xops .op.xr .xa { display: flex; align-items: center; gap: 8px }
+.xops .op.xr .xa .sl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.xops .op.xr .x2 { font-size: 15px; color: #8e8e93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px }
+.xops .op.xr.new .sl { font-weight: 800 } .xops .op.xr.new .xa::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #2aabee }
+.xops .op.xr.pk { box-shadow: inset 3px 0 0 #30d158 }
+.xops .op.xr.dr .sl { color: #ff9f0a; font-weight: 700 } .xops .op.xr.hand .sl { color: #30d158; font-weight: 700 }
+.xops .op.xr.none .sl { color: #8e8e93 } .xops .op.xr.sub .sl { font-weight: 500 }
+.xops .op.xr.go .sl { font-weight: 800 } .xops .op.xr.red .sl { color: #ff453a; font-weight: 800 }
+.xops .op.xr .hvhb { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: #0a84ff; animation-name: hvhb; animation-timing-function: linear; animation-fill-mode: forwards }
+.xops .op.xr.red .hvhb { background: #ff453a } .xops .op.xr.red.sel { box-shadow: inset 0 0 0 2.5px #ff453a }
+.xops.xbot { top: auto; max-height: 45% }
+.xsh .xin { font-size: 15px; color: #a1a1a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px }
+.xsh .xin b { color: #6f6f75; font-weight: 600 }
+.xsh .xerr { font-size: 15px; color: #ff453a; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.xbody { position: absolute; left: 0; right: 0; overflow: hidden auto; border-top: 1px solid #1c1c1f; border-bottom: 1px solid #1c1c1f }
+.xbody .in { padding: 8px 16px 14px; font-size: 18px; line-height: 1.5; color: #e5e5ea; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere }
+#scr.light .xbody .in { color: var(--tx, #1c1c1e) } #scr.light .xbody, #scr.light .xbody { border-color: var(--sep, #d1d1d6) }
+.it.group.handit .tt { color: #30d158 } .it.vr.pk { box-shadow: inset 3px 0 0 #30d158 }
+.hvobx .dr { color: #ff9f0a; font-weight: 700; margin-right: 6px }
+#scr .hvsb { position: absolute; left: 0; right: 0; top: 0; height: 22px; padding: 0 14px; display: flex; align-items: center; justify-content: flex-end; z-index: 3; font-size: 13px; font-weight: 600; color: var(--tx, #f2f2f4); pointer-events: none }
+#scr .hvsb .dst { display: flex; align-items: center; gap: 9px }
+#scr .hvsb .nb { display: inline-flex; align-items: center; gap: 3px; color: var(--tx2, #8e8e93) } #scr .hvsb .nb i { width: 8px; height: 8px; border-radius: 50%; background: #30d158 }
+#scr .hvsb .nb.retry i { background: #ff9f0a } #scr .hvsb .nb.off i { background: #ff453a } #scr .hvsb .nb.off { color: #ff453a }
+#scr .hvsb .lk { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px } #scr .hvsb .lk i { width: 3px; border-radius: 1px; background: currentColor }
+#scr .hvsb .lk i:nth-child(1) { height: 4px } #scr .hvsb .lk i:nth-child(2) { height: 7px } #scr .hvsb .lk i:nth-child(3) { height: 11px }
+#scr .hvsb .lk.off { color: #ff453a } #scr .hvsb .lk.off i { opacity: .35 }
+#scr .hvsb .bt { display: inline-flex; align-items: center; gap: 4px } #scr .hvsb .bt b { position: relative; width: 20px; height: 10px; box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 3px; padding: 1px }
+#scr .hvsb .bt b u { display: block; height: 100%; border-radius: 1px; background: currentColor } #scr .hvsb .bt.low { color: #ff9f0a } #scr .hvsb .bt.crit { color: #ff453a } #scr .hvsb .bt.chg b u { background: #30d158 }
+#scr .tabs { top: 22px } #scr .view { top: 22px }
 }

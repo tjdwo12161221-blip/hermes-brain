@@ -76,11 +76,6 @@ def gemini(monkeypatch, *answers):
     return fake
 
 
-def summary(**kw):
-    j = dict({"title": "주간 회의", "gist": ["일정 확정", "예산 검토"], "todos": ["도면 보내기"], "decisions": ["다음 주 화요일"]}, **kw)
-    return ok(json.dumps(j, ensure_ascii=False))
-
-
 def huge(port, path, ctype, n):
     """몸통 없이 아주 큰 Content-Length 만 보냄 → 서버가 읽지 않고 바로 답해야 함."""
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -125,21 +120,22 @@ def test_voice_body_checks(t):
 def test_photo_to_session(t):
     note = "  도면   " + "가 " * 300                                          # 공백 접고 500 자 (쿼리 200 자 넘음)
     q = "/api/photo?" + urllib.parse.urlencode({"sid": "echo:1", "note": note})
-    assert t.web("POST", q, raw=JPG, ctype="image/jpeg") == (200, {"ok": True, "how": "sent", "error": None})
+    assert t.web("POST", q, raw=JPG, ctype="image/jpeg") == (200, {"ok": True, "how": "sent", "error": None, "id": "261218_100000"})
     p = (t.data / "photos" / "261218_100000.jpg").resolve()
     assert p.read_bytes() == JPG
     want_note = " ".join(note.split())[:500]
     assert t.brain.told() == [("tell", "echo:1", want_note + "\n\n[Hermes 사진] %s — 기기에서 찍은 사진, 먼저 열어 보세요" % p)]
     del t.brain.calls[:]
-    assert t.web("POST", "/api/photo?sid=echo:2", raw=JPG, ctype="image/jpeg") == (200, {"ok": True, "how": "queued", "error": None})
+    assert t.web("POST", "/api/photo?sid=echo:2", raw=JPG, ctype="image/jpeg") == \
+        (200, {"ok": True, "how": "queued", "error": None, "id": "261218_100000_1"})
     p1 = (t.data / "photos" / "261218_100000_1.jpg").resolve()                       # 같은 초 = 다음 번호
     assert t.brain.told() == [("tell", "echo:2", "[Hermes 사진] 기기에서 찍은 사진이에요. 먼저 열어 보세요: %s" % p1)]
     assert t.web("POST", "/api/photo?sid=echo:9", raw=JPG, ctype="image/jpeg") == \
-        (409, {"ok": False, "how": "error", "error": "없는 세션이에요"})
+        (409, {"ok": False, "how": "error", "error": "없는 세션이에요", "id": "261218_100000_2"})
 
 
 def test_photo_checks(t):
-    for q, raw, ct, code in (("", JPG, "image/jpeg", 400), ("?sid=a..b", JPG, "image/jpeg", 400),
+    for q, raw, ct, code in (("?sid=a..b", JPG, "image/jpeg", 400),
                              ("?sid=echo:1", b"GIF89a", "image/jpeg", 400), ("?sid=echo:1", JPG, "image/png", 415),
                              ("?sid=echo:1", b"", "image/jpeg", 413),
                              ("?sid=echo:1&" + "&".join("a%d=1" % i for i in range(9)), JPG, "image/jpeg", 400)):
@@ -172,42 +168,74 @@ def test_meet_flow_to_card_and_send(t, monkeypatch, caplog):
         assert t.web("POST", "/api/meet/chunk?" + q, raw=pcm(1), ctype=OCT)[0] == 400, q
     assert t.web("POST", "/api/meet/chunk?id=%s&seq=4" % mid, raw=b"\0" * 2_000_002, ctype=OCT)[0] == 413
 
-    fake = gemini(monkeypatch, ok("[00:00] A: 시작합니다\n[00:01] B: 네"), summary())
+    fake = gemini(monkeypatch)                                                      # 끝난 뒤 받아쓰기 없음 (1.6.0)
     assert t.web("POST", "/api/meet/stop", {"id": mid}) == (200, {"ok": True})
     assert len(t.jobs) == 1 and (t.data / "meet_parts" / (mid + ".pcm")).exists()   # 마무리는 뒤에서
-    with caplog.at_level(logging.DEBUG):
-        t.run()
-    assert "시작합니다" not in caplog.text and KEY not in caplog.text
+    t.run()
+    assert fake.calls == []
     w = t.data / "recordings" / ("회의 녹음_%s.wav" % mid)
     with wave.open(str(w)) as f:
         assert (f.getnchannels(), f.getsampwidth(), f.getframerate()) == (1, 2, 16000)
         assert f.readframes(f.getnframes()) == pcm(1, 1) + pcm(1, 2)
     assert not (t.data / "meet_parts" / (mid + ".pcm")).exists() and not (t.data / "meet_parts" / (mid + ".json")).exists()
-    assert fake.audio()[2] == pcm(1, 1) + pcm(1, 2)
     assert chunk(t, mid, 4, pcm(1)) == (409, {"ok": False, "error": "없는 녹음이에요"})   # 이미 마무리됨
 
     card = {"id": mid, "kind": "회의", "who": "", "at": "2026-12-18T10:00:00", "dur": 2, "status": "ready", "step": "",
-            "title": "주간 회의", "gist": ["일정 확정", "예산 검토"], "todos": ["도면 보내기"], "decisions": ["다음 주 화요일"],
-            "session": "", "sent_to": "", "err": ""}
+            "title": "", "gist": [], "todos": [], "decisions": [], "session": "", "sent_to": "", "err": ""}
     st = t.web("GET", "/api/state")[1]
     assert st["recs"] == [card] and st["v"] != "x" and st["sessions"] == t.brain.state()["sessions"]
-    assert t.web("GET", "/api/rec?id=" + mid) == (200, {"card": card, "lines": ["[00:00] A: 시작합니다", "[00:01] B: 네"]})
+    assert t.web("GET", "/api/rec?id=" + mid) == (200, {"card": card, "lines": []})
     assert t.dev("GET", "/api/state")[1] == t.brain.state()                         # 진짜 기기 문은 그대로
 
     assert t.web("POST", "/api/rec", {"id": mid, "act": "send", "sid": "echo:1"}) == \
         (200, {"ok": True, "error": None, "how": "sent"})
-    txt = (t.data / "recordings" / (mid + ".txt")).resolve()
-    assert t.brain.told() == [("tell", "echo:1", "[녹음] 회의 · 12-18 10:00 · 00:02\n전문: %s\n요점: 일정 확정 / 예산 검토\n%s"
-                                % (txt, devapps.ASK))]
+    assert t.brain.told() == [("tell", "echo:1", "[녹음 · 12-18 10:00 · 00:02] %s" % w.resolve())]
     assert t.web("GET", "/api/state")[1]["recs"] == []                              # sent = 목록에서 빠짐
     assert t.web("GET", "/api/rec?id=" + mid)[1]["card"]["status"] == "sent"
+
+
+def test_recs_hand_many(t):
+    ids = []
+    for k in range(2):
+        mid = t.web("POST", "/api/meet/start")[1]["id"]
+        chunk(t, mid, 0, pcm(1 + k))
+        t.web("POST", "/api/meet/stop", {"id": mid})
+        t.run()
+        ids.append(mid)
+    w = [(t.data / "recordings" / ("회의 녹음_%s.wav" % i)).resolve() for i in ids]
+    body = {"ids": ids, "sid": "echo:2", "text": " 둘 다 받아 적어 줘 ", "cid": "c-rec-1"}
+    assert t.web("POST", "/api/recs/hand", body) == (200, {"ok": True, "how": "queued", "error": None})
+    assert t.brain.told() == [("tell", "echo:2", "둘 다 받아 적어 줘\n\n[녹음 · 12-18 10:00 · 00:01] %s\n"
+                                "[녹음 · 12-18 10:00 · 00:02] %s\n(소리 파일 · 받아쓰기는 이 세션에서)" % (w[0], w[1]))]
+    assert [t.web("GET", "/api/rec?id=" + i)[1]["card"]["status"] for i in ids] == ["queued", "queued"]
+    for bad in ({"ids": [], "sid": "echo:1"}, {"ids": ["x"], "sid": "echo:1"}, {"ids": ids, "sid": "a..b"},
+                {"ids": ids * 11, "sid": "echo:1"}, {"ids": ids, "sid": "echo:1", "cid": "한글"}, {"sid": "echo:1"}):
+        assert t.web("POST", "/api/recs/hand", bad)[0] == 400, bad
+    assert t.web("POST", "/api/recs/hand", {"ids": ["261218_235959"], "sid": "echo:1"})[0] == 404
+    assert t.web("POST", "/api/recs/hand", {"ids": ids, "sid": "echo:9"})[1]["error"] == "없는 세션이에요"
+
+
+def test_gal_hand_many(t):
+    got = [t.web("POST", "/api/photo", raw=JPG, ctype="image/jpeg") for _ in range(3)]   # sid 없음 = 저장만
+    assert got == [(200, {"ok": True, "how": "", "error": None, "id": i})
+                   for i in ("261218_100000", "261218_100000_1", "261218_100000_2")]
+    assert t.brain.told() == []
+    ps = [(t.data / "photos" / ("%s.jpg" % g[1]["id"])).resolve() for g in got]
+    ids = [g[1]["id"] for g in got[:2]]
+    assert t.web("POST", "/api/gal/hand", {"ids": ids, "sid": "echo:1", "text": "이 둘 비교"}) == \
+        (200, {"ok": True, "how": "sent", "error": None})
+    assert t.brain.told() == [("tell", "echo:1", "이 둘 비교\n\n[사진 2 장] 기기에서 찍은 사진이에요. 먼저 열어 보세요:\n%s\n%s"
+                                % (ps[0], ps[1]))]
+    assert t.web("POST", "/api/gal/hand", {"ids": ["261218_100009"], "sid": "echo:1"})[0] == 404
+    for bad in ({"ids": ["../x"], "sid": "echo:1"}, {"ids": "261218_100000", "sid": "echo:1"}, {"ids": ids}):
+        assert t.web("POST", "/api/gal/hand", bad)[0] == 400, bad
 
 
 def test_meet_short_is_dropped(t):
     mid = t.web("POST", "/api/meet/start")[1]["id"]
     chunk(t, mid, 0, pcm(0.5))
     t.web("POST", "/api/meet/stop", {"id": mid})
-    t.run()                                                                         # 1 초 미만 = 버림 (제미나이 안 부름)
+    t.run()                                                                         # 1 초 미만 = 버림
     assert list((t.data / "meet_parts").iterdir()) == [] and not (t.data / "recordings").exists()
     t.web("POST", "/api/meet/stop", {"id": mid})
     t.run()                                                                         # 두 번 끝내도 됨
@@ -215,38 +243,36 @@ def test_meet_short_is_dropped(t):
         assert t.web("POST", "/api/meet/stop", b)[0] == 400
 
 
-def test_meet_idle_sweep_fail_and_retry(t, monkeypatch):
+def test_meet_idle_sweep_and_retry(t):
     mid = t.web("POST", "/api/meet/start")[1]["id"]
     chunk(t, mid, 0, pcm(2))
     t.clock += 599
     assert t.apps.sweep() == 1                                                      # 10 분 안 = 그대로
-    gemini(monkeypatch, (403, json.dumps({"error": {"message": "API key not valid"}}).encode()))
     t.clock += 2
     assert t.apps.sweep() == 0                                                      # 10 분 넘음 = 거기까지로 마무리
-    c = t.web("GET", "/api/rec?id=" + mid)[1]["card"]
-    assert c["status"] == "failed" and "HTTP 403" in c["err"] and c["step"] == ""
-    assert [r["status"] for r in t.web("GET", "/api/state")[1]["recs"]] == ["failed"]
+    assert [r["status"] for r in t.web("GET", "/api/state")[1]["recs"]] == ["ready"]
+    t.apps._mark(mid, status="failed", err="뇌가 처리 중에 꺼졌어요")                 # 옛 판 실패 카드
     assert t.web("POST", "/api/rec", {"id": mid, "act": "send", "sid": "echo:1"})[0] == 409
-    gemini(monkeypatch, ok(""))                                                     # 말소리 없음 = 요약 안 함
     assert t.web("POST", "/api/rec", {"id": mid, "act": "retry"}) == (200, {"ok": True, "error": None, "how": ""})
-    assert t.web("GET", "/api/rec?id=" + mid)[1]["card"]["status"] == "working"
-    assert t.web("POST", "/api/rec", {"id": mid, "act": "retry"})[0] == 409          # 두 번 = 한 번만
-    t.run()
-    got = t.web("GET", "/api/rec?id=" + mid)[1]
-    assert got["lines"] == [] and got["card"]["status"] == "ready" and got["card"]["title"] == "회의 · 말소리 없음"
-    assert got["card"]["err"] == "" and got["card"]["gist"] == []
+    c = t.web("GET", "/api/rec?id=" + mid)[1]["card"]
+    assert (c["status"], c["err"]) == ("ready", "")                                 # 파일이 있으면 바로 ready
+    assert t.web("POST", "/api/rec", {"id": mid, "act": "retry"})[0] == 409
+    (t.data / "recordings" / ("회의 녹음_%s.wav" % mid)).unlink()
+    t.apps._mark(mid, status="failed")
+    t.web("POST", "/api/rec", {"id": mid, "act": "retry"})
+    c = t.web("GET", "/api/rec?id=" + mid)[1]["card"]
+    assert (c["status"], c["err"]) == ("failed", "녹음 파일이 없어요")
 
 
-def test_rec_queued_then_sent(t, monkeypatch):
+def test_rec_queued_then_sent(t):
     mid = t.web("POST", "/api/meet/start")[1]["id"]
     chunk(t, mid, 0, pcm(1.5))
-    gemini(monkeypatch, ok("[00:00] 좋아요"), summary(gist=[]))
     t.web("POST", "/api/meet/stop", {"id": mid})
     t.run()
     v1 = t.web("GET", "/api/state")[1]["v"]
     assert t.web("POST", "/api/rec", {"id": mid, "act": "send", "sid": "echo:2"}) == \
         (200, {"ok": True, "error": None, "how": "queued"})
-    assert "요점" not in t.brain.told()[0][2] and " · 00:02\n" in t.brain.told()[0][2]   # 1.5 초 → 2 초로 반올림
+    assert " · 00:02] " in t.brain.told()[0][2]                                      # 1.5 초 → 2 초로 반올림
     st = t.web("GET", "/api/state")[1]
     assert [(r["status"], r["sent_to"]) for r in st["recs"]] == [("queued", "echo:2")] and st["v"] != v1
     t.brain.rows[1]["state"] = "done"                                               # 차례 끝 = 대기 글이 들어감

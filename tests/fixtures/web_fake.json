@@ -122,6 +122,49 @@
     "games": {
       "dir": "C:\\Users\\me\\hermes-brain\\games",
       "n": 2
+    },
+    "tg": {
+      "step": "on",
+      "who": "가짜 이름",
+      "error": "",
+      "keys": true
+    },
+    "mail": {
+      "on": true,
+      "addr": "me@example.com",
+      "imap": "imap.example.com",
+      "smtp": "smtp.example.com",
+      "error": "",
+      "presets": {
+        "daum": {
+          "label": "다음",
+          "imap": "imap.daum.net",
+          "imap_port": 993,
+          "smtp": "smtp.daum.net",
+          "smtp_port": 465
+        },
+        "naver": {
+          "label": "네이버",
+          "imap": "imap.naver.com",
+          "imap_port": 993,
+          "smtp": "smtp.naver.com",
+          "smtp_port": 465
+        },
+        "gmail": {
+          "label": "지메일",
+          "imap": "imap.gmail.com",
+          "imap_port": 993,
+          "smtp": "smtp.gmail.com",
+          "smtp_port": 465
+        },
+        "outlook": {
+          "label": "아웃룩",
+          "imap": "outlook.office365.com",
+          "imap_port": 993,
+          "smtp": "smtp.office365.com",
+          "smtp_port": 587
+        }
+      }
     }
   },
   "GET /api/web/sessions": {
@@ -265,13 +308,75 @@
       "id": "claude:aaa",
       "title": "Hermes 디자인",
       "state": "working",
-      "feed": [{"me": "시험 돌려 줘", "me_imgs": [], "items": [{"t": "시험을 돌리는 중이에요.", "final": false}]}]
+      "feed": [
+        {
+          "me": "시험 돌려 줘",
+          "me_imgs": [],
+          "items": [
+            {
+              "t": "시험을 돌리는 중이에요.",
+              "final": false
+            }
+          ]
+        }
+      ]
     },
     "claude2:bbb": {
       "id": "claude2:bbb",
       "title": "설계 검토",
       "state": "done",
       "feed": []
+    }
+  },
+  "POST /api/web/tg_start": {
+    "ok": true,
+    "error": null,
+    "tg": {
+      "step": "code",
+      "who": "",
+      "error": "",
+      "keys": true
+    }
+  },
+  "POST /api/web/mail_set": {
+    "ok": false,
+    "error": "받는 서버 (IMAP) 로그인이 안 됐어요 · 주소 · 앱 비밀번호 · IMAP 켜기를 확인",
+    "mail": {
+      "on": false,
+      "addr": "",
+      "imap": "",
+      "smtp": "",
+      "error": "",
+      "presets": {
+        "daum": {
+          "label": "다음",
+          "imap": "imap.daum.net",
+          "imap_port": 993,
+          "smtp": "smtp.daum.net",
+          "smtp_port": 465
+        },
+        "naver": {
+          "label": "네이버",
+          "imap": "imap.naver.com",
+          "imap_port": 993,
+          "smtp": "smtp.naver.com",
+          "smtp_port": 465
+        },
+        "gmail": {
+          "label": "지메일",
+          "imap": "imap.gmail.com",
+          "imap_port": 993,
+          "smtp": "smtp.gmail.com",
+          "smtp_port": 465
+        },
+        "outlook": {
+          "label": "아웃룩",
+          "imap": "outlook.office365.com",
+          "imap_port": 993,
+          "smtp": "smtp.office365.com",
+          "smtp_port": 587
+        }
+      }
     }
   }
 }

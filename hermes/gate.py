@@ -9,6 +9,8 @@
 3 차 주소: GET /dev/fw/info · /dev/fw/bin (펌웨어 새 판) · POST /dev/crash (고장 기록) — 관제탑 기기 입구와 같은 계약 (devfw.py).
 1.4.23: 기기 앱 길 = 가상 기기와 같은 devapps (brain.devapps) — /api/voice · /api/photo · /api/meet/* (자막 live 포함) ·
        /api/rec · /api/games* (이진 본문 = 경로마다 상한 · 종류 검사). 그 밖 = 404.
+1.6.0 받은 말: GET /api/msgs?src=&n= · POST /api/msgs/seen {ids} · /api/msgs/hand {ids, sid, text?, cid?} ·
+       /api/drafts/send {id, cid?} (같은 PC · 가상 기기 옆 칸 = 403) · /api/drafts/drop {id}. 뇌에 msgs 가 없으면 404.
 4 차: 1 차 주소 처리 (parse_query · load_body · api_get · api_post) 는 웹앱 가상 기기 (webapp.py) 도 같이 부름.
 토큰은 기기마다 하나, gate.json 에 해시만 (pair.py). 원문은 QR 이나 device_nvs.csv (USB 굽기용) 에만.
 gate.json 이 바뀌면 다시 읽어서 짝 추가 · 끊기가 재시작 없이 듣습니다.
@@ -45,9 +47,10 @@ DRAIN_MAX = 1024 * 1024            # 이보다 작은 큰 본문은 읽어 버�
 BUSY_MAX = 16                      # 동시에 처리하는 요청 수
 CONN_MAX = 32                      # 동시에 잡고 있는 연결 수 (넘치면 그 연결만 바로 닫음)
 IP_CONN_MAX = 8                    # 주소 하나가 동시에 잡는 연결 수 (인증 전에 한 주소가 다 채우지 못하게)
-API_GET = ("/api/settings", "/api/state", "/api/session", "/api/view", "/api/view/page", "/api/phrases")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
+API_GET = ("/api/settings", "/api/state", "/api/session", "/api/view", "/api/view/page", "/api/phrases", "/api/msgs")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
 API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings", "/api/bell", "/api/phrases", "/api/pc/key",
-            "/api/cut", "/api/outbox/cancel")
+            "/api/cut", "/api/outbox/cancel", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop")
+NOT_HERE = "답장은 기기에서만 보내요"
 BAD = 400, {"ok": False, "error": "요청 모양이 이상해요"}
 OOPS = 500, {"ok": False, "error": "뇌 오류"}
 
@@ -111,16 +114,41 @@ def api_get(brain, path, q):
     ph = getattr(brain, "phrases", None)
     if path == "/api/phrases" and ph:                  # 자주 쓰는 말 (1.4.25)
         return 200, ph.get()
+    mg = getattr(brain, "msgs", None)
+    if path == "/api/msgs" and mg:                     # 받은 말 (1.6.0)
+        return 200, mg.listing(q.get("src", ""), int(q.get("n") or 30))
     return 404, {}
+
+
+def _cid(d):
+    cid = d.get("cid")
+    if cid is not None and not outbox.ok_cid(cid):
+        raise ValueError("cid 모양")
+    return cid
+
+
+def msgs_post(mg, path, d, where):
+    """받은 말 · 답장 (1.6.0) → (코드, JSON 값)."""
+    if path == "/api/msgs/seen":
+        return 200, mg.seen(d.get("ids"))
+    if path == "/api/msgs/hand":
+        if not ok_id(d.get("sid")):
+            raise ValueError("sid 모양")
+        return mg.hand(d.get("ids"), d["sid"], str(d.get("text") or ""), cid=_cid(d))
+    if not ok_id(d.get("id")):
+        raise ValueError("id 모양")
+    if path == "/api/drafts/drop":
+        return mg.drop_draft(d["id"])
+    if where != "device":                              # 가상 기기 옆 칸 = 보내기 안 됨 (위험 허락과 같은 규칙)
+        return 403, {"ok": False, "error": NOT_HERE}
+    return mg.send_draft(d["id"], cid=_cid(d))
 
 
 def api_post(brain, path, d, where="device"):
     """POST 하나 → (코드, JSON 값). d = load_body 결과. 같은 PC 허락 답 막기는 부르는 쪽이.
     where = 허락 답이 온 곳 (기기 문 · 가상 기기 화면 = "device", 가상 기기 옆 칸 = "panel")."""
     if path in ("/api/tell", "/api/cut"):
-        cid = d.get("cid")
-        if cid is not None and not outbox.ok_cid(cid):
-            raise ValueError("cid 모양")
+        cid = _cid(d)
         if not hasattr(brain, "send"):                  # 옛 뇌 모양 (시험 · 덧붙이기)
             how, err = brain.tell(d.get("sid") or "", str(d.get("text") or ""))
             return (409 if err else 200), {"ok": not err, "how": how, "error": err}
@@ -152,6 +180,9 @@ def api_post(brain, path, d, where="device"):
     if path == "/api/phrases" and ph:                  # 자주 쓰는 말 더하기 · 빼기 (1.4.25)
         err = ph.edit(d)
         return (400, {"ok": False, "error": err}) if err else (200, ph.get())
+    mg = getattr(brain, "msgs", None)
+    if path.startswith(("/api/msgs/", "/api/drafts/")) and mg:
+        return msgs_post(mg, path, d, where)
     key = getattr(brain, "pc_key", None)
     if path == "/api/pc/key" and key:                  # 발표 리모컨 (1.4.25): 다음 · 이전 쪽만
         err, app = key(str(d.get("key") or ""))
@@ -467,6 +498,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/answer" and self.from_self():
             log.warning("같은 PC 에서 온 허락 답을 막았어요 %s", self.client_address[0])
             return self.out(403, {"ok": False, "error": "허락은 기기에서만 할 수 있어요"})
+        if path == "/api/drafts/send" and self.from_self():   # 같은 PC 의 AI 가 스스로 보내지 못하게
+            log.warning("같은 PC 에서 온 답장 보내기를 막았어요 %s", self.client_address[0])
+            return self.out(403, {"ok": False, "error": NOT_HERE})
         self.out(*api_post(self.server.brain, path, self.body()))
 
     def vapp(self, method, path):

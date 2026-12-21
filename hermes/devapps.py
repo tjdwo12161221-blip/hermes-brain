@@ -1,14 +1,18 @@
 """가상 기기 앱 (1.3): 말하기 · 사진 · 회의 녹음 · 녹음 카드 · 게임 세이브. 웹앱 (webapp.py) 이 검사 뒤 부름.
 
 POST /api/voice                    PCM16 16 kHz 모노 (90 초까지) → {"text"} 또는 {"error"} (stt.py)
-POST /api/photo?sid=&note=         JPEG → photos/YYMMDD_HHMMSS(_n).jpg + 그 세션에 tell (/api/tell 과 같은 길) → {"ok", "how", "error"}
+POST /api/photo?sid=&note=         JPEG → photos/YYMMDD_HHMMSS(_n).jpg + 그 세션에 tell (/api/tell 과 같은 길) → {"ok", "how", "error", "id"}
+                                   sid 없음 (1.6.0) = 저장만 → {"ok", "id" (= 파일 이름 줄기)}, 나중에 /api/gal/hand 로 여러 장
+POST /api/gal/hand {ids, sid, text?, cid?}   사진 여러 장 → 세션에 「[사진 N 장]」 + 경로들 (+ 한마디) (1.6.0)
+POST /api/recs/hand {ids, sid, text?, cid?}  녹음 여러 개 → 세션에 「[녹음 · 시각 · 길이] 경로」 (+ 한마디) (1.6.0)
 POST /api/meet/start · chunk?id=&seq= · stop {"id"}   ·   GET /api/meet/live?id=&n= (1.4.23 실시간 자막)
      자막 = 조각이 붙을 때 새 소리가 LIVE_MIN_S 넘고 앞 자막이 안 돌면 뒤에서 stt.live (한국어, 다른 말은 번역) →
      메모리 줄 {"n", "t" (녹음 초), "x"}. 밀리면 (LIVE_MAX_S 넘게) 앞을 건너뜀 · 실패 = LIVE_WAIT_S 쉬고 다시 (소리는 안 버림).
      조각 = meet_parts/<id>.pcm 에 이어 붙임 (다시 온 조각 무시 · 빠진 칸은 gaps 로 세기만).
-     끝 (또는 10 분 조각 없음) → 뒤 스레드: 1 초 미만 = 버림, 아니면 recordings/회의 녹음_<id>.wav + 카드 → 받아쓰기 → 요약
-GET  /api/rec?id=  · POST /api/rec {"id", "act": send|done|retry, "sid"}
-     카드 = recordings/<id>.json, 전문 = recordings/<id>.txt. /api/state 의 recs = 처리 중 · 볼 것 · 실패 · 보낼 대기 (7 일 · 최신 10)
+     끝 (또는 10 분 조각 없음) → 뒤 스레드: 1 초 미만 = 버림, 아니면 recordings/회의 녹음_<id>.wav + 카드 (ready).
+     1.6.0: 끝난 뒤 받아쓰기 · 요약은 안 함 (뇌는 전달만) → 소리 파일 경로를 세션에 넘기면 받아쓰기는 그 세션이.
+GET  /api/rec?id=  · POST /api/rec {"id", "act": send|done|retry, "sid"} (send = /api/recs/hand 한 개, retry = 파일 다시 보기)
+     카드 = recordings/<id>.json (옛 판 전문 = recordings/<id>.txt 가 있으면 lines). /api/state 의 recs = 처리 중 · 볼 것 · 실패 · 보낼 대기 (7 일 · 최신 10)
 GET  /api/games · /api/games/rom?name= · GET·POST /api/games/file?name=&slot=&kind=
      롬 = games/*.gba, 세이브 칸 = games/saves/<롬 이름>/<n>.sav|.state (잠금 하나 · .bak 하나 · .tmp 바꿔치기)
 route() 는 (코드, JSON 값 또는 바이트) 를 돌려줌. 이진 본문은 read(종류, 상한) 로 받음 (상한 · 종류 검사는 웹앱).
@@ -27,13 +31,13 @@ import urllib.parse
 import wave
 from pathlib import Path
 
-from . import config, gate, stt
+from . import config, gate, outbox, stt
 from .config import write_atomic
 
 log = logging.getLogger("hermes.apps")
 GET_PATHS = frozenset(("/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/meet/live"))
 POST_PATHS = frozenset(("/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
-                        "/api/rec", "/api/games/file"))
+                        "/api/rec", "/api/games/file", "/api/recs/hand", "/api/gal/hand"))
 PATHS = GET_PATHS | POST_PATHS
 PCM = "application/octet-stream"
 JPEG = "image/jpeg"
@@ -57,7 +61,8 @@ REC_KEYS = ("id", "kind", "who", "at", "dur", "status", "step", "title", "gist",
 REC_SHOW = ("working", "ready", "failed", "queued")
 REC_DAYS, REC_N, LINES_N = 7, 10, 3000
 NO_GAME = "없는 게임 · 칸"
-ASK = "전문을 읽고 정해진 것 · 할 일 후보를 객관식 (여러 개 고르기) 으로 물어봐 줘"
+PHOTO_ID = re.compile(r"^[0-9]{6}_[0-9]{6}(_[0-9]{1,3})?$")
+HAND_N, SAY_N = 20, 2000                # 한 번에 넘기는 수 · 한마디 글자 수
 
 
 class BodyError(Exception):
@@ -151,6 +156,10 @@ class Apps:
             return self.rec_post(body())
         if path == "/api/games/file":
             return self.save_post(q, read)
+        if path == "/api/recs/hand":
+            return self.recs_hand(body())
+        if path == "/api/gal/hand":
+            return self.gal_hand(body())
         return 404, {}
 
     # ---- 말하기 · 사진 ----
@@ -162,24 +171,51 @@ class Apps:
             log.warning("말하기 받아쓰기 실패: %s", e)
             return e.code, {"error": str(e)}
 
-    def _tell(self, sid, text):
-        """/api/tell 과 같은 길 (물음 · 대기열 규칙 그대로) → (코드, {"ok", "how", "error"})."""
-        return gate.api_post(self.brain, "/api/tell", {"sid": sid, "text": text})
+    def _tell(self, sid, text, cid=None):
+        """/api/tell 과 같은 길 (물음 · 대기열 규칙 · cid 그대로) → (코드, {"ok", "how", "error"})."""
+        d = {"sid": sid, "text": text}
+        if cid is not None:
+            d["cid"] = cid
+        return gate.api_post(self.brain, "/api/tell", d)
+
+    @staticmethod
+    def _hand_args(d, pat):
+        """넘기기 본문 {ids, sid, text?, cid?} → (ids, sid, 한마디, cid). 모양이 이상하면 ValueError (400)."""
+        ids, sid, cid = d.get("ids"), d.get("sid"), d.get("cid")
+        if not isinstance(ids, list) or not 0 < len(ids) <= HAND_N or not all(isinstance(i, str) and pat.match(i) for i in ids):
+            raise ValueError("ids")
+        if not gate.ok_id(sid) or (cid is not None and not outbox.ok_cid(cid)):
+            raise ValueError("sid · cid")
+        return list(dict.fromkeys(ids)), sid, str(d.get("text") or "").strip()[:SAY_N], cid
+
+    def gal_hand(self, d):
+        """사진 여러 장 (photos/ 에 받아 둔 것) → 세션에 「[사진 N 장]」 + 경로들."""
+        ids, sid, say, cid = self._hand_args(d, PHOTO_ID)
+        ps = [(self.dir("photos") / ("%s.jpg" % i)) for i in ids]
+        if not all(p.is_file() for p in ps):
+            return 404, {"ok": False, "how": "error", "mid": None, "error": "없는 사진이 있어요"}
+        body = "[사진 %d 장] 기기에서 찍은 사진이에요. 먼저 열어 보세요:\n%s" % (len(ps), "\n".join(str(p.resolve()) for p in ps))
+        code, obj = self._tell(sid, (say + "\n\n" + body) if say else body, cid)
+        log.info("사진 %d 장 넘김 → %s", len(ps), obj.get("how") or code)
+        return code, obj
 
     def photo(self, q, read):
         sid = q.get("sid", "")
-        if not gate.ok_id(sid):
+        if sid and not gate.ok_id(sid):
             raise ValueError("sid")                    # 본문은 안 읽고 400
         data = read(JPEG, PHOTO_MAX)
         if not data.startswith(b"\xff\xd8"):
             return 400, {"ok": False, "how": "", "error": "사진 형식이 아니에요"}
         note = " ".join(q.get("note", "").split())[:NOTE_N]
         p = self._save_photo(data)
+        if not sid:                                    # 저장만 (1.6.0): 여러 장 모아 /api/gal/hand
+            log.info("사진 받음 %s %d 바이트 (저장만)", p.name, len(data))
+            return 200, {"ok": True, "how": "", "error": None, "id": p.stem}
         text = (note + "\n\n[Hermes 사진] %s — 기기에서 찍은 사진, 먼저 열어 보세요" % p) if note \
             else "[Hermes 사진] 기기에서 찍은 사진이에요. 먼저 열어 보세요: %s" % p
         code, obj = self._tell(sid, text)
         log.info("사진 받음 %s %d 바이트 → %s", p.name, len(data), obj.get("how") or code)
-        return code, obj
+        return code, dict(obj, id=p.stem)
 
     def _save_photo(self, data):
         d = self.dir("photos")
@@ -350,10 +386,9 @@ class Apps:
         if out:
             at = datetime.datetime.strptime("20" + mid, "%Y%m%d_%H%M%S")
             self._save({"id": mid, "kind": "회의", "who": "", "at": at.isoformat(timespec="seconds"),
-                        "dur": round(size / MEET_MIN), "status": "working", "step": "받아쓰는 중", "title": "", "gist": [],
+                        "dur": round(size / MEET_MIN), "status": "ready", "step": "", "title": "", "gist": [],
                         "todos": [], "decisions": [], "session": "", "sent_to": "", "err": "",
                         "added": self.now().isoformat(timespec="seconds")})
-            self.process(mid)
         return out
 
     def sweep(self):
@@ -426,31 +461,16 @@ class Apps:
                 out.append(c)
         return sorted(out, key=lambda c: str(c.get("at") or ""), reverse=True)
 
+    def _wav(self, cid):
+        return self.dir("recordings") / ("회의 녹음_%s.wav" % cid)
+
     def process(self, cid):
-        """카드 하나: 받아쓰기 → 요약 → ready. 오류 = failed (다시 받아 적기 가능)."""
-        card = self._load(cid)
-        if card is None:
+        """카드 하나 (옛 판 실패 카드 · retry): 소리 파일이 있으면 ready, 없으면 failed. 받아쓰기는 안 함 (1.6.0)."""
+        if self._load(cid) is None:
             return None
-        wav_p = self.dir("recordings") / ("회의 녹음_%s.wav" % cid)
-        t0 = time.monotonic()
-        try:
-            if not wav_p.is_file():
-                raise stt.SttError("녹음 파일이 없어요")
-            lines, dur = stt.transcribe(wav_p, self.cfg)
-            write_atomic(self.dir("recordings") / ("%s.txt" % cid), "\n".join(lines))
-            self._mark(cid, step="요약 중", dur=round(dur))
-            got = {"title": "회의 · 말소리 없음", "gist": [], "todos": [], "decisions": []}
-            if lines:
-                got = stt.summarize(lines, self.cfg, card.get("at", ""), dur)
-            card = self._mark(cid, status="ready", step="", err="", **got)
-            log.info("녹음 받아씀 %s %d 줄 · %.0f 초 걸림", cid, len(lines), time.monotonic() - t0)
-        except Exception as e:                         # 다음에 retry 로 다시
-            msg = str(e) if isinstance(e, stt.SttError) else "받아쓰기 오류 (%s)" % type(e).__name__
-            if not isinstance(e, stt.SttError):
-                log.exception("녹음 처리 오류 %s", cid)
-            log.warning("녹음 실패 %s: %s", cid, msg)
-            card = self._mark(cid, status="failed", step="", err=msg[:300])
-        return card
+        if self._wav(cid).is_file():
+            return self._mark(cid, status="ready", step="", err="")
+        return self._mark(cid, status="failed", step="", err="녹음 파일이 없어요")
 
     def recs(self, sessions=()):
         """/api/state 의 recs. 보낼 대기 카드는 그 세션이 일을 마쳤으면 (대기 글이 들어감) sent 로."""
@@ -489,15 +509,25 @@ class Apps:
         return 200, {"card": {k: c.get(k) for k in REC_KEYS}, "lines": lines[:LINES_N]}
 
     def message(self, c):
-        """세션에 보낼 녹음 글."""
+        """세션에 보낼 녹음 줄: 「[녹음 · 시각 · 길이] 경로」 (받아쓰기는 그 세션이)."""
         at = str(c.get("at") or "")[5:16].replace("T", " ")
-        who = " · " + c["who"] if c.get("who") else ""
-        parts = ["[녹음] %s%s · %s · %s" % (c.get("kind") or "회의", who, at, stt.fmt_ts(c.get("dur") or 0)),
-                 "전문: %s" % (self.dir("recordings") / ("%s.txt" % c["id"])).resolve()]
-        if c.get("gist"):
-            parts.append("요점: " + " / ".join(c["gist"]))
-        parts.append(ASK)
-        return "\n".join(parts)
+        return "[녹음 · %s · %s] %s" % (at, stt.fmt_ts(c.get("dur") or 0), self._wav(c["id"]).resolve())
+
+    def recs_hand(self, d):
+        """녹음 여러 개 → 세션에 경로 줄들 (+ 한마디). 카드 = sent · queued."""
+        ids, sid, say, cid = self._hand_args(d, MEET_ID)
+        cards = [self._load(i) for i in ids]
+        if not all(cards) or not all(self._wav(c["id"]).is_file() for c in cards):
+            return 404, {"ok": False, "how": "error", "mid": None, "error": "없는 녹음이 있어요"}
+        body = "\n".join(self.message(c) for c in cards)
+        if len(cards) > 1 or say:
+            body += "\n(소리 파일 · 받아쓰기는 이 세션에서)"
+        code, obj = self._tell(sid, (say + "\n\n" + body) if say else body, cid)
+        if obj.get("ok"):
+            for c in cards:
+                self._mark(c["id"], status="sent" if obj.get("how") != "queued" else "queued", sent_to=sid)
+            log.info("녹음 %d 개 넘김 → %s", len(cards), obj.get("how"))
+        return code, obj
 
     def rec_post(self, d):
         cid, act = d.get("id"), d.get("act")
@@ -507,13 +537,9 @@ class Apps:
         if act == "done":
             self._mark(cid, status="done")
         elif act == "retry":
-            with self._clk:                            # 두 번 눌러도 한 번만
-                c = self._load(cid)
-                if c is None or c.get("status") != "failed":
-                    return 409, {"ok": False, "error": "실패한 것만 다시 해요", "how": ""}
-                c.update(status="working", step="받아쓰는 중", err="")
-                write_atomic(self._card_path(cid), json.dumps(c, ensure_ascii=False, indent=1))
-            self.spawn(lambda: self.process(cid))
+            if c.get("status") != "failed":
+                return 409, {"ok": False, "error": "실패한 것만 다시 해요", "how": ""}
+            self.process(cid)
         elif act == "send":
             sid = d.get("sid")
             if c.get("status") != "ready" or not gate.ok_id(sid):
@@ -521,7 +547,7 @@ class Apps:
             code, obj = self._tell(sid, self.message(c))
             if not obj.get("ok"):
                 return code, {"ok": False, "error": obj.get("error"), "how": obj.get("how") or ""}
-            self._mark(cid, status="sent" if obj.get("how") == "sent" else "queued", sent_to=sid)
+            self._mark(cid, status="sent" if obj.get("how") != "queued" else "queued", sent_to=sid)
             log.info("녹음 보냄 %s → %s", cid, obj.get("how"))
             return 200, {"ok": True, "error": None, "how": obj.get("how")}
         else:

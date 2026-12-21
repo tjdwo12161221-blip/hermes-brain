@@ -7,11 +7,15 @@ local 에는 표시 칸 · description 만 (permit.slim, 각 2000 자까지) 보
 한 줄 = JSON-RPC 2.0 메시지 하나. 읽기 · 쓰기 모두 UTF-8 바이트 (윈도우 콘솔 인코딩에 기대지 않음).
 허락은 기기 답까지 막히니 tools/call 은 뒤 스레드에서 (그동안 ping 등에도 답함).
 환경 변수: HERMES_LOCAL_URL (예 http://127.0.0.1:47621) · HERMES_LOCAL_KEY · HERMES_SID
+  URL · 키가 없으면 (PC 앱 세션에 claude mcp add 로 붙인 경우) 자료 폴더 config.json 의 web_port · local.key 를 읽음.
+1.6.0 도구 reply_draft {src, msg_id, text} = 받은 텔레 · 메일에 보낼 답장을 뇌에 맡김 (PC 안 문 /draft).
+  보내기는 사람이 기기에서 (이 도구는 「기다려요」 만 돌려줌). sid = HERMES_SID (없으면 그 말을 넘긴 세션).
 표준 라이브러리만 씁니다.
 """
 import json
 import os
 import sys
+from pathlib import Path
 import threading
 import urllib.error
 import urllib.request
@@ -31,6 +35,64 @@ TOOL = {
         "required": ["tool_name", "input"],
     },
 }
+
+
+DRAFT_TOOL = {
+    "name": "reply_draft",
+    "description": ("Hermes 로 받은 텔레그램 · 메일에 답장을 준비함. 보내기는 사람이 기기에서 함 (바로 안 보내짐). "
+                    "src = \"tg\" 또는 \"mail\", msg_id = 받은 말의 id (예 tg.123.45), text = 보낼 글 그대로."),
+    "inputSchema": {
+        "type": "object",
+        "properties": {"src": {"type": "string", "enum": ["tg", "mail"]}, "msg_id": {"type": "string"},
+                       "text": {"type": "string"}},
+        "required": ["src", "msg_id", "text"],
+    },
+}
+
+
+def link(env):
+    """(PC 안 문 주소, 키). 환경 변수가 없으면 자료 폴더 (뇌가 켤 때 local.key 를 씀)."""
+    url, key = env.get("HERMES_LOCAL_URL", ""), env.get("HERMES_LOCAL_KEY", "")
+    if url and key:
+        return url, key
+    data = Path(env.get("HERMES_DATA") or (Path(env.get("USERPROFILE") or Path.home()) / "hermes-brain"))
+    try:
+        port = int(json.loads((data / "config.json").read_text(encoding="utf-8")).get("web_port") or 47621)
+    except (OSError, ValueError, AttributeError, TypeError):
+        port = 47621
+    try:
+        k = (data / "local.key").read_text(encoding="utf-8").strip()
+    except OSError:
+        k = ""
+    return url or "http://127.0.0.1:%d" % port, key or k
+
+
+def _post(env, path, body, timeout):
+    url, key = link(env)
+    req = urllib.request.Request(url.rstrip("/") + path, data=json.dumps(body, ensure_ascii=False).encode("utf-8", "replace"),
+                                 method="POST", headers={"Content-Type": "application/json", "X-Hermes-Local": key})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 시스템 프록시를 타지 않게
+    with opener.open(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def draft(args, env):
+    """reply_draft → 결과 글 (오류도 글로, 클로드가 읽음)."""
+    body = {"sid": env.get("HERMES_SID", ""), "src": clean_text(str(args.get("src") or ""))[:8],
+            "msg_id": clean_text(str(args.get("msg_id") or ""))[:80], "text": clean_text(str(args.get("text") or ""))}
+    try:
+        d = _post(env, "/draft", body, 15)
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8")).get("error")
+        except (OSError, ValueError, AttributeError):
+            msg = None
+        return False, msg or "뇌가 답장을 못 받았어요 (%d)" % e.code
+    except (OSError, ValueError):
+        return False, "뇌와 연결이 안 돼요"
+    if isinstance(d, dict) and d.get("ok"):
+        return True, str(d.get("text") or "기기에서 보내기를 기다려요")
+    return False, str((d or {}).get("error") or "답장을 못 맡겼어요")
 
 
 def _deny(msg):
@@ -87,11 +149,17 @@ def handle(msg, send, env, spawn):
     if method == "ping":
         return send(_result(mid, {}))
     if method == "tools/list":
-        return send(_result(mid, {"tools": [TOOL]}))
+        return send(_result(mid, {"tools": [TOOL, DRAFT_TOOL]}))
     if method == "tools/call":
-        if params.get("name") != "permit":
+        name = params.get("name")
+        if name not in ("permit", "reply_draft"):
             return send(_error(mid, -32602, "Unknown tool"))
         args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        if name == "reply_draft":
+            def put():
+                ok, text = draft(args, env)
+                send(_result(mid, {"content": [{"type": "text", "text": text}], "isError": not ok}))
+            return spawn(put)
 
         def work():
             d = ask_brain(args, env)

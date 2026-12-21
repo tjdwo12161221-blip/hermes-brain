@@ -148,54 +148,16 @@ def test_errors_are_short_and_hide_key(keyed, cfg):
     assert stt.voice(pcm(1), cfg) == ""                                       # 말소리 없음
 
 
-# ---- 녹음 ----
+# ---- 다시 하기 (1.6.0: 끝난 뒤 받아쓰기 · 요약은 뺌, 자막 · 말하기만) ----
 
-def test_transcribe_splits_and_shifts(keyed, cfg, tmp_path):
-    keyed.setattr(stt, "PART_S", 2)                                          # 5 분 대신 2 초 조각
-    fake = Fake(ok("```\n[00:00] A: 시작\n[00:01] B: 네\n```"), (503, b"{}"), ok("[00:01] 이어서"), ok("[00:00] 끝"))
+def test_ask_retries_only_busy(keyed, cfg):
+    fake = Fake((503, b"{}"), (429, b"{}"), ok("됐어요"))
     keyed.setattr(stt, "HTTP", fake)
-    lines, dur = stt.transcribe(wav_file(tmp_path / "m.wav", 5.1), cfg)
-    assert dur == pytest.approx(5.1)
-    assert lines == ["[00:00] A: 시작", "[00:01] B: 네", "[00:03] 이어서", "[00:04] 끝"]
-    assert len(fake.calls) == 4                                              # 503 은 다시
-    assert [len(fake.audio(i)[2]) for i in (0, 2, 3)] == [64000, 64000, 35200]
-    assert "2 번째" in fake.calls[2]["body"]["contents"][0]["parts"][0]["text"]
-
-
-def test_transcribe_gives_up_and_checks_format(keyed, cfg, tmp_path):
-    keyed.setattr(stt, "HTTP", Fake((429, b"{}"), (429, b"{}"), (429, b"{}")))
-    with pytest.raises(stt.SttError, match="429"):
-        stt.transcribe(wav_file(tmp_path / "m.wav", 1), cfg)
-    keyed.setattr(stt, "HTTP", Fake((403, b"{}")))                            # 403 은 다시 안 함
+    assert stt._ask([{"text": "x"}], cfg, tries=3) == "됐어요" and len(fake.calls) == 3
+    keyed.setattr(stt, "HTTP", Fake((403, b"{}"), ok("안 감")))                   # 403 은 다시 안 함
     with pytest.raises(stt.SttError, match="403"):
-        stt.transcribe(wav_file(tmp_path / "m.wav", 1), cfg)
-    with wave.open(str(tmp_path / "s.wav"), "wb") as w:
-        w.setnchannels(2)
-        w.setsampwidth(2)
-        w.setframerate(44100)
-        w.writeframes(b"\0" * 400)
-    with pytest.raises(stt.SttError, match="형식"):
-        stt.transcribe(tmp_path / "s.wav", cfg)
-
-
-def test_shift_hours():
-    assert stt.shift("[59:59] a\n[1:00:01] b\n화자: A · B\n[00:10]   \n", 3600) == \
-        ["[1:59:59] a", "[2:00:01] b", "화자: A · B"]
-
-
-def test_summarize_clamps(keyed, cfg):
-    j = {"title": "가" * 60, "gist": ["a", "b", "c", "d"], "todos": ["t%d" % i for i in range(12)],
-         "decisions": "아님", "extra": 1}
-    fake = Fake(ok("```json\n" + json.dumps(j, ensure_ascii=False) + "\n```"))
-    keyed.setattr(stt, "HTTP", fake)
-    got = stt.summarize(["[00:01] 안녕"], cfg, "2026-12-18T10:00:00", 65)
-    assert got == {"title": "가" * 40, "gist": ["a", "b", "c"], "todos": ["t%d" % i for i in range(8)], "decisions": []}
-    body = fake.calls[0]["body"]
-    assert body["generationConfig"] == {"responseMimeType": "application/json"}
-    assert "01:05" in body["contents"][0]["parts"][0]["text"] and "[00:01] 안녕" in body["contents"][0]["parts"][0]["text"]
-    keyed.setattr(stt, "HTTP", Fake(ok("요약 못 함")))
-    with pytest.raises(stt.SttError):
-        stt.summarize(["[00:01] 안녕"], cfg)
+        stt._ask([{"text": "x"}], cfg, tries=3)
+    assert not hasattr(stt, "transcribe") and not hasattr(stt, "summarize")
 
 
 def test_check(keyed, cfg):

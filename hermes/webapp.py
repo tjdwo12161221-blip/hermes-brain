@@ -22,6 +22,11 @@ POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 �
   가상 기기 화면 · 그 파일 · /emu/* 에만 COOP · COEP · CORP (에뮬 스레드). 실물 기기 문 (gate.py) 은 그대로.
 웹앱 설정 (1.3): /api/web/state 에 stt {key: set|env|"", model} · games {dir, n},
   POST stt_key {key} ("" = 지움, 원문은 다시 안 줌) · stt_check {} (지금 키로 모델 읽기) · games_open {} (탐색기).
+받은 말 연결 (1.6.0, links = {"tg": tg.Tg, "mail": mail.Mail}): /api/web/state 에 tg {step, who, error, keys} ·
+  mail {on, addr, imap, smtp, error, presets} (비밀번호 · api_hash 원문은 없음).
+  POST tg_start {api_id, api_hash, phone} → 코드 보냄 · tg_code {code} · tg_pw {pw} (2 단계) · tg_off {} (로그아웃 · 파일 지움)
+       mail_set {preset?, imap?, imap_port?, smtp?, smtp_port?, addr, pw} (로그인 시험 뒤 저장) · mail_off {}
+  → {ok, error, tg | mail}. 비밀은 로그 · 응답에 안 남김.
 보안: Host 가 127.0.0.1:<포트> · localhost:<포트> 가 아니면 403 (DNS 리바인딩).
   /api/web/* · 가상 기기 /api/* 는 머리말 X-Hermes-Web: 1, POST 는 Origin 도 같은 주소만 (다른 사이트의 요청 위조).
   + 쿠키 hermes_web_<포트> = 웹 키 (자료 폴더 web.key → 이 윈도우 계정만 읽음). 1.3.1 부터 뇌를 다시 켜도 그대로,
@@ -111,7 +116,8 @@ def _thread(f):
 
 POSTS = ("pair", "unpair", "pick", "gemini", "allow_all", "recheck",
          "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
-         "stt_key", "stt_check", "games_open", "key_new", "hide")
+         "stt_key", "stt_check", "games_open", "key_new", "hide",
+         "tg_start", "tg_code", "tg_pw", "tg_off", "mail_set", "mail_off")
 HIDE_MAX = 500                     # 첫 화면 세션 목록에서 숨긴 것 (agent:id) 최대 수
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
@@ -149,8 +155,10 @@ def qr_svg(text) -> str:
 
 
 class Web:
-    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None, accounts=None, apps=None, push=None):
+    def __init__(self, brain, cfg, gdir, ctx=None, spawn=None, key=None, mem=None, accounts=None, apps=None, push=None,
+                 links=None):
         self.brain, self.cfg, self.gdir, self.ctx = brain, cfg, Path(gdir), ctx
+        self.links = links or {}                       # 받은 말 연결 (1.6.0): tg · mail
         self.push = push                               # webpush.Push (없으면 폰 알림 없음)
         self.apps = apps or devapps.Apps(brain, cfg)   # 가상 기기 앱 (말하기 · 사진 · 녹음 · 게임)
         self.key = (key or "").encode("utf-8")        # 웹 키 (없으면 아무도 못 들어옴)
@@ -286,6 +294,8 @@ class Web:
             "new_agent": self._new_agent(),
             "stt": stt.state(self.cfg),                         # 받아쓰기 키 (어디서만, 원문 없음) · 모델
             "games": self.apps.games_state(),                   # 롬 폴더 · 롬 수
+            "tg": self.links["tg"].state() if "tg" in self.links else None,       # 받은 말 연결 (1.6.0)
+            "mail": self.links["mail"].state() if "mail" in self.links else None,
         }
 
     def sessions(self):
@@ -589,6 +599,50 @@ class Web:
 
     def games_open(self, d):
         return self.apps.games_open()
+
+    # ---- 받은 말 연결 (1.6.0) ----
+
+    def _link(self, name, f, *a):
+        ln = self.links.get(name)
+        if ln is None:
+            return 404, {"ok": False, "error": "이 판엔 없어요"}
+        err = getattr(ln, f)(*a)
+        log.info("%s 연결 %s%s", "텔레" if name == "tg" else "메일", f, " 실패" if err else "")   # 값 · 오류 글은 안 남김
+        return (400 if err else 200), {"ok": not err, "error": err or None, name: ln.state()}
+
+    def _strs(self, d, *keys):
+        if not all(isinstance(d.get(k, ""), (str, int)) and not isinstance(d.get(k, ""), bool) for k in keys):
+            raise ValueError("본문 모양")
+        return [str(d.get(k, "")) for k in keys]
+
+    def tg_start(self, d):
+        return self._link("tg", "start", *self._strs(d, "api_id", "api_hash", "phone"))
+
+    def tg_code(self, d):
+        return self._link("tg", "code", *self._strs(d, "code"))
+
+    def tg_pw(self, d):
+        if not isinstance(d.get("pw"), str):
+            raise ValueError("본문 모양")
+        return self._link("tg", "password", d["pw"])
+
+    def tg_off(self, d):
+        ln = self.links.get("tg")
+        if ln is None:
+            return 404, {"ok": False, "error": "이 판엔 없어요"}
+        ln.logout()
+        return 200, {"ok": True, "error": None, "tg": ln.state()}
+
+    def mail_set(self, d):
+        self._strs(d, "preset", "imap", "imap_port", "smtp", "smtp_port", "addr", "pw")
+        return self._link("mail", "connect", d)
+
+    def mail_off(self, d):
+        ln = self.links.get("mail")
+        if ln is None:
+            return 404, {"ok": False, "error": "이 판엔 없어요"}
+        ln.disconnect()
+        return 200, {"ok": True, "error": None, "mail": ln.state()}
 
     def key_new(self, h, port):
         """웹 키 새로: 파일을 먼저 바꾸고 (실패하면 옛 키 그대로) 메모리 키 · 이 브라우저 쿠키를 바꿈.

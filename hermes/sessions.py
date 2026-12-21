@@ -20,6 +20,7 @@ AI 무전기 (1.5.0): send = 말 보내기 · 끼어들기 (cut) → {ok, how (a
   보낸 말 = outbox (outbox.py) → 세션 줄 outbox [{mid, text, at, st}] (있을 때만). outbox_cancel = 대기열에서 빼기.
   세션 줄 ch = 1~4 채널 (고정 세션 = 기기 설정 pins 순서, 나머지 = id 해시). answer {again} = 되묻기 말.
   허락 답은 where ("device" · "panel") 를 permits 에 넘김 (위험 명령 허락은 device 만).
+받은 말 (1.6.0, msgs = msgs.Msgs): 붙어 있으면 목록에 msgs {on, new, v} · drafts [보낼 준비 답장] 을 더하고 v 에도 넣음.
 """
 import hashlib
 import inspect
@@ -78,6 +79,7 @@ class Brain:
         self.rang = None                               # 마지막 울림 {"at", "id", "title", "text"}
         self.on_ring = None                            # 울릴 때 부름 (줄) → 폰 알림
         self.outbox = Outbox(clock)                    # 보낸 말 · 수신 확인 · cid (1.5.0)
+        self.msgs = None                               # 받은 말 · 답장 준비 (1.6.0, msgs.Msgs)
         for a in agents:
             self._hook_msg(a)
 
@@ -203,13 +205,16 @@ class Brain:
         # 물음 id 도 넣음: 같은 세션에 다음 물음이 바로 떠도 v 가 바뀌게
         allow_all = bool(self.permits and self.permits.auto and self.permits.auto())   # 기기가 「다 허용 중」 표시
         rang = self.rang
-        sig = json.dumps([allow_all, rang and rang["at"]] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),
+        mg = self.msgs.state() if self.msgs else None
+        sig = json.dumps([allow_all, rang and rang["at"], mg and mg[0]["v"]] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),
                                          r.get("title"), r.get("acct"), r.get("bell"), r.get("ch"),
                                          [(m["mid"], m["st"]) for m in r.get("outbox") or ()]) for r in rows], ensure_ascii=False)
         out = {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
                "allow_all": allow_all, "sessions": rows}
         if rang:
             out["rang"] = dict(rang)
+        if mg:
+            out["msgs"], out["drafts"] = mg
         return out
 
     def _seen(self, a, sid, local):

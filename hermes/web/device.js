@@ -1,6 +1,6 @@
 // tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 시안 sha256 8248d4a56e56
 "use strict";
-const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin", "/api/push/login", "/api/outbox/cancel", "/api/cut"];
+const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin", "/api/push/login", "/api/outbox/cancel", "/api/cut", "/api/msgs", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop", "/api/recs/hand", "/api/gal/hand"];
 const fetchRaw = window.fetch.bind(window);
 function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (!p) return; p.hidden = !on; if (on && !p.querySelector(".pinf")) pinForm(p) }
 // 1.4.12 홈 화면 앱 = 사파리 쿠키를 안 이어받음 → 로그인된 화면 「알림」 의 일회용 숫자 8 자리를 여기 넣고 들어감
@@ -56,6 +56,13 @@ const demoData = none, demoKaRead = none, usageWant = none;
 const PHR = { items: null, last: "", busy: false, loading: false };   // 자주 쓰는 말 (1.4.25)
 const QUIET = { list: [], vib: 0 }, QUIET_VIB_MS = 30000;            // 회의 중 조용 (1.4.25)
 const BOARD = { manual: false, shown: false }, BOARD_IDLE_MS = 30000; // 충전 중 상태판 (1.4.25)
+// 1.6 텔레 · 메일 (받은 말) · 보낼 준비 (답장) · 넘기기 · 연결 표시
+const SB_H = 22;                                                     // 상태줄 높이 (px)
+const MSGT = { tg: { k: "tg", t: "TG", n: "텔레", cls: "a-tg", led: "#2aabee" }, mail: { k: "mail", t: "ML", n: "메일", cls: "a-ml", led: "#b18cff" } };
+const MSG = { list: {}, v: {}, busy: {}, err: {}, at: {}, pick: new Map(), sum: null, mv: null };   // pick = 넘기려고 고른 받은 말 (id → 원래 id)
+const DRS = { ids: null };                                            // 본 보낼 준비 id (처음 본 것 = 기준, 새 것만 진동)
+const RPICK = new Set(), XH = { on: null };                           // 고른 녹음 · 길게 눌러 확정 (세션 칸 밖)
+const LINK = { ok: false, lost: false, bat: false, chg: false };      // 뇌 연결 · 배터리 (가상 기기 = navigator.getBattery)
 const musOpen = none, musView = none, musRoll = none, musClick = none, musLong = none, musPad = none;
 const qrLoop = none, multiSend = none, qrSendSess = none, panelAct = none;
 const qrItems = nothing, multiItems = nothing, panelOps = nothing;
@@ -80,6 +87,7 @@ const TABS = [
 ];
 function hvPill(T) {
   try {
+    if (MSGT[T.k]) { const n = msgNew(T.k), d = draftsOf(T.k).length; return d ? "보낼 준비 " + d : n ? "새 " + n : (MSG.list[T.k] || []).length + "건" }
     if (T.k === "rec") return meet ? "녹음 중" : recs().filter(r => !r.card.inbox).length + "건";
     if (T.k === "game") return tabItems(T).filter(x => x.game).length + "개";
     if (T.k === "cam") return camStream ? "켜짐" : "꺼짐";
@@ -104,17 +112,17 @@ function hvAiSync() {
   });
   HV.order = HV.order.concat(ids.filter(id => !HV.order.includes(id))).slice(-200);   // 1.4.18 잠깐 빠진 세션도 자리 기억 (빼면 돌아올 때 맨 끝으로 가서 순서가 바뀜)
   const vis = HV.order.filter(id => ids.includes(id));
-  const k = JSON.stringify(vis.map(id => [id, find(id).title]));
+  const mon = msgOn(), k = JSON.stringify([vis.map(id => [id, find(id).title]), mon]);
   if (k !== HV.aik) {
     const first = !HV.aik; HV.aik = k;
     try { localStorage.setItem("hermesTabOrder", JSON.stringify(HV.order)) } catch (e) {}   // 1.4.16 다시 열어도 같은 탭 순서 (새 세션 = 끝)
     const h = stack[0], cur0 = TABS[h.tab || 0], lm = HV.last.muse != null ? TABS[HV.last.muse] : null, la = HV.last.app != null ? TABS[HV.last.app] : null;
-    const by = new Map(TABS.filter(t => t.sid).map(t => [t.sid, t])), apps = TABS.filter(t => t.k !== "muse");
+    const by = new Map(TABS.filter(t => t.sid).map(t => [t.sid, t])), apps = TABS.filter(t => t.k !== "muse").filter(t => !MSGT[t.k]);
     const mid = vis.map(id => {
       const t = by.get(id) || { k: "muse", sid: id, ai: hvAi(id), mark: hvMark(id), cls: "a-mu", led: "#e6d9c2" };
       t.n = String(find(id).title || "세션").slice(0, 16); t.t = t.n; return t;
     });
-    TABS.length = 0; TABS.push(...mid, ...apps);
+    TABS.length = 0; TABS.push(...mid, ...mon.map(x => MSGT[x]), ...apps);
     const fix = T => { const i = T ? TABS.indexOf(T) : -1; return i < 0 ? null : i };
     let i = fix(cur0);
     if (first && stack.length === 1 && cur0 === apps[0]) i = 0;
@@ -171,12 +179,14 @@ async function fetchRec(cid) {
 }
 function recItems(c) {
   if (c.inbox) return [];
-  if (c.status === "ready") return recTargets(c).map((s, i) => ({ t: s.title, no: String(i + 1), ds: s.id === c.session ? "추천 · 이 녹음과 같은 일" : "", act: "send", sid: s.id }))
-    .concat([{ t: "그냥 둬", act: "done", cls: "sub" }]);
-  if (c.status === "failed") return [{ t: "다시 받아 적기", act: "retry" }, { t: "그냥 둬", act: "done", cls: "sub" }];
+  if (c.status === "ready") { const pk = RPICK.has(String(c.id)), n = recPicked().filter(id => id !== String(c.id)).length;
+    return [{ t: "세션에 넘기기" + (n ? " · 고른 것 " + (n + 1) + " 개" : ""), act: "hand" }, { t: pk ? "☑ 같이 넘기기에 넣음" : "☐ 같이 넘기기에 넣기", act: "pick", cls: "sub" }, { t: "그냥 둬", act: "done", cls: "sub" }] }
+  if (c.status === "failed") return [{ t: "다시 해 보기", act: "retry" }, { t: "그냥 둬", act: "done", cls: "sub" }];
   return [];
 }
 function recAct(c, it) {
+  if (it.act === "hand") { const ids = recPicked().filter(id => id !== String(c.id)).concat([String(c.id)]); handOpen("recs", ids, "녹음 " + ids.length + " 개"); return }
+  if (it.act === "pick") { recPick(c.id); return }
   const v = cur(); if (v.v === "rec") v.acted = true;
   if (it.act === "send") { const s = find(it.sid); return queueSend({ rec: c.id, act: "send", sid: it.sid, home: true, msg: "녹음 → " + (s ? s.title : "세션") }) }
   if (it.act === "retry") return queueSend({ rec: c.id, act: "retry", now: true, home: true, msg: "다시 받아 적는 중" });
@@ -463,12 +473,13 @@ const MUSE = (() => {
       });
       b2.appendChild(ob); if (!selEl) fd.scrollTop = fd.scrollHeight;
     }
-    const nq = obQueued(s).length, nl = OUTQ.list.length;              // 1.5 아직 안 들어간 말 · 못 보낸 말 (끊김)
-    if (s && (nq || nl)) {
+    const nq = obQueued(s).length, nl = OUTQ.list.length, nd = s ? draftsOf("", s.id).length : 0;   // 1.5 아직 안 들어간 말 · 못 보낸 말 (끊김) · 1.6 보낼 준비
+    if (s && (nq || nl || nd)) {
       const bx = el("div", "hvobx" + (M.bsel ? " sel" : ""));
+      if (nd) { const d = draftsOf("", s.id)[0]; bx.appendChild(el("span", "dr", "보낼 준비 · " + srcName(d.src) + " · " + String(d.to_label || "") + (nd > 1 ? " 외 " + (nd - 1) : "") + " ›")) }
       if (nq) bx.appendChild(el("span", "q", "보낼 말 " + nq + " ›"));
       if (nl) bx.appendChild(el("span", "l", "못 보낸 말 " + nl + " · 다시 붙으면 보냄"));
-      bx.onclick = () => { if (input()) return; M.bsel = true; tick(); obOpen(s) };
+      bx.onclick = () => { if (input()) return; M.bsel = true; tick(); if (nd) dOpen(draftsOf("", s.id)[0].id); else obOpen(s) };
       b2.appendChild(bx);
     } else M.bsel = false;
     if (selEl) {                                                    // 고른 답을 화면 위쪽에 · 펼친 긴 답은 ain 만큼 내려서
@@ -479,7 +490,7 @@ const MUSE = (() => {
       const max = Math.max(0, fd.scrollHeight - vh), st = Math.max(0, Math.min(max, top - 10 + M.ain));
       fd.scrollTop = st; M.off = max - st;
       hint(["위아래", inMax ? "내리기 · 고르기" : "고르기"], ["가운데", M.open[M.akey] ? "접기" : "펼치기"]);
-    } else if (M.bsel) hint(["위아래", "고르기"], ["가운데", "목록"]);
+    } else if (M.bsel) hint(["위아래", "고르기"], ["가운데", s && draftsOf("", s.id).length ? "보낼 준비" : "목록"]);
     else if (O) { const it = O.list[M.osel]; hint(["위아래", "고르기"], ["가운데", M.fsel >= 0 ? "열기" : sends(s, it) ? (O.danger && it.act !== "deny" ? "1.5초 길게 = " : "길게 = ") + (it.act === "again" ? "되묻기" : it.act === "deny" ? "거부" : it.act === "allow" || it.act === "always" ? "허용" : "보내기") : O.go || "보내기"]) }
     else if (M.fsel >= 0) hint(["위아래", "고르기"], ["가운데", "열기"]);
     else hint(["L1", "누른 채 말하기"], ["좌우", "칸"]);
@@ -495,7 +506,7 @@ const MUSE = (() => {
   // 휠 순서 (위 → 아래): 긴 답들 (옛 → 새) · 파일 · 선택지 (없으면 맨 아래 = 아무것도 안 고름)
   function roll(d) {
     const s = sess(), O = opts(s), F = files(s), nf = F.length, A = longs(s, turns(s)), ai = M.akey ? A.indexOf(M.akey) : -1;
-    const bx = !!s && (obQueued(s).length > 0 || OUTQ.list.length > 0);   // 1.5 맨 아래 「보낼 말」 줄
+    const bx = !!s && (obQueued(s).length > 0 || OUTQ.list.length > 0 || draftsOf("", s.id).length > 0);   // 1.5 맨 아래 「보낼 말」 줄 (1.6 보낼 준비도)
     if (M.bsel) {
       if (d > 0 || !bx) { if (!bx) M.bsel = false; edge(); return true }
       M.bsel = false; if (O) M.osel = O.list.length - 1; else if (nf) M.fsel = nf - 1; tick(); draw(); return true;
@@ -527,7 +538,7 @@ const MUSE = (() => {
   }
   function click() {
     const s = sess(), O = opts(s), F = files(s);
-    if (s && M.bsel) { tick(); obOpen(s); return true }
+    if (s && M.bsel) { tick(); const d = draftsOf("", s.id)[0]; if (d) dOpen(d.id); else obOpen(s); return true }
     if (s && M.akey) { toggle(M.akey); M.ain = 0; M.aend = false; tick(); draw(); return true }
     if (s && M.fsel >= 0 && F[M.fsel]) { tick(); docOpen(s.id, F[M.fsel]); return true }
     if (O) { const it = O.list[Math.max(0, Math.min(O.list.length - 1, M.osel))]; if (sends(s, it)) { edge(); toast("길게 누르면 보냄"); return true } tick(); pick(s, it); return true }
@@ -707,9 +718,16 @@ function batIcon(b, chg) {
     + (chg ? '<path d="M14.2 1.6L9.6 7.6h3.4l-1.4 4.8 5-6.4h-3.5z" fill="#fff" stroke="#000" stroke-width=".6"/>' : "") + "</svg>";
 }
 function statIcons() {
-  const box = el("div", "dst"), L = devLink(), lk = el("span", "lk " + L), b = devStat.battery;
+  const box = el("div", "dst"), L = devLink(), b = devStat.battery, chg = devStat.charging || LINK.chg;
+  if (!DEMO) {                                                        // 1.6 상태줄: 기기 상자 안은 SVG 속성이 안 먹어서 (all: revert) CSS 도형으로
+    const st = brainLink(), nb = el("span", "nb " + st, "뇌"); nb.dataset.brain = st; nb.title = brainT(st); nb.prepend(el("i")); box.appendChild(nb);
+    const wf = navigator.onLine === false ? "off" : "wifi", lk = el("span", "lk wf " + wf); lk.dataset.link = wf; lk.title = wf === "off" ? "와이파이 끊김" : "와이파이";
+    for (let k = 0; k < 3; k++) lk.appendChild(el("i")); box.appendChild(lk);
+    if (b != null) { const bt = el("span", "bt" + (chg ? " chg" : b <= 10 ? " crit" : b <= 20 ? " low" : "")), bx = el("b"), u = el("u"); u.style.width = Math.max(6, Math.min(100, b)) + "%"; bx.appendChild(u); bt.appendChild(bx); bt.appendChild(document.createTextNode((chg ? "⚡" : "") + b + "%")); box.appendChild(bt) }
+    return box;
+  }
+  const lk = el("span", "lk " + L), bt = el("span", "bt" + (devStat.charging ? " chg" : b != null && b <= 10 ? " crit" : b != null && b <= 20 ? " low" : ""));
   lk.dataset.link = L; lk.innerHTML = '<svg viewBox="0 0 24 18" width="21" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">' + (ICON[L] || ICON.wifi) + "</svg>"; box.appendChild(lk);
-  const bt = el("span", "bt" + (devStat.charging ? " chg" : b != null && b <= 10 ? " crit" : b != null && b <= 20 ? " low" : ""));
   bt.innerHTML = batIcon(b, devStat.charging); if (b != null) bt.appendChild(document.createTextNode(b + "%")); box.appendChild(bt);
   return box;
 }
@@ -789,6 +807,7 @@ const APPICON = {
   game: iconSvg('<polygon points="' + starPts(13, 5.6) + '" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>', "#5fb83a"),
   set: iconSvg('<circle cx="20" cy="20" r="10.6" fill="none" stroke="#fff" stroke-width="4.4" stroke-dasharray="4.16 4.17"/><circle cx="20" cy="20" r="8" fill="none" stroke="#fff" stroke-width="3.6"/>', "#8e8e93"),
 };
+APPICON.tg = APPICON["텔레"]; APPICON.mail = APPICON["메일"];
 function tabNow() { return TABS[stack[0].tab || 0] }
 function tabItems(t) {
   if (t.k === "claude") {
@@ -796,8 +815,8 @@ function tabItems(t) {
     const a = active().filter(s => !isP(s)), d = doneList().filter(s => !isP(s));
     return (usageList().length ? [{ usageItem: true }] : []).concat(pinned, a.filter(s => s.state === "question"), a.filter(s => s.state === "working" || s.state === "stalled"), a.filter(s => s.state === "done"), [{ newSess: true }], d.length ? [{ group: true, n: d.length }] : []);
   }
-  if (t.k === "muse") return [];
-  if (t.k === "rec") return recs().filter(r => !r.card.inbox).concat([{ meetItem: true }]);
+  if (t.k === "muse" || MSGT[t.k]) return [];
+  if (t.k === "rec") { const L = recs().filter(r => !r.card.inbox), n = recPicked().length; return (n ? [{ handItem: true, n }] : []).concat(L, [{ meetItem: true }]) }
   if (t.k === "cam") return [{ camItem: true }]; if (t.k === "gal") return [{ galItem: true }];
   if (t.k === "game") return [{ ptItem: true }, { boardItem: true }].concat(romList.map(r => ({ game: "rom:" + r.name, t: r.name.replace(/\.gba$/i, ""), d: (r.size / 1048576).toFixed(0) + " MB · " + ((r.slots || []).length ? "세이브 " + r.slots.length + "개" : "새 게임") }))
     .concat(GAMES.map(x => ({ game: x.id, t: x.t, d: x.d }))));
@@ -807,12 +826,13 @@ function tabItems(t) {
   return (FEAT && t.k === "톡" ? [{ kaRead: true }] : []).concat(L.some(r => r.card.new) ? [{ allSeen: true, kind: t.k, n: L.filter(r => r.card.new).length }] : [], D, L, P.length ? [{ pastItem: true, kind: t.k, n: P.length }] : []);
 }
 function tabBadge(t) {
+  if (MSGT[t.k]) return msgNew(t.k) + draftsOf(t.k).length;
   if (t.k === "claude") return all().filter(s => s.state === "question").length;
   if (t.k === "rec") return recs().filter(r => !r.card.inbox && r.card.status === "ready").length;
   return inboxAll().filter(r => r.card.kind === t.k && r.card.new).length + (FEAT ? drafts(t.k).length : 0);
 }
 function homeItems() { const its = tabItems(tabNow()); return devLink() === "off" || CONN.rekey ? [{ connItem: true }].concat(its) : its }
-function itemKey(it) { return it ? (it.connItem ? "#conn" : it.usageItem ? "#usage" : it.allSeen ? "#allseen" : it.inboxGroup ? "#inbox" : it.group ? "#group" : it.settings ? "#settings" : it.meetItem ? "#meet" : it.newSess ? "#new" : it.camItem ? "#cam" : it.ptItem ? "#pt" : it.boardItem ? "#board" : it.galItem ? "#gal" : it.musItem ? "#music" : it.pastItem ? "#past" : it.draft ? "#draft:" + it.draft : it.kaRead ? "#karead" : it.game ? "#game:" + it.game : it.id) : null }
+function itemKey(it) { return it ? (it.connItem ? "#conn" : it.usageItem ? "#usage" : it.allSeen ? "#allseen" : it.inboxGroup ? "#inbox" : it.group ? "#group" : it.settings ? "#settings" : it.meetItem ? "#meet" : it.newSess ? "#new" : it.handItem ? "#hand" : it.camItem ? "#cam" : it.ptItem ? "#pt" : it.boardItem ? "#board" : it.galItem ? "#gal" : it.musItem ? "#music" : it.pastItem ? "#past" : it.draft ? "#draft:" + it.draft : it.kaRead ? "#karead" : it.game ? "#game:" + it.game : it.id) : null }
 function anchor(c, items) {
   if (c.key != null) { const i = items.findIndex(x => itemKey(x) === c.key); if (i >= 0) c.sel = i }
   if (c.key == null && !c.sel && items.length > 1) { let k = 0; while (k < items.length - 1 && items[k] && (items[k].usageItem || items[k].allSeen || items[k].kaRead)) k++; c.sel = k }
@@ -937,7 +957,8 @@ function draw() {
   if (nq) sum.appendChild(el("b", "q", "질문 " + nq)); if (ns) sum.appendChild(el("b", "st", "멈춤 " + ns)); if (nw) sum.appendChild(el("b", "wk", "작업 " + nw));
   if (!nq && !ns && !nw && !nr && !nb && !meet) sum.appendChild(el("span", null, data ? "조용함" : "연결 중…"));
   if (!DEMO && data && Date.now() - lastOk > 10000) { sum.textContent = ""; sum.appendChild(el("b", "off", "연결 끊김")) }
-  const tr = el("div", "tr"); tr.appendChild(sum); const ugp = usagePill(); if (ugp) tr.appendChild(ugp); tr.appendChild(statIcons()); top.appendChild(tr); scr.appendChild(top); fitTop(top);
+  const tr = el("div", "tr"); tr.appendChild(sum); const ugp = usagePill(); if (ugp) tr.appendChild(ugp); if (DEMO) tr.appendChild(statIcons()); top.appendChild(tr); scr.appendChild(top); fitTop(top);
+  if (!DEMO) { const sb = el("div", "hvsb"); sb.appendChild(statIcons()); scr.appendChild(sb) }   // 1.6 상태줄 (뇌 연결 · 와이파이 · 배터리) 늘 보임
   const view = el("div", "view"); scr.appendChild(view);
   const foot = el("div", "foot"); scr.appendChild(foot);
   const hint = (...pairs) => pairs.filter(([k]) => !LITE || (k !== "위아래" && k !== "좌우")).forEach(([k, t]) => { const s = el("span"); s.appendChild(el("b", null, k === "음성" ? "L1" : k)); s.appendChild(document.createTextNode(" " + t)); foot.appendChild(s) });
@@ -945,6 +966,14 @@ function draw() {
     tabsBar(scr, view); MUSE.view(view, hint);
   } else if (c.v === "home" && tabNow().k === "set") {
     tabsBar(scr, view); settingsView(SETC, view, hint, true);
+  } else if (c.v === "home" && MSGT[tabNow().k]) {
+    tabsBar(scr, view); msgsView(tabNow().k, c, view, hint);
+  } else if (c.v === "msg") {
+    msgDraw(c, view, hint);
+  } else if (c.v === "hand") {
+    handDraw(c, view, hint);
+  } else if (c.v === "dsend") {
+    dsDraw(c, view, hint);
   } else if (c.v === "home" || c.v === "done" || c.v === "found" || c.v === "inbox") {
     const items = listItems(c);
     anchor(c, items);
@@ -1094,10 +1123,10 @@ function draw() {
       if (card.status === "queued") inn.appendChild(el("div", "rec-s", recLine(card)));
       const list = (h, xs) => { if (!xs || !xs.length) return; inn.appendChild(el("div", "rec-h", h)); xs.forEach(x => inn.appendChild(el("div", "rec-l", x))) };
       if (card.inbox && det && det.err) inn.appendChild(el("div", "warn", det.err));
-      if (!card.inbox) { list("요점", card.gist); list("정해진 것", card.decisions); list("할 일", card.todos) }
+      if (!card.inbox && card.status === "ready") inn.appendChild(el("div", "rec-s", "소리 파일 · 넘기면 받아쓰기는 그 세션이"));
       else if (!card.new && card.sent_to) inn.appendChild(el("div", "rec-s", recLine(card)));
       if (c.rstat !== card.status) { c.rstat = card.status; c.zone = "top"; c.opt = -1 }
-      const feed = () => { if (det && det.lines && det.lines.length) {
+      const feed = () => { if (!card.inbox) return; if (det && det.lines && det.lines.length) {
         if (sk === "ka" || sk === "tg") { chatFeed(inn, det.lines, card, sk); return }
         if (sk === "ml") { inn.appendChild(el("p", "mb", det.lines.slice(1).join("\n"))); return }
         inn.appendChild(el("div", "sep")); inn.appendChild(el("div", "rec-h", card.inbox ? (card.new ? "원문 · 새 것" : "원문 · 최근") : "받아 적은 글"));
@@ -1106,7 +1135,7 @@ function draw() {
       if (LITE) feed();
       const items = recItems(card), opEls = [];
       if (items.length) {
-        const box = el("div", "choices"), H0 = card.status === "ready" ? (card.inbox ? "어느 세션에 넣을까" : "어느 세션에 보낼까") : "다시 해 볼까";
+        const box = el("div", "choices"), H0 = card.status === "ready" ? (card.inbox ? "어느 세션에 넣을까" : "넘기기") : "다시 해 볼까";
         box.appendChild(items[0].att ? el("div", "hd", "첨부 " + items.filter(x => x.att).length + "개 · 누르면 미리보기") : el("div", "hd", H0));
         items.forEach((it, i) => { if (i && items[i - 1].att && !it.att) box.appendChild(el("div", "hd", H0)); if (i && /\bdo\b/.test(it.cls || "") && !/\bdo\b/.test(items[i - 1].cls || "")) box.appendChild(el("div", "hd", "다른 일")); const o = el("div", "op" + (it.cls ? " " + it.cls : "") + (it.att ? " att" : "") + (c.zone === "opts" && i === c.opt ? " sel" : ""));
           if (it.att) o.appendChild(fileBox(it.t, sk)); else { if (it.no) o.appendChild(el("span", "no", it.no)); o.appendChild(document.createTextNode(it.t)); if (it.ds) o.appendChild(el("div", "ds", it.ds)) }
@@ -1123,8 +1152,8 @@ function draw() {
       if (c.zone === "opts" && c.optPos[c.opt]) { const [y, h] = c.optPos[c.opt]; if (y < (c.scroll || 0) + 8) c.scroll = y - 8; if (y + h > (c.scroll || 0) + H - 8) c.scroll = y + h - H + 8 }
       c.scroll = Math.max(0, Math.min(c.scroll || 0, c.max)); rd.scrollTop = c.scroll;
       if (c.max > 0) { const bar = el("div", "sbar"), bh = Math.max(30, H * H / inn.offsetHeight); bar.style.height = bh + "px"; bar.style.top = (top0 + (H - bh) * (c.scroll / c.max)) + "px"; view.appendChild(bar) }
-      if (c.zone === "opts") hint(["위아래", "고르기"], ["가운데", "보내기"], ["음성", "세션 이름"]);
-      else if (items.length) hint(["위아래", "내리기"], ["길게", "선택지로"], ["음성", "세션 이름"]);
+      if (c.zone === "opts") hint(["위아래", "고르기"], ["가운데", "정함"], ["음성", "한마디"]);
+      else if (items.length) hint(["위아래", "내리기"], ["길게", "선택지로"], ["음성", "한마디"]);
       else hint(["위아래", "내리기"], ["가운데", "한 쪽"], ["Esc", "뒤로"]);
     }
   } else if (c.v === "pdf") {
@@ -1228,7 +1257,7 @@ function draw() {
       });
       view.appendChild(grid); grid.style.top = sh.offsetHeight + "px";
       const so = grid.querySelector(".gc.sel"); if (so) { const vh = grid.clientHeight, y = so.offsetTop, h = so.offsetHeight; grid.scrollTop = y + h > vh - 6 ? y + h - vh + 6 : 0 }
-      if (c.multi) hint(["가운데", "체크"], ["길게", "보내기"], ["Esc", "풀기"]); else hint(["가운데", "크게"], ["Esc", "뒤로"]);
+      if (c.multi) hint(["가운데", "체크"], ["길게", "넘기기"], ["전환", "풀기"]); else hint(["가운데", "크게"], ["길게", "여러 장"], ["Esc", "뒤로"]);
     }
   } else if (c.v === "photo") {
     const ph = galFind(c.id);
@@ -1304,7 +1333,7 @@ function draw() {
     }
   } else if (c.v === "voice") {
     const vc = el("div", "vc"); view.appendChild(vc);
-    if (c.phase === "rec") { const m = el("div", "mic"); m.id = "micdot"; m.innerHTML = '<svg viewBox="0 0 24 24" fill="#fff"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0" stroke="#fff" stroke-width="2" fill="none"/><path d="M12 17v4" stroke="#fff" stroke-width="2"/></svg>'; vc.appendChild(m); const ts = c.target && find(c.target); vc.appendChild(el("div", "big", "듣는 중")); vc.appendChild(el("div", "sub", c.dfix ? "떼면 고칠 말로 그 세션에" : c.camN ? "떼면 사진에 붙일 말로" : c.photoN ? "떼면 사진 메모로" : c.newS ? "떼면 새 세션 할 일로" : c.recT ? "보낼 세션 이름을 말해 줘" : ts ? "떼면 「" + ts.title + "」에 보냄" : "떼면 이 말로 세션 찾기")); hint(["떼기", c.camN || c.photoN ? "붙이기" : c.recT || ts || c.dfix ? "보내기" : "찾기"], ["Esc", "취소"]) }
+    if (c.phase === "rec") { const m = el("div", "mic"); m.id = "micdot"; m.innerHTML = '<svg viewBox="0 0 24 24" fill="#fff"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0" stroke="#fff" stroke-width="2" fill="none"/><path d="M12 17v4" stroke="#fff" stroke-width="2"/></svg>'; vc.appendChild(m); const ts = c.target && find(c.target); vc.appendChild(el("div", "big", "듣는 중")); vc.appendChild(el("div", "sub", c.dfix ? "떼면 고칠 말로 그 세션에" : c.handN ? "떼면 넘길 때 붙일 한마디로" : c.recT ? "떼면 이 녹음에 붙일 한마디로" : c.camN ? "떼면 사진에 붙일 말로" : c.photoN ? "떼면 사진 메모로" : c.newS ? "떼면 새 세션 할 일로" : c.recT ? "보낼 세션 이름을 말해 줘" : ts ? "떼면 「" + ts.title + "」에 보냄" : "떼면 이 말로 세션 찾기")); hint(["떼기", c.camN || c.photoN || c.handN || c.recT ? "붙이기" : ts || c.dfix ? "보내기" : "찾기"], ["Esc", "취소"]) }
     else if (c.phase === "stt") { vc.appendChild(el("div", "big", "받아 적는 중…")); hint(["Esc", "취소"]) }
     else {
       const s = c.target ? voiceTarget({ id: c.target }) : null, can = s && c.text && !c.failed;
@@ -1344,14 +1373,14 @@ function recLine(c) {
   if (c.status === "working") return (c.step || "받아 적는 중") + "…";
   if (c.status === "failed") return "실패 · " + (c.err || "").slice(0, 40);
   if (c.status === "queued") { const s = find(c.sent_to); return "「" + (s ? s.title : "세션") + "」 차례 끝나면 들어감" }
-  return (c.gist && c.gist[0]) || c.title || "요점 없음";
+  return (c.gist && c.gist[0]) || c.title || "소리 파일 · 길게 = 같이 넘기기";
 }
 const APP = { "톡": "a-ka", "텔레": "a-tg", "메일": "a-ml", "통화": "a-ca", "회의": "a-mt", "녹음": "a-mt" };
 function appCls(c) { return " app " + (APP[c.kind] || "a-mt") }
 function tabsBar(scr, view) {
   const T = tabNow(), bar = el("div", "tabs");
   TABS.filter(t => (t.k === "muse") === (T.k === "muse")).forEach(t => { const b = el("div", "tb " + t.cls + (t === T ? " on" : "")), n = t.k === "muse" ? (typeof hvUnseen === "function" ? hvUnseen(t.sid) : 0) : tabBadge(t); if (t.k === "muse") b.appendChild(el("span", "hvsn", t.n)); else b.innerHTML = APPICON[t.k] || (t.k === "gal" ? PHOTOS_SVG : IC_SVG[t.k]) || ""; b.dataset.t = t.t; b.title = t.n; if (n) b.appendChild(el("i", null, n > 99 ? "99" : String(n))); bar.appendChild(b) });
-  if (T.k === "muse") { view.style.top = "0px"; return } view.style.top = "58px"; if (typeof hvHead === "function") hvHead(scr, view);
+  if (T.k === "muse") { view.style.top = (DEMO ? 0 : SB_H) + "px"; return } view.style.top = (58 + (DEMO ? 0 : SB_H)) + "px"; if (typeof hvHead === "function") hvHead(scr, view);
 }
 const FADE = 28;
 function keepSel(box, so, base) {
@@ -1399,6 +1428,8 @@ function item(s, sel) {
     g.appendChild(el("div", "r2", musRowText())); return g }
   if (s.game) { const g = el("div", "it group app a-gm" + (sel ? " sel" : "")), r1 = el("div", "r1"); r1.appendChild(el("div", "tt", s.t)); r1.appendChild(el("div", "ag", "›")); g.appendChild(r1);
     g.appendChild(el("div", "r2", s.d)); return g }
+  if (s.handItem) { const g = el("div", "it group handit" + (sel ? " sel" : "")), r1 = el("div", "r1"); r1.appendChild(el("div", "tt", s.n + " 개 세션에 넘기기")); r1.appendChild(el("div", "ag", "›")); g.appendChild(r1);
+    g.appendChild(el("div", "r2", "길게 = 고르기 · 풀기")); return g }
   if (s.newSess) { const g = el("div", "it group newsess" + (sel ? " sel" : "")), r1 = el("div", "r1"); r1.appendChild(el("div", "tt", "＋ 새 세션")); r1.appendChild(el("div", "ag", "›")); g.appendChild(r1);
     g.appendChild(el("div", "r2", "")); return g }
   if (s.group || s.settings) { const g = el("div", "it group" + (sel ? " sel" : "")); const r1 = el("div", "r1"); r1.appendChild(el("div", "tt", s.settings ? "설정" : "다 된 세션 " + s.n + "개")); r1.appendChild(el("div", "ag", "›")); g.appendChild(r1); return g }
@@ -1439,6 +1470,7 @@ function rowIcon(s) {
   if (s.musItem) return ["mus", IC_SVG.note];
   if (s.game) return app("game");
   if (s.newSess) return ["n", "+"];
+  if (s.handItem) return ["w", "→"];
   if (s.settings) return app("set");
   return [{ question: "q", working: "w", stalled: "s", done: "d" }[s.state] || "m", s.state === "question" ? "?" : s.state === "done" ? "✓" : ""];
 }
@@ -1495,8 +1527,8 @@ function wave(seed, n) {
   return w;
 }
 function memoRow(s, sel) {
-  const c = s.card, g = el("div", "it vr " + c.status + (sel ? " sel" : "")), r2 = el("div", "r2b");
-  g.appendChild(el("div", "tt", c.who || c.title || c.kind));
+  const c = s.card, pk = RPICK.has(String(c.id)), g = el("div", "it vr " + c.status + (sel ? " sel" : "") + (pk ? " pk" : "")), r2 = el("div", "r2b");
+  g.appendChild(el("div", "tt", (pk ? "✓ " : "") + recName(c)));
   r2.appendChild(el("span", null, c.kind + " · " + kTime(c.at, "메일"))); r2.appendChild(el("span", "du", c.status === "working" ? (c.step || "받아 적는 중") + "…" : c.dur ? mmss(c.dur) : "")); g.appendChild(r2);
   if (sel) { g.appendChild(wave(c.id, 44)); g.appendChild(el("div", "r2", recLine(c))) }
   return g;
@@ -1552,7 +1584,7 @@ function appRows(view, items, c, T, calm) {
 }
 function memoHead(card) {
   const h = el("div", "vhd");
-  h.appendChild(el("div", "vt", card.title || card.who || card.kind));
+  h.appendChild(el("div", "vt", recName(card)));
   h.appendChild(el("div", "vs", [card.kind, whenLong(card.at), card.dur ? durLong(card.dur) : ""].filter(Boolean).join(" · ")));
   h.appendChild(wave(card.id, 60));
   const t = el("div", "vtm"); t.appendChild(el("span", null, "0:00")); t.appendChild(el("span", null, card.dur ? mmss(card.dur) : card.status === "working" ? "받아 적는 중" : "")); h.appendChild(t);
@@ -1694,24 +1726,28 @@ function cancelSend() {
 }
 async function doSend(p) {
   let ok = false, err = "", how = "", mid = null, path = "", body = null, down = false;
-  if (p.cut || p.tell || p.r) p.cid = p.cid || newId();                // 1.5 말마다 고유 cid (다시 보내도 뇌가 한 번만 넣음)
+  if (p.cut || p.tell || p.r || p.hand) p.cid = p.cid || newId();                // 1.5 말마다 고유 cid (다시 보내도 뇌가 한 번만 넣음)
   try {
     const post = (u, b) => { path = u; body = b; return fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b), signal: AbortSignal.timeout(10000) }) };
     let res = p.stop ? await post("/api/stop", { id: p.sid })
               : p.rec ? await post("/api/rec", { id: p.rec, act: p.act, sid: p.sid })
               : p.cut ? await post("/api/cut", { sid: p.sid, text: p.text, cid: p.cid })
               : p.tell ? await post("/api/tell", { sid: p.sid, text: p.text, cid: p.cid })
+              : p.hand ? await post(p.hand.path, Object.assign({}, p.hand.body, { cid: p.cid }))
               : await post("/api/answer", p.cid ? Object.assign({}, p.body, { cid: p.cid }, p.panel ? { from: "panel" } : {}) : p.body);
     if (p.cut && res.status === 404) { toast("멈추기는 이 뇌가 못 해요 · 대기열로"); res = await post("/api/tell", { sid: p.sid, text: p.text, cid: p.cid }) }   // 옛 뇌
     if (NET_DOWN.includes(res.status)) throw new TypeError("down");
+    if (p.hand && res.status === 404) { const e = await res.json().catch(() => ({})); if (p.hand.fail) p.hand.fail(); edge(); toast(e.error || "이 뇌는 아직 못 넘겨요"); draw(); return }
     const j = await res.json(); ok = !!j.ok; err = j.error || ""; how = j.how || ""; mid = j.mid != null ? j.mid : null;
   } catch (e) { err = "뇌에 못 보냈어요"; down = e instanceof TypeError || (e && (e.name === "TimeoutError" || e.name === "AbortError")) }
   if (!ok && down && p.cid && path) {                                   // 12 연결이 안 됨 → 쌓아 두고 다시 붙으면 보냄
     outqAdd({ cid: p.cid, path, body, sid: p.sid || "", label: String(p.label || p.msg || "").replace(/^보냄 · /, "").slice(0, 40), at: Date.now() });
+    if (p.hand && p.hand.done) p.hand.done();
     edge(); toast("못 보냄 · 다시 붙으면 보냄"); draw(); return;
   }
-  if (!ok) { edge(); toast(err || "못 보냈어요"); return }
+  if (!ok) { edge(); if (p.hand && p.hand.fail) p.hand.fail(); toast(err || "못 보냈어요"); return }
   obMark(p.sid, how, mid);
+  if (p.hand && p.hand.done) p.hand.done();
   if (p.tell && !p.dfix && p.text && p.text.length <= 80) PHR.last = p.text;   // 자주 쓰는 말에 「방금 보낸 말 넣기」
   if (p.stop) { HD.stopAt[p.sid] = Date.now(); hdNotify() }
   beep([880, 1175], 0.06, 0.14); hap("tick");
@@ -1793,6 +1829,7 @@ function leds() {
   if (k) { k.className = "abs" + (l.mode !== "off" ? " " + l.mode : "") + (k.dataset.down ? " down" : ""); k.style.setProperty("--l1c", l.color || "#fff"); k.dataset.led = l.mode + (l.color ? " " + l.color : "") }
 }
 function tabNews(t) {
+  if (MSGT[t.k]) return msgNew(t.k) + draftsOf(t.k).length;
   if (t.k === "claude") return all().filter(s => s.state === "question" && !seen.has(qkey(s))).length;
   if (t.k === "rec") return recs().filter(r => !r.card.inbox && r.card.status === "ready" && !seen.has(r.id)).length;
   return inboxAll().filter(r => r.card.kind === t.k && r.card.new && !seen.has(r.id)).length;
@@ -1830,6 +1867,9 @@ const HAP = {
   ch2:      { drv: 1,  vib: [120, 90, 30] },          // 채널 2: 길게 · 짧게
   ch3:      { drv: 1,  vib: [30, 90, 120] },          // 채널 3: 짧게 · 길게
   ch4:      { drv: 1,  vib: [120, 90, 120] },         // 채널 4: 길게 둘
+  // 1.6
+  link_lost: { drv: 47, vib: [250, 120, 250] },       // 뇌 연결이 10 초 넘게 끊김 (한 번)
+  link_back: { drv: 24, vib: [18] },                  // 다시 붙음 「톡」
 };
 const HAP_GAIN = [0, 0.6, 1, 1.5], HAP_GAP = 250;
 const HAPLOG = [];                                    // 최근 진동 (검사 · 확인용): {name, rep, why, t}
@@ -1959,6 +1999,7 @@ function pocket() { const n = queue().length; if (n) hap("pocket", n, "pocket");
 // 8 길게 눌러 확정: 보내는 줄에서 가운데 (또는 손가락) 를 누르고 있으면 막대가 차고 다 차면 보냄. 일찍 떼면 안 보냄
 const HC = { on: null }, HC_MS = 700, HC_RED_MS = 1500;
 function hcStart(touch) {
+  if (!MUSE.here() && !HC.on) return xhStart(touch);                  // 1.6 넘기기 · 보낼 준비 화면
   if (sleeping || game || HC.on || !MUSE.here()) return false;
   const t = MUSE.target(); if (!t) return false;
   const ms = t.red ? HC_RED_MS : HC_MS;
@@ -1967,7 +2008,7 @@ function hcStart(touch) {
   toastT = null; hap("tick"); draw(); return true;
 }
 function hcEnd() {
-  const h = HC.on; if (!h) return false;
+  const h = HC.on; if (!h) return xhEnd();
   clearTimeout(h.tm); HC.on = null; edge(); toast(h.red ? "1.5초 눌러야 보냄" : "길게 눌러야 보냄"); draw(); return true;
 }
 function hcDone() {
@@ -1995,6 +2036,8 @@ function roll0(d) {
   if (MUSE.here() && MUSE.roll(d)) return;
   const c = curS();
   if (c.v === "help") { stack.pop(); draw(); return }
+  if (msgHere()) { msgRoll(d); return }
+  if (c.v === "msg" || c.v === "hand" || c.v === "dsend") { xRoll(c, d); return }
   if (PANEL.includes(c.v)) { const n = panelOps(c).length, s2 = Math.max(0, Math.min(n - 1, (c.sel || 0) + d)); if (!n || s2 === (c.sel || 0)) { edge(); return } c.sel = s2; c.armed = false; tick(); draw(); return }
   if (c.v === "pdf") { pdfMove(c, 0, d); return }
   if (c.v === "pt") { ptKey(c, d > 0 ? "next" : "prev"); return }
@@ -2096,6 +2139,8 @@ function click() {
   if (c.v === "help") { stack.pop(); draw(); return }
   if (c.v === "pdf") { pdfZoom(c); return }
   if (c.v === "pt") { ptKey(c, "next"); return }
+  if (msgHere()) { msgClick(); return }
+  if (c.v === "msg" || c.v === "hand" || c.v === "dsend") { xClick(c); return }
   if (PANEL.includes(c.v)) { panelAct(c); return }
   if (c.v === "home" || c.v === "done" || c.v === "found" || c.v === "inbox") {
     const items = listItems(c); anchor(c, items);
@@ -2107,6 +2152,7 @@ function click() {
     if (it.allSeen) { queueSend({ allSeen: it.kind, msg: "모두 확인 · " + it.n + "개" }); return }
     if (it.pastItem) { stack.push({ v: "inbox", kind: it.kind, sel: 0 }); tick(); draw(); return }
     if (it.ptItem) { ptOpen(); return }
+    if (it.handItem) { const ids = recPicked(); handOpen("recs", ids, "녹음 " + ids.length + " 개"); return }
     if (it.boardItem) { BOARD.manual = true; tick(); draw(); return }
     if (it.camItem) { camOpen(); return }
     if (it.galItem) { galView(); return }
@@ -2168,6 +2214,13 @@ function hold() {
   if (!sleeping && MUSE.here() && MUSE.hold()) return;
   if (input()) return;
   const c = cur();
+  if (msgHere()) { msgHold(); return }
+  if (c.v === "msg") { const m = msgFind(c.k, c.id); if (m) { msgPick(m); return } edge(); return }
+  if (c.v === "home" && tabNow().k === "rec") {                        // 1.6 녹음 카드 길게 = 같이 넘기기에 넣기 · 빼기
+    const its = homeItems(); anchor(c, its); const it = its[c.sel];
+    if (it && it.rec && it.card.status === "ready") { recPick(it.card.id); return }
+    if (it && it.handItem) { RPICK.clear(); tick(); toast("고른 것 풀었어요"); draw(); return }
+  }
   if (c.v === "home") {
     const its = homeItems(); anchor(c, its); const it = its[c.sel];
     if (tabNow().k === "claude" && it && it.state && it.title != null) { togglePin(it); return }
@@ -2175,7 +2228,9 @@ function hold() {
   }
   else if (c.v === "gal") {
     const ph = GAL.list[c.sel || 0]; if (!ph) { edge(); return }
-    edge();
+    if (!c.multi) { c.multi = new Set([ph.id]); tick(); toast("여러 장 고르기 · 가운데 = 넣고 빼기"); draw(); return }
+    const ids = GAL.list.filter(p => c.multi.has(p.id)).map(p => p.id); if (!ids.length) { edge(); toast("고른 사진 없음"); return }
+    handOpen("gal", ids, "사진 " + ids.length + " 장");
   }
   else if (c.v === "read") {
     const s = find(c.id);
@@ -2215,6 +2270,8 @@ function esc() {
   if (c.v === "settings" && c.edit) { S[c.edit] = c.orig; c.edit = null; layout(); beep([392], 0.06, 0.1); draw(); return }
   if (c.v === "voice") { voiceCancel = true; stack.pop(); draw(); return }
   if (c.v === "gal" && c.multi) { c.multi = null; beep([392], 0.06, 0.1); draw(); return }
+  if (c.v === "hand" && c.step === "go" && !c.busy) { c.step = "sess"; c.sel = Math.max(0, handSess().findIndex(x => x.id === c.sid)); beep([392], 0.06, 0.1); draw(); return }
+  if (c.v === "hand" && c.busy) { edge(); return }
   if (c.v === "photo" && c.menu) { c.menu = false; c.armed = false; draw(); return }
   if (c.v === "music" && c.armed) { c.armed = false; beep([392], 0.06, 0.1); draw(); return }
   if (c.v === "cam" && c.qr && c.qr.kind === "pair") { c.qr = null; draw(); qrLoop(c); return }
@@ -2642,9 +2699,9 @@ let rec = null, voiceHeld = false, voiceCancel = false;
 async function recStart() {
   voiceHeld = true; voiceCancel = false; input();
   let target = null;
-  let recT = null, newS = false, camN = false, photoN = false, dfix = null;
-  if (cur().v === "voice") { target = cur().target; recT = cur().recT; newS = !!cur().newS; camN = !!cur().camN; photoN = !!cur().photoN; dfix = cur().dfix || null; stack.pop() } else { target = cur().v === "read" ? cur().id : MUSE.here() ? tabNow().sid : null; recT = cur().v === "rec" ? cur().id : null; newS = cur().v === "new"; camN = cur().v === "gsend"; photoN = cur().v === "photo"; dfix = cur().v === "draft" ? cur().id : null }
-  stack.push({ v: "voice", phase: "rec", target, recT, newS, camN, photoN, dfix }); draw();
+  let recT = null, newS = false, camN = false, photoN = false, dfix = null, handN = false;
+  if (cur().v === "voice") { target = cur().target; recT = cur().recT; newS = !!cur().newS; camN = !!cur().camN; photoN = !!cur().photoN; dfix = cur().dfix || null; handN = !!cur().handN; stack.pop() } else { target = cur().v === "read" ? cur().id : MUSE.here() ? tabNow().sid : null; recT = cur().v === "rec" ? cur().id : null; newS = cur().v === "new"; camN = cur().v === "gsend"; photoN = cur().v === "photo"; dfix = cur().v === "draft" ? cur().id : null; handN = cur().v === "hand" }
+  stack.push({ v: "voice", phase: "rec", target, recT, newS, camN, photoN, dfix, handN }); draw();
   if (!audio) { stack.pop(); toast("먼저 화면을 한 번 눌러 시작하세요"); return }
   try {
     if (meet) { rec = { shared: true, chunks: [], rate: meet.rate, t: Date.now() }; if (!voiceHeld) recStop(); return }
@@ -2673,11 +2730,13 @@ async function recStop() {
   if (failed || !text) { edge(); toast(failed ? text : "못 알아들었어요"); draw(); return }
   beep([880], 0.07, 0.14);
   if (c.camN) { const cv = cur(); if (cv.v === "gsend") { cv.note = text.slice(0, 500); draw(); return } }
+  if (c.handN) { const hv = cur(); if (hv.v === "hand") { hv.note = text.slice(0, 2000); if (hv.step === "go") hv.sel = 0; draw(); return } }
   if (c.photoN) { const pv = cur(), ph = pv.v === "photo" && galFind(pv.id); if (ph) { ph.note = text.slice(0, 500); galStore(ph); toast("메모 붙였어요"); return } }
   if (c.newS) { const nv = cur(); if (nv.v === "new") { nv.text = text; nv.sel = 0; draw(); return } }
   if (c.dfix) { const d = findDraft(c.dfix), s = d && find(d.sid); if (!d || !s) { edge(); toast("올려 둔 세션이 없어요"); draw(); return }
     return queueSend({ tell: true, sid: s.id, dfix: d.id, home: true, text: "보낼 준비 고쳐 줘 (" + DRAFT_APP[d.src] + " · " + d.room + "): " + text, msg: "고칠 말 → " + s.title }) }
-  if (c.recT) return recSpoken(c.recT, text);
+  if (c.recT) { const card = findRec(c.recT); if (!card || card.status !== "ready") { edge(); toast("아직 넘길 수 없어요"); draw(); return }
+    const ids = recPicked().filter(id => id !== String(c.recT)).concat([String(c.recT)]); return handOpen("recs", ids, "녹음 " + ids.length + " 개", text) }
   if (c.target) {
     const ts = find(c.target);                                     // 4 일하는 중 끼어들기: 대기열에 / 멈추고 먼저
     if (ts && ts.state === "working" && !ts.req && !matchNo(text)) { stack.push({ v: "lst", k: "cut", sid: ts.id, text, sel: 0 }); tick(); draw(); return }
@@ -2696,7 +2755,7 @@ function waitList() {
   all().filter(s => s.state === "stalled" && !acked.has(qkey(s))).forEach(s => out.push({ key: s.id, tab: T("claude"), t: s.title, go: () => openSession(s.id) }));
   if (FEAT) drafts().forEach(d => out.push({ key: "#draft:" + d.id, tab: T(DRAFT_APP[d.src]), t: "보낼 준비 · " + d.room, go: () => stack.push({ v: "draft", id: d.id, sel: 0 }) }));
   inboxAll().filter(r => r.card.new).forEach(r => out.push({ key: "rec:" + r.card.id, tab: T(r.card.kind), t: r.card.kind + " · " + (r.card.room || r.card.who || ""), go: () => openRec(r.card.id) }));
-  recs().filter(r => !r.card.inbox && r.card.status === "ready" && !seen.has(r.card.id)).forEach(r => out.push({ key: "rec:" + r.card.id, tab: T("rec"), t: r.card.title || r.card.who || "녹음", go: () => openRec(r.card.id) }));
+  recs().filter(r => !r.card.inbox && r.card.status === "ready" && !seen.has(r.card.id)).forEach(r => out.push({ key: "rec:" + r.card.id, tab: T("rec"), t: recName(r.card), go: () => openRec(r.card.id) }));
   const u = new Set(); return out.filter(x => x.tab >= 0 && !u.has(x.key) && u.add(x.key));
 }
 function jumpNext() {
@@ -2712,7 +2771,7 @@ async function poll() {
     if (DEMO) d = data || demoData();
     else { const on = !sleeping && !document.body.classList.contains("dim") && document.visibilityState === "visible" ? 1 : 0;
            const r = await fetch("/api/state?dev=1&on=" + on + "&idle=" + Math.round((Date.now() - lastInput) / 1000), { cache: "no-store" }); if (!r.ok) throw 0; d = await r.json() }
-    lastOk = Date.now(); trackSess(d); obTrack(d);
+    lastOk = Date.now(); trackSess(d); obTrack(d); linkOk(true); msgTrack(d);
     let rung = null;                                  // 종 (1.4.23): 뇌의 rang.at 이 커지면 울림 (처음 본 값 = 기준)
     if (!DEMO) { const ra = d.rang && +d.rang.at || 0;
       if (rangAt == null) rangAt = ra;
@@ -2729,7 +2788,7 @@ async function poll() {
     if (!prev) lastChange = Date.now();
     prev = d; data = d; usageAlert(); remindTick(); if (OUTQ.list.length && !DEMO) outqFlush(); if (cur().v !== "voice") draw(); else leds();
     if (cur().v === "read" && (poll.n = (poll.n || 0) + 1) % 2 === 0) fetchFeed(cur().id);
-  } catch (e) { if (data && cur().v !== "voice") draw() }
+  } catch (e) { linkOk(false); if (data && cur().v !== "voice") draw() }
   document.body.classList.toggle("dim", S.dimMin > 0 && Date.now() - Math.max(lastInput, lastChange) > S.dimMin * 60 * 1000);
 }
 function wakeScreen() { sleeping = false; lastInput = Date.now(); document.body.classList.remove("dim") }
@@ -3118,3 +3177,289 @@ async function ptKey(c, key) {
   } catch (e) { edge(); c.err = "뇌에 못 붙었어요" }
   if (cur() === c) draw();
 }
+// ── 1.6 텔레 · 메일 (받은 말) · 보낼 준비 (답장) · 세션에 넘기기 · 연결 표시 ──
+// 넘기기 = 고르기 → 세션 고르기 → L1 한마디 (안 해도 됨) → 「넘기기」 0.7 초 길게. 받은 말 · 녹음 · 사진 모두 같은 화면 (handOpen)
+function msgOn() { const m = data && data.msgs; return m && Array.isArray(m.on) ? m.on.filter(x => MSGT[x]) : [] }
+function msgNew(k) { const m = data && data.msgs; return m && m.new ? Math.max(0, +m.new[k] || 0) : 0 }
+function srcName(k) { return MSGT[k] ? MSGT[k].n : String(k || "") }
+function draftsOf(src, sid) { const L = data && Array.isArray(data.drafts) ? data.drafts : []; return L.filter(d => d && d.id && (!src || d.src === src) && (!sid || d.sid === sid)) }
+function msgHere() { return stack.length === 1 && cur().v === "home" && !!MSGT[tabNow().k] }
+function xHere(c) { return c.v === "msg" || c.v === "hand" || c.v === "dsend" }
+function line1(t) { return String(t || "").split("\n").map(x => x.trim()).find(Boolean) || "" }
+function atText(t) {
+  const d = new Date(+t > 1e12 ? +t : +t * 1000); if (!+t || isNaN(d)) return "";
+  const p = n => String(n).padStart(2, "0"), n = new Date();
+  return d.toDateString() === n.toDateString() ? p(d.getHours()) + ":" + p(d.getMinutes()) : (d.getMonth() + 1) + "/" + d.getDate();
+}
+function sessState(s) { return !s ? "" : s.state === "question" ? "물음" : s.state === "working" ? "일하는 중" : s.state === "stalled" ? "멈춤" : s.state === "done" ? "끝남" : "" }
+// 받은 말 목록: 뇌 msgs.v 가 바뀌면 다시 받음 (없는 뇌 = 404 → 한 줄 안내)
+async function msgLoad(k, force) {
+  const v = data && data.msgs ? data.msgs.v : null;
+  if (MSG.busy[k] || (!force && MSG.list[k] && MSG.v[k] === v) || (!force && MSG.err[k] && MSG.v[k] === v)) return;
+  MSG.busy[k] = true; MSG.v[k] = v;
+  try {
+    const r = await fetch("/api/msgs?src=" + encodeURIComponent(k) + "&n=30", { cache: "no-store" });
+    if (r.status === 404) { MSG.err[k] = "이 뇌는 아직 받은 말을 못 줘요"; MSG.list[k] = MSG.list[k] || null }
+    else if (!r.ok) { MSG.err[k] = "못 불러왔어요 (" + r.status + ")" }
+    else { const L = await r.json(); MSG.list[k] = Array.isArray(L) ? L.filter(m => m && m.id) : []; MSG.err[k] = "" }
+  } catch (e) { MSG.err[k] = "뇌에 못 닿았어요"; MSG.v[k] = null }
+  MSG.busy[k] = false;
+  if ((msgHere() && tabNow().k === k) || (cur().v === "msg" && cur().k === k)) draw();
+}
+function msgFind(k, id) { return (MSG.list[k] || []).find(m => m.id === id) || null }
+function msgPicked(k) { return [...MSG.pick].filter(([, src]) => src === k).map(([id]) => id) }
+function msgPick(m) {
+  const st = msgHere() && tabNow().k === m.src ? msgSt(m.src) : null, had = msgPicked(m.src).length > 0;
+  msgPick1(m);
+  const has = msgPicked(m.src).length > 0; if (st && had !== has) st.sel = Math.max(0, st.sel + (has ? 1 : -1));   // 넘기기 줄이 생기거나 빠져도 고른 줄 그대로
+  draw();
+}
+function msgPick1(m) {
+  if (MSG.pick.has(m.id)) { MSG.pick.delete(m.id); tick(); toast("뺌") }
+  else { if (MSG.pick.size >= 20) { edge(); toast("20 개까지"); return } MSG.pick.set(m.id, m.src); tick(); toast("같이 넘기기 " + msgPicked(m.src).length + " 개") }
+}
+function msgOpen(k, m) {
+  stack.push({ v: "msg", k, id: m.id, sel: 0, scroll: 0 }); tick();
+  if (m.new) {
+    m.new = false; if (data && data.msgs && data.msgs.new && data.msgs.new[k] > 0) { data.msgs.new[k]--; MSG.sum = Math.max(0, (MSG.sum || 1) - 1) }
+    fetch("/api/msgs/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [m.id] }), signal: AbortSignal.timeout(10000) }).catch(() => {});
+  }
+  draw();
+}
+function msgRows(k) {
+  const L = MSG.list[k] || [], P = msgPicked(k), rows = [];
+  draftsOf(k).forEach(d => rows.push({ l: "보낼 준비 · " + String(d.to_label || ""), l2: line1(d.text), v: atText(d.at), cls: "dr", act: () => dOpen(d.id) }));
+  if (P.length) rows.push({ l: P.length + " 개 세션에 넘기기", v: "›", cls: "hand", act: () => handOpen("msgs", P, srcName(k) + " " + P.length + " 개"),
+                            hold: () => { P.forEach(id => MSG.pick.delete(id)); tick(); toast("고른 것 풀었어요"); draw() } });
+  L.forEach(m => { const pk = MSG.pick.has(m.id);
+    rows.push({ l: (pk ? "✓ " : "") + [m.chat, m.from].filter(Boolean).join(" · "), l2: (m.subject ? m.subject + " · " : "") + line1(m.text), v: atText(m.at),
+                cls: (m.new ? "new" : "") + (pk ? " pk" : ""), act: () => msgOpen(k, m), hold: () => msgPick(m) }) });
+  if (!L.length) rows.push({ l: MSG.err[k] || (MSG.busy[k] || !MSG.list[k] ? "불러오는 중…" : "받은 말 없음"), cls: "none" });
+  return rows;
+}
+function msgSt(k) { return (MSG.st = MSG.st || {})[k] || (MSG.st[k] = { sel: 0 }) }
+function msgsView(k, c, view, hint) {
+  msgLoad(k);
+  const st = msgSt(k), rows = msgRows(k), n = (MSG.list[k] || []).length;
+  xDraw(st, view, { title: srcName(k), sub: msgNew(k) ? "새 " + msgNew(k) : n ? n + " 건" : "", rows });
+  hint(["가운데", "열기"], ["길게", "고르기"], ["좌우", "앱"]);
+}
+function msgRoll(d) { const st = msgSt(tabNow().k), n = msgRows(tabNow().k).length, s2 = Math.max(0, Math.min(n - 1, st.sel + d)); if (s2 === st.sel) { edge(); return } st.sel = s2; tick(); draw() }
+function msgClick() { const k = tabNow().k, r = msgRows(k)[msgSt(k).sel]; if (r && r.act) r.act(); else edge() }
+function msgHold() { const k = tabNow().k, r = msgRows(k)[msgSt(k).sel]; if (r && r.hold) r.hold(); else edge() }
+// 한 화면 그리기 (받은 말 칸 · 받은 말 · 넘기기 · 보낼 준비): 머리 + (본문) + 줄. 줄 = {l, l2, v, cls, act, hold, hc:{ms, red, fn}}
+function xDraw(c, view, sp) {
+  const sh = el("div", "sh xsh");
+  if (sp.sub) sh.appendChild(el("div", "st done", sp.sub)); if (sp.title) sh.appendChild(el("div", "tt", sp.title));
+  (sp.info || []).forEach(([k, v]) => { const r = el("div", "xin"); if (k) r.appendChild(el("b", null, k)); r.appendChild(el("span", null, v)); sh.appendChild(r) });
+  if (sp.err) sh.appendChild(el("div", "xerr", sp.err));
+  view.appendChild(sh);
+  const rows = sp.rows || [], ops = el("div", "ops xops" + (sp.body != null ? " xbot" : ""));
+  c.sel = Math.max(0, Math.min(c.sel || 0, rows.length - 1));
+  rows.forEach((r, i) => {
+    const o = el("div", "op set xr " + (r.cls || "") + (i === c.sel ? " sel" : "") + (r.hc ? " hcr" + (r.hc.red ? " red" : "") : "")), a = el("div", "xa");
+    a.appendChild(el("span", "sl", r.l)); if (r.v) a.appendChild(el("span", "sv", r.v)); o.appendChild(a);
+    if (r.l2) o.appendChild(el("div", "x2", r.l2));
+    const h = XH.on; if (h && h.c === c && h.i === i) { const hb = el("div", "hvhb"); hb.style.animationDuration = h.ms + "ms"; hb.style.animationDelay = -(Date.now() - h.t0) + "ms"; o.appendChild(hb); o.classList.add("hc") }
+    if (r.hc) o.onpointerdown = e => { if (sleeping) return; e.preventDefault(); if (input()) return; c.sel = i; xhStart(true) };
+    else if (r.act || r.hold) {
+      let t = null, long = false;
+      o.onpointerdown = () => { if (sleeping || !r.hold) return; long = false; clearTimeout(t); t = setTimeout(() => { long = true; if (input()) return; c.sel = i; r.hold() }, 600);
+        const up = () => { clearTimeout(t); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true) }; addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true) };
+      o.onclick = () => { if (long) return; if (input()) return; c.sel = i; tick(); if (r.act) r.act(); else draw() };
+    }
+    ops.appendChild(o);
+  });
+  if (sp.body != null) {
+    view.appendChild(ops);
+    const bd = el("div", "xbody"), inn = el("div", "in", sp.body); bd.appendChild(inn); bd.style.top = sh.offsetHeight + "px"; bd.style.bottom = ops.offsetHeight + "px"; view.appendChild(bd);
+    c.scroll = Math.max(0, Math.min(c.scroll || 0, bd.scrollHeight - bd.clientHeight)); bd.scrollTop = c.scroll; c.room = bd.scrollHeight - bd.clientHeight;
+  } else { view.appendChild(ops); ops.style.top = sh.offsetHeight + "px"; keepSel(ops, ops.querySelector(".op.sel"), 6) }
+}
+function xSpec(c) {
+  if (c.v === "msg") {
+    const m = msgFind(c.k, c.id); if (!m) return { title: "받은 말", rows: [{ l: "목록에서 빠졌어요", act: () => { stack.pop(); tick(); draw() } }] };
+    const others = msgPicked(c.k).filter(id => id !== m.id), pk = MSG.pick.has(m.id), ids = others.concat([m.id]);
+    const info = [["", [m.chat, m.from].filter(Boolean).join(" · ") + " · " + atText(m.at)]];
+    if (m.subject) info.push(["제목 ", m.subject]);
+    if ((m.files || []).length) info.push(["첨부 ", m.files.map(f => f.name).join(", ")]);
+    return { sub: srcName(c.k), title: "", info, body: String(m.text || ""), rows: [
+      { l: "세션에 넘기기" + (others.length ? " · 고른 것 " + ids.length + " 개" : ""), v: "›", act: () => handOpen("msgs", ids, srcName(c.k) + " " + ids.length + " 개") },
+      { l: pk ? "☑ 같이 넘기기에 넣음" : "☐ 같이 넘기기에 넣기", cls: "sub", act: () => msgPick(m) }] };
+  }
+  if (c.v === "hand") {
+    if (c.busy) return { sub: c.label, title: "넘기는 중", rows: [{ l: c.busy, cls: "none" }] };
+    if (c.step === "go") {
+      const s = find(c.sid);
+      return { sub: c.label, title: "넘기기", info: [["세션 ", s ? s.title : "(목록에서 빠짐)"], ["한마디 ", c.note || "L1 = 한마디 붙이기 (안 해도 됨)"]], rows: [
+        { l: "넘기기", v: "길게", cls: "go", hc: { ms: HC_MS, fn: () => handGo(c) } }]
+        .concat(c.note ? [{ l: "한마디 지우기", cls: "sub", act: () => { c.note = ""; tick(); draw() } }] : [],
+                [{ l: "세션 다시 고르기", cls: "sub", act: () => { c.step = "sess"; c.sel = Math.max(0, handSess().findIndex(x => x.id === c.sid)); tick(); draw() } }]) };
+    }
+    const L = handSess();
+    return { sub: c.label, title: "어느 세션에 넘길까", info: c.note ? [["한마디 ", c.note]] : [],
+             rows: L.length ? L.map(s => ({ l: s.title, v: sessState(s), act: () => { c.sid = s.id; c.step = "go"; c.sel = 0; tick(); draw() } })) : [{ l: "세션 없음", cls: "none" }] };
+  }
+  if (c.v === "dsend") {
+    const d = draftsOf().find(x => x.id === c.id);
+    if (!d) return { title: "보낼 준비", rows: [{ l: "이미 처리됐어요", act: () => { stack.pop(); tick(); draw() } }] };
+    const s = find(d.sid), info = [["받는 사람 ", String(d.to_label || "")]]; if (d.subject) info.push(["제목 ", d.subject]);
+    return { sub: srcName(d.src) + (s ? " · " + s.title : ""), title: "보낼 준비", info, err: c.err, body: String(d.text || ""),
+             rows: c.busy ? [{ l: c.busy, cls: "none" }] : [
+               { l: "보내기", v: "1.5초 길게", hc: { ms: HC_RED_MS, red: true, fn: () => dSend(c, d) } },
+               { l: "버리기", v: "길게", cls: "sub", hc: { ms: HC_MS, fn: () => dDrop(c, d) } }] };
+  }
+  return { rows: [] };
+}
+function xView(c, view, hint) {
+  xDraw(c, view, xSpec(c));
+  if (c.v === "hand") { if (c.step === "go") hint(["길게", "넘기기"], ["음성", "한마디"], ["Esc", "세션"]); else hint(["가운데", "세션"], ["음성", "한마디"], ["Esc", "취소"]) }
+  else if (c.v === "dsend") hint(["길게", "1.5초 = 보내기"], ["Esc", "뒤로"]);
+  else hint(["가운데", "정함"], ["길게", "고르기"], ["Esc", "뒤로"]);
+}
+function msgDraw(c, view, hint) { msgLoad(c.k); xView(c, view, hint) }
+function handDraw(c, view, hint) { xView(c, view, hint) }
+function dsDraw(c, view, hint) { xView(c, view, hint) }
+function xRoll(c, d) {
+  const n = (xSpec(c).rows || []).length;
+  if (c.room > 0) {                                    // 본문이 길면: 아래 = 본문 먼저 내림 · 위 = 줄 먼저 올림
+    if (d > 0 && (c.scroll || 0) < c.room) { c.scroll = Math.min(c.room, (c.scroll || 0) + 90); tick(); draw(); return }
+    if (d < 0 && (c.sel || 0) === 0 && (c.scroll || 0) > 0) { c.scroll = Math.max(0, c.scroll - 90); tick(); draw(); return }
+  }
+  const s2 = Math.max(0, Math.min(n - 1, (c.sel || 0) + d)); if (s2 === (c.sel || 0)) { edge(); return } c.sel = s2; tick(); draw();
+}
+function xClick(c) {
+  const r = (xSpec(c).rows || [])[c.sel || 0]; if (!r) { edge(); return }
+  if (r.hc) { edge(); toast(r.hc.red ? "1.5초 눌러야 해요" : "길게 눌러야 해요"); return }
+  if (r.act) r.act(); else edge();
+}
+// 길게 눌러 확정 (세션 칸 밖): 0.7 초 · 빨강 1.5 초, 막대는 세션 칸과 같은 모양
+function xhStart(touch) {
+  const c = cur(); if (sleeping || game || XH.on || !xHere(c)) return false;
+  const r = (xSpec(c).rows || [])[c.sel || 0]; if (!r || !r.hc) return false;
+  XH.on = { c, i: c.sel || 0, l: r.l, t0: Date.now(), ms: r.hc.ms, red: !!r.hc.red, tm: setTimeout(xhDone, r.hc.ms) };
+  if (touch) { const up = () => { removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); hcEnd() }; addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true) }
+  toastT = null; hap("tick"); draw(); return true;
+}
+function xhEnd() { const h = XH.on; if (!h) return false; clearTimeout(h.tm); XH.on = null; edge(); toast(h.red ? "1.5초 눌러야 해요" : "길게 눌러야 해요"); draw(); return true }
+function xhDone() {
+  const h = XH.on; XH.on = null; if (!h || cur() !== h.c) { draw(); return }
+  const r = (xSpec(h.c).rows || [])[h.i]; if (!r || !r.hc || r.l !== h.l) { edge(); toast("화면이 바뀌었어요"); draw(); return }
+  hap("confirm", 1, "hold"); r.hc.fn();
+}
+// 넘기기 화면 (받은 말 · 녹음 · 사진 공통)
+function handSess() { const A = all(); return A.filter(s => s.state !== "done").concat(A.filter(s => s.state === "done")) }
+function handOpen(kind, ids, label, note) {
+  ids = [...new Set(ids)].slice(0, 20); if (!ids.length) { edge(); toast("고른 것 없음"); return }
+  const L = handSess(), here = stack.map(x => x.v === "read" ? x.id : null).filter(Boolean).pop() || (MUSE.here() ? tabNow().sid : null);
+  stack.push({ v: "hand", kind, ids, label: label || ids.length + " 개", note: note || "", step: "sess", sid: null, sel: Math.max(0, L.findIndex(s => s.id === here)) });
+  tick(); draw();
+}
+function handGo(c) {
+  const s = find(c.sid); if (!s) { edge(); toast("세션이 목록에서 빠짐"); c.step = "sess"; draw(); return }
+  if (c.kind === "gal") { galHand(c, s); return }
+  const ids = c.ids.slice(), kind = c.kind, body = { ids, sid: s.id }; if (c.note) body.text = c.note;
+  const path = kind === "msgs" ? "/api/msgs/hand" : "/api/recs/hand";
+  const done = () => { if (kind === "msgs") ids.forEach(id => MSG.pick.delete(id)); else ids.forEach(id => RPICK.delete(id)); draw() };
+  stack = [stack[0]];
+  queueSend({ hand: { path, body, done }, sid: s.id, stay: true, now: true, msg: "넘김 · " + s.title });
+}
+// 사진: 먼저 뇌에 저장만 (/api/photo, sid 없음 → id) → /api/gal/hand. 옛 뇌 (sid 없으면 400) = 한 장씩 그 세션에
+async function galHand(c, s) {
+  const P = c.ids.map(galFind).filter(Boolean); if (!P.length) { edge(); toast("사진이 없어요"); return }
+  c.busy = "사진 올리는 중 0/" + P.length; draw();
+  try {
+    for (let i = 0; i < P.length; i++) {
+      const ph = P[i]; c.busy = "사진 올리는 중 " + (i + 1) + "/" + P.length; if (cur() === c) draw();
+      if (ph.bid) continue;
+      const r = await fetch("/api/photo", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: ph.blob, signal: AbortSignal.timeout(30000) });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 400 && i === 0 && !j.id) return galHandOld(c, s, P);
+      if (!r.ok || !j.ok || !j.id) throw new Error(j.error || "못 올렸어요");
+      ph.bid = String(j.id); galStore(ph);
+    }
+  } catch (e) { c.busy = ""; edge(); toast(photoErr(e)); draw(); return }
+  c.busy = "";
+  const body = { ids: P.map(ph => ph.bid), sid: s.id }; if (c.note) body.text = c.note;
+  stack = [stack[0]]; galView(); const g = cur(); if (g.v === "gal") g.multi = null;
+  queueSend({ hand: { path: "/api/gal/hand", body, done: () => P.forEach(ph => markSent(ph, s.title)) }, sid: s.id, stay: true, now: true, msg: "넘김 · 사진 " + P.length + " 장 → " + s.title });
+}
+async function galHandOld(c, s, P) {
+  try {
+    for (let i = 0; i < P.length; i++) {
+      c.busy = "사진 보내는 중 " + (i + 1) + "/" + P.length; if (cur() === c) draw();
+      await photoPost("sid=" + encodeURIComponent(s.id) + (i === 0 && c.note ? "&note=" + encodeURIComponent(c.note) : ""), P[i].blob); markSent(P[i], s.title);
+    }
+  } catch (e) { c.busy = ""; edge(); toast(photoErr(e)); draw(); return }
+  c.busy = ""; stack = [stack[0]]; galView(); const g = cur(); if (g.v === "gal") g.multi = null;
+  beep([880, 1175], 0.06, 0.14); hap("tick"); toast("넘김 · 사진 " + P.length + " 장 → " + s.title); setTimeout(poll, 300);
+}
+// 녹음 고르기 (같이 넘기기)
+function recPicked() { return [...RPICK].filter(id => { const c = findRec(id); return c && c.status === "ready" }) }
+function recPick(id) { id = String(id); if (RPICK.has(id)) { RPICK.delete(id); tick(); toast("뺌") } else { RPICK.add(id); tick(); toast("같이 넘기기 " + recPicked().length + " 개") } draw() }
+// 보낼 준비 (답장): 보내기 = 1.5 초 빨간 막대 · 버리기 = 0.7 초. 실패 = 한 줄
+function dOpen(id) { stack.push({ v: "dsend", id, sel: 0, err: "", scroll: 0 }); tick(); draw() }
+const DS_ERR = { 403: "여기선 못 보내요", 404: "없는 답장이에요", 409: "연결이 꺼졌거나 보내는 중", 502: "보내기 실패" };
+function recName(c) { return c.title || c.who || [kTime(c.at, "메일"), c.dur ? mmss(c.dur) : ""].filter(Boolean).join(" · ") || c.kind || "녹음" }
+function dGone(id) { if (data && Array.isArray(data.drafts)) data.drafts = data.drafts.filter(x => x.id !== id) }
+async function dPost(path, b) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b), signal: AbortSignal.timeout(20000) });
+  const j = await r.json().catch(() => ({})); return { st: r.status, j };
+}
+async function dSend(c, d) {
+  if (c.busy) return; c.busy = "보내는 중…"; c.err = ""; draw();
+  const body = { id: d.id, cid: newId() };
+  try {
+    const { st, j } = await dPost("/api/drafts/send", body);
+    c.busy = "";
+    if (j.ok) { dGone(d.id); beep([880, 1175], 0.06, 0.14); hap("tick"); if (cur() === c) stack.pop(); toast("보냄 · " + String(d.to_label || "")); setTimeout(poll, 300); draw(); return }
+    c.err = String(j.error || DS_ERR[st] || "못 보냈어요 (" + st + ")"); edge();
+  } catch (e) { c.busy = ""; c.err = "뇌에 못 닿았어요 · 다시 길게"; edge() }
+  draw();
+}
+async function dDrop(c, d) {
+  if (c.busy) return; c.busy = "버리는 중…"; c.err = ""; draw();
+  try {
+    const { st, j } = await dPost("/api/drafts/drop", { id: d.id }); c.busy = "";
+    if (j.ok) { dGone(d.id); tick(); if (cur() === c) stack.pop(); toast("버림"); setTimeout(poll, 300); draw(); return }
+    c.err = st === 404 && !j.error ? "이 뇌는 답장이 없어요" : String(j.error || "못 버렸어요 (" + st + ")"); edge();
+  } catch (e) { c.busy = ""; c.err = "뇌에 못 닿았어요"; edge() }
+  draw();
+}
+// poll 마다: 새 받은 말 = 진동 한 번 (여러 개라도) · 새 보낼 준비 = 그 세션 채널 진동
+function msgTrack(d) {
+  if (DEMO) return;
+  const m = d.msgs, on = m && Array.isArray(m.on) ? m.on.filter(x => MSGT[x]) : [];
+  const sum = on.reduce((a, k) => a + Math.max(0, +(m.new && m.new[k]) || 0), 0);
+  if (MSG.sum != null && sum > MSG.sum && S.alerts !== "off") {
+    const ks = on.filter(k => (+(m.new && m.new[k]) || 0) > 0).map(srcName).join(" · ");
+    if (!quiet(null, ks, "새 말")) { hap("double", 1, "msg"); beep([660, 990], 0.07, 0.14); wakeScreen(); toast("새 말 · " + ks) }
+  }
+  MSG.sum = sum;
+  if (m && m.v !== MSG.mv) { MSG.mv = m.v; on.forEach(k => { if (MSG.v[k] !== m.v && !MSG.busy[k] && (msgHere() && tabNow().k === k || (cur().v === "msg" && cur().k === k))) setTimeout(() => msgLoad(k), 0) }) }
+  const L = Array.isArray(d.drafts) ? d.drafts.filter(x => x && x.id) : [];
+  if (DRS.ids) {
+    const nw = L.filter(x => !DRS.ids.has(x.id));
+    if (nw.length && S.alerts !== "off") { const x = nw[0], s = (d.sessions || []).find(y => y.id === x.sid);
+      if (!quiet(x.sid, s ? s.title : "보낼 준비", "보낼 준비")) { chHap(s, "ask", "draft"); wakeScreen(); toast("보낼 준비 · " + srcName(x.src) + " · " + String(x.to_label || "")) } }
+  }
+  DRS.ids = new Set(L.map(x => x.id));
+  [...MSG.pick.keys()].forEach(id => { if (!on.includes(MSG.pick.get(id))) MSG.pick.delete(id) });
+}
+// 상태줄: 뇌 연결 (붙음 · 다시 붙는 중 · 끊김) · 와이파이 · 배터리. 10 초 넘게 끊기면 link_lost 한 번 · 다시 붙으면 link_back 톡
+function brainLink() { if (LINK.ok) return "on"; return lastOk && Date.now() - lastOk >= 10000 ? "off" : "retry" }
+function brainT(st) { return st === "on" ? "뇌 붙음" : st === "off" ? "뇌 끊김" : "다시 붙는 중" }
+function linkOk(ok) {
+  if (DEMO) return;
+  if (ok) { if (LINK.lost) { LINK.lost = false; hap("link_back", 1, "link"); toast("뇌 다시 붙음") } LINK.ok = true }
+  else LINK.ok = false;
+}
+setInterval(() => {
+  if (DEMO || LINK.ok || LINK.lost || !lastOk || Date.now() - lastOk < 10000) return;
+  LINK.lost = true; hap("link_lost", 1, "link"); if (cur().v !== "voice") draw();
+}, 1000);
+addEventListener("online", () => draw()); addEventListener("offline", () => draw());
+if (!DEMO && navigator.getBattery) navigator.getBattery().then(b => {
+  const upd = () => { LINK.bat = true; LINK.chg = !!b.charging; batSet(b.level * 100, false) };
+  upd(); b.addEventListener("levelchange", upd); b.addEventListener("chargingchange", upd);
+}).catch(() => {});

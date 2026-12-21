@@ -31,14 +31,16 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `agents/runner.py` | 화면 없는 AI 도구를 차례마다 한 번씩 부르는 공통 일꾼 |
 | `agents/pc_hook.py` | PC 클로드 앱에 열린 세션에 기기 말 넣기 (세션 갈라짐 막기) |
 | `outbox.py` | 보낸 말 대기열 · 수신 확인 (queued · sent · got) · cid 두 번 막기 (1.5.0, 메모리) |
+| `msgs.py` | 받은 말 (1.6.0): 텔레 · 메일에서 온 말 최근 200 개 · 고른 세션에 넘기기 · 답장 준비 (drafts) · 기기에서 보내기 |
+| `tg.py` · `mail.py` | 받은 말 연결: 텔레 사용자 계정 (telethon) · 메일 (imaplib · smtplib). 비밀 = 자료 폴더 `tg.json` · `tg.session` · `mail.json` |
 | `agents/echo.py` | 시험용 AI (구독 안 씀) |
 | `gate.py` | 기기 문: https (자체 인증서) + 기기 토큰 |
 | `pair.py` | 기기 짝: 기기별 토큰 · QR · USB 굽기 파일 |
 | `local.py` · `webapp.py` | PC 안 문 · 웹앱 (127.0.0.1 에서만) |
-| `permit.py` · `permit_mcp.py` | 클로드 허락을 기기에 묻기 |
+| `permit.py` · `permit_mcp.py` | 클로드 허락을 기기에 묻기 · 1.6.0 도구 `reply_draft` (받은 말 답장을 맡김, 보내기는 기기에서) |
 | `appask.py` · `appask.ps1` | PC 클로드 데스크톱 앱의 객관식을 기기에서 답하기 (UI Automation, 윈도우만) |
 | `viewer.py` | 답 속 PDF · HTML · 그림 → 쪽 JPEG |
-| `devapps.py` · `stt.py` | 가상 기기 앱 (말하기 · 사진 · 녹음 · 게임 세이브) · 받아쓰기 (제미나이 API) |
+| `devapps.py` · `stt.py` | 가상 기기 앱 (말하기 · 사진 · 녹음 · 게임 세이브) · 받아쓰기 (제미나이 API) = 말하기 (`/api/voice`) · 녹음 중 실시간 자막만. 녹음이 끝난 뒤 받아쓰기 · 요약은 1.6.0 에서 뺌 (소리 파일 경로를 세션에 넘기면 세션이 함) |
 | `devfw.py` | 기기 펌웨어 새 판 나눠 주기 · 고장 기록 받기 |
 | `webpush.py` | 폰 알림 (웹 푸시) |
 | `update.py` | `hermes update`: 깃허브 태그로 바꾸기 + 펌웨어 받기 |
@@ -67,10 +69,19 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `POST /api/voice` · `/api/photo` · `/api/meet/start` · `chunk` · `stop` · `GET /api/meet/live?id=&n=` | 말하기 · 사진 · 회의 녹음 · 실시간 자막 (`devapps.py`) |
 | `GET /api/rec` · `POST /api/rec` · `GET /api/games*` | 녹음 카드 · 게임 롬 · 세이브 |
 | `GET /api/view?sid=&path=` · `GET /api/view/page` | 답 속 파일 열기 · 쪽 JPEG |
+| `GET /api/msgs?src=tg\|mail&n=` | 받은 말 (1.6.0) 최근 순 `[{id, src, chat, from, subject?, text (4000 자), at, new, files [{name, size}]}]`. `/api/state` 엔 `msgs {on, new {tg, mail}, v}` · `drafts [{id, src, to_label, subject?, text, sid, at}]` (붙인 연결만 `on`) |
+| `POST /api/msgs/seen` `{ids}` | 새 표시 끄기 |
+| `POST /api/msgs/hand` `{ids, sid, text?, cid?}` | 받은 말 (20 개까지) 을 세션에 넘김 = `/api/tell` 과 같은 길 (how · cid). 첨부는 이때 자료 폴더 `inbox_files\` 에 받아 경로를 넣음. 글이 길면 전문은 파일로 |
+| `POST /api/drafts/send` `{id, cid?}` · `/api/drafts/drop` `{id}` | 클로드가 `reply_draft` 로 맡긴 답장 보내기 · 버리기. 텔레 = 그 방에 원 글 답장, 메일 = Re: · In-Reply-To. 보내기는 기기 문 · 가상 기기 화면만 (같은 PC · 옆 칸 `from: "panel"` = 403) |
+| `POST /api/recs/hand` `{ids, sid, text?, cid?}` | 녹음 (회의 녹음 카드 id) 을 세션에 「[녹음 · 시각 · 길이] wav 경로」 로 넘김 (1.6.0). 받아쓰기는 그 세션이 |
+| `POST /api/gal/hand` `{ids, sid, text?, cid?}` | 사진 여러 장 → 「[사진 N 장]」 + 경로들. id = `POST /api/photo` (sid 없이 = 저장만) 가 돌려준 `id` |
 | `GET /dev/fw/info?chip=` · `GET /dev/fw/bin?chip=&sha=&off=&n=` | 펌웨어 새 판 알림 · 조각 |
 | `POST /dev/crash?kind=&id=&chip=` | 고장 기록 올리기 |
 
 웹앱의 가상 기기도 같은 처리 (`api_get` · `api_post`) 를 부릅니다.
+
+받은 말 연결 (텔레 · 메일) 은 PC 웹앱 설정에서만 (`/api/web/tg_start` · `tg_code` · `tg_pw` · `tg_off` · `mail_set` · `mail_off`).
+`reply_draft` 는 뇌가 연 클로드 세션에 붙는 MCP 에 있습니다. PC 앱 세션에서 쓰려면 그 세션에 `python -m hermes.permit_mcp` 를 MCP 로 붙이면 자료 폴더 `local.key` · `config.json` 으로 뇌를 찾습니다 (세션 = 그 말을 넘긴 세션).
 
 ## 소스에서 돌리기 (윈도우)
 
