@@ -21,6 +21,14 @@ on_turn_end(sid) = 차례가 끝날 때마다 (정상 · 오류 · 시간 초과
   덧막이: 뇌 차례가 아닌데 기록이 20 초 안에 바뀌었거나 PC 차례가 열려 있으면 (PC 창에서 쓰는 중) 안 보냄.
   PC 앱 훅 (1.4.14): hook(sid, 말) 이 참이면 (그 세션이 PC 앱에 열려 Stop 훅이 기다림 → 관제탑이 깨워 넣음, pc_hook)
   claude -p 를 안 띄움 → 같은 세션이 두 갈래로 안 갈라짐. 첨부는 경로를 말 끝에 붙임.
+  1.5.0 (PC 앱 세션에 바로 넣기): 고른 세션에 말이 오면
+    ① 뇌가 그 세션을 돌리는 중 = 뇌 대기열 (self.pc, 차례 끝에 이어서)
+    ② 훅이 받음 (앱 세션 Stop 훅이 기다림) = 앱 세션에 바로 (via "app")
+    ③ PC 에서 일하는 중 (기록이 열림 · 20 초 안에 바뀜) 또는 앞 말이 기다림 = 뇌 outbox 대기열 (_appq, 취소 가능).
+       뒤 스레드 (_pump, 2 초마다) 가 그 세션 차례가 끝나 훅이 기다리면 모아서 한 번에 넣음
+    ④ 훅도 안 받고 PC 도 조용함 = PC 앱에 안 열린 세션 → 전처럼 claude -p --resume (이때만 따로 실행).
+    관제탑이 없는 PC 는 ② 가 늘 안 되니 ③ 은 PC 가 조용해진 뒤 ④ 로 넣음 (앱에 열려 있으면 갈라질 수 있음 = 전과 같음).
+  끼어들기 cut = 뇌가 돌리는 차례만 멈춤 (PC 앱 차례는 못 멈춤 → 오류). seen = 훅으로 넣은 말이 기록에 보이나 (수신 확인).
 계정 여럿 (1.2): 어댑터 하나 = 클로드 로그인 폴더 하나. key = "claude" (기본 계정) · "claude2" … (더한 계정).
   더한 계정 = claude_dir 를 줌 → 자식 claude 에 CLAUDE_CONFIG_DIR=<폴더> + 환경 토큰 (CLAUDE_CODE_OAUTH_TOKEN) 지움
   (안 지우면 환경 토큰이 폴더 로그인을 조용히 이김). 기본 계정 = 로그인 파일 (.credentials.json) 이 있으면 토큰 지움,
@@ -51,6 +59,8 @@ PICK_MAX = 20
 PC_BUSY_S = 20             # 뇌 차례가 아닌데 이 안에 기록이 바뀌었으면 = PC 에서 쓰는 중
 NO_DIR = "그 세션 폴더가 없어요"
 PC_BUSY = "PC 에서 쓰는 중이에요 · 잠시 뒤에"
+NO_CUT = "PC 앱에서 일하는 중이라 멈출 수 없어요"
+PUMP_S = 2                 # 뇌 대기열 (PC 앱 차례 끝 기다림) 보는 간격
 
 
 def find_exe(name, which=shutil.which):
@@ -99,6 +109,11 @@ class ClaudeCodeAgent(Agent):
         self._last_picked = []
         self._pc_end = {}                                        # sid -> 뇌 차례가 끝난 시각 (덧막이용)
         self.hook = hook                                         # PC 앱 세션에 훅으로 넣기 (pc_hook.tell) · None = 안 씀
+        self.on_msg = None                                       # (sid, mid, st, via) → 뇌 outbox (1.5.0)
+        self.runner.on_msg = self.pc.on_msg = self._note
+        self._appq = {}                                          # sid -> [[말, 첨부, mid]] PC 앱 차례 끝을 기다리는 말
+        self._qlk = threading.Lock()
+        self._pumping = False
 
     def claude_dir(self):
         return self._cdir or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -290,26 +305,131 @@ class ClaudeCodeAgent(Agent):
             return False
         return time.time() - d["mtime"] < PC_BUSY_S or d["state"] == "working"
 
-    def tell(self, sid, text, files=()):
-        if sid is None or sid not in self._picked():
-            return self.runner.tell(sid, text, files)
+    def _note(self, sid, mid, st, via=None):
+        if mid and self.on_msg:
+            try:
+                self.on_msg(sid, mid, st, via)
+            except Exception:
+                log.exception("outbox 알림 실패")
+
+    def _info(self, sid):
         p = claude_history.find(self.claude_dir(), sid)
-        if p is None:
-            return sid, "없는 세션이에요"
         try:
-            d = claude_history.info(p)
+            return claude_history.info(p) if p else None
         except OSError:
-            return sid, "없는 세션이에요"
-        if self.hook and not self.pc.busy(sid):               # PC 앱에서 기다리는 세션 = 앱 세션을 깨워 넣음 (안 갈라짐)
-            msg = clean_text(str(text or "")).strip() + "".join("\n첨부: %s" % f for f in files)
+            return None
+
+    def _deliver(self, sid, d, items):
+        """PC 세션에 말 넣기 → (넣었나, 오류). 넣었나 False = PC 에서 일하는 중이라 기다려야 함."""
+        if self.hook:                                        # PC 앱에서 기다리는 세션 = 앱 세션을 깨워 넣음 (안 갈라짐)
+            msg = "\n\n".join(clean_text(str(t or "")).strip() + "".join("\n첨부: %s" % f for f in fs) for t, fs, _ in items)
             if msg.strip() and self.hook(sid, msg.strip()):
-                return sid, None
+                for _, _, mid in items:
+                    self._note(sid, mid, "sent", "app")
+                return True, None
+        if d["state"] == "working" or self._pc_writing(sid, d):
+            return False, None
         if not d["cwd"] or not os.path.isdir(d["cwd"]):
-            return sid, NO_DIR
-        if not self.pc.busy(sid) and self._pc_writing(sid, d):
-            return sid, PC_BUSY
-        self.pc.add(sid, d["title"], native=sid, cwd=d["cwd"])   # 같은 세션에 이어서 (--resume sid)
-        return self.pc.tell(sid, text, files)
+            return True, NO_DIR
+        self.pc.add(sid, d["title"], native=sid, cwd=d["cwd"])   # 앱에 안 열린 세션 = 같은 세션에 이어서 (--resume sid)
+        err = None
+        for t, fs, mid in items:
+            err = self.pc.tell(sid, t, fs, mid)[1] or err
+        return True, err
+
+    def tell(self, sid, text, files=(), mid=None):
+        if sid is None or sid not in self._picked():
+            return self.runner.tell(sid, text, files, mid)
+        d = self._info(sid)
+        if d is None:
+            return sid, "없는 세션이에요"
+        if not clean_text(str(text or "")).strip():
+            return sid, "빈 말이에요"
+        if self.pc.busy(sid):                                # 뇌가 돌리는 중 = 뇌 대기열 (차례 끝에 이어서)
+            return self.pc.tell(sid, text, files, mid)
+        item = [str(text), [str(f) for f in files], mid]
+        with self._qlk:
+            waiting = bool(self._appq.get(sid))
+        if not waiting:
+            done, err = self._deliver(sid, d, [item])
+            if done:
+                return sid, err
+        with self._qlk:                                      # PC 에서 일하는 중 = 차례가 끝나면 넣음 (그새 취소 가능)
+            self._appq.setdefault(sid, []).append(item)
+            go, self._pumping = not self._pumping, True
+        self._note(sid, mid, "queued")
+        if go:
+            threading.Thread(target=self._pump, name="hermes-appq", daemon=True).start()
+        return sid, None
+
+    def _pump(self):
+        while True:
+            time.sleep(PUMP_S)
+            with self._qlk:
+                sids = [k for k, q in self._appq.items() if q]
+                if not sids:
+                    self._appq.clear()
+                    self._pumping = False
+                    return
+            for sid in sids:
+                try:
+                    self._pump_one(sid)
+                except Exception:
+                    log.exception("PC 세션 대기열 넣기 실패")
+
+    def _pump_one(self, sid):
+        with self._qlk:
+            items = self._appq.pop(sid, [])
+        if not items:
+            return
+        d = self._info(sid) if sid in self._picked() else None
+        if d is None:                                        # 목록에서 뺐거나 기록이 없어짐 = 버림
+            for _, _, mid in items:
+                self._note(sid, mid, "drop")
+            return
+        if self.pc.busy(sid):                                # 그새 뇌가 돌리기 시작 = 뇌 대기열로
+            for t, fs, mid in items:
+                self.pc.tell(sid, t, fs, mid)
+            return
+        done, err = self._deliver(sid, d, items)
+        if not done:
+            with self._qlk:                                  # 아직 일하는 중 = 그대로 (그새 온 말은 뒤에)
+                self._appq[sid] = items + self._appq.get(sid, [])
+        elif err:
+            log.warning("PC 세션 대기열 말을 못 넣었어요 %s: %s", sid[:8], err)
+            for _, _, mid in items:
+                self._note(sid, mid, "drop")
+
+    def unqueue(self, sid, mid):
+        """아직 안 들어간 말 빼기 → 뺐나."""
+        with self._qlk:
+            q = self._appq.get(sid) or []
+            for x in q:
+                if x[2] == mid:
+                    q.remove(x)
+                    return True
+        return self.pc.unqueue(sid, mid) or self.runner.unqueue(sid, mid)
+
+    def cut(self, sid, text, files=(), mid=None):
+        """끼어들기: 뇌가 돌리는 차례만 멈추고 이 말 먼저. PC 앱에서 일하는 중이면 NO_CUT."""
+        if sid is None or sid not in self._picked():
+            return self.runner.cut(sid, text, files, mid)
+        if self.pc.busy(sid):
+            return self.pc.cut(sid, text, files, mid)
+        d = self._info(sid)
+        if d is not None and d["state"] == "working":
+            return sid, NO_CUT
+        return self.tell(sid, text, files, mid)
+
+    def seen(self, sid, items):
+        """훅으로 넣은 말 [(mid, 원문, 넣은 시각)] 중 기록에 나타난 mid 들."""
+        p = claude_history.find(self.claude_dir(), sid) if sid in self._picked() else None
+        if p is None or not items:
+            return set()
+        try:
+            return claude_history.said(p, items)
+        except OSError:
+            return set()
 
     def stop(self, sid):
         if self.pc.busy(sid):

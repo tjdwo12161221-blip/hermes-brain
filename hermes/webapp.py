@@ -748,7 +748,8 @@ class Web:
                                full={r["id"]: f[r["id"]] for r in obj.get("sessions") or [] if r.get("id") in f})
             else:
                 d = self.body(h, dev=True)
-                code, obj = gate.api_post(self.brain, path, d)
+                where = "panel" if d.get("from") == "panel" else "device"   # 옆 칸 = 위험 명령 허락 안 됨 (1.5.0)
+                code, obj = gate.api_post(self.brain, path, d, where)
                 if path == "/api/answer":              # 기기 문은 같은 PC 답을 막음 → 웹 키가 있는 여기만 받고 남김
                     b = d.get("behavior")
                     log.info("%s에서 허락 답 %s → %d", VDEV, b if b in ("allow", "deny") else ("객관식" if d.get("answers") else "?"), code)

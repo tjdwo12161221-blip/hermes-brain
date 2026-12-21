@@ -140,3 +140,32 @@ def test_only_question_and_done_with_clean_text(tmp_path):
     assert p.line(q)["b"] == "질문 · 종류는? (질문 2 개)"
     perm = {"id": "claude:a", "state": "question", "req": {"kind": "perm", "tool": "Bash", "desc": "git push"}}
     assert p.line(perm)["b"] == "질문 · 허락 요청: git push"
+
+
+def test_open_question_rings_once_more_after_10_min(tmp_path):
+    # 1.5.0: 질문 · 허락이 10 분 넘게 열려 있으면 물음마다 한 번 더 (그 뒤론 안 보냄, 새 물음은 다시 셈)
+    p, sent, t = _push(tmp_path)
+    b = p.brain
+    p.add(_sub())
+    b.rows = [{"id": "claude:a", "title": "주문", "state": "working"}]
+    p.tick()
+    q = {"id": "claude:a", "title": "주문", "state": "question",
+         "req": {"id": "claude:a:x-1", "kind": "perm", "tool": "Bash", "desc": "git push"}}
+    b.rows = [q]
+    assert p.tick() == 1
+    t.now += 599
+    assert p.tick() == 0
+    t.now += 2
+    assert p.tick() == 1
+    assert p.events(b.rows) == [] and p.line(dict(q, _again=True))["b"] == "다시 · 질문 · 허락 요청: git push"
+    t.now += 3600
+    assert p.tick() == 0                                 # 물음 하나에 한 번만
+    b.rows = [dict(q, req=dict(q["req"], id="claude:a:x-2"))]
+    assert p.tick() == 1                                 # 새 물음 = 처음 알림
+    t.now += 601
+    assert p.tick() == 1                                 # 그 물음도 10 분 뒤 한 번 더
+    b.set = {"alerts": "off"}
+    b.rows = [dict(q, req=dict(q["req"], id="claude:a:x-3"))]
+    p.tick()
+    t.now += 601
+    assert p.tick() == 0                                 # 알림 끔이면 다시 알림도 없음

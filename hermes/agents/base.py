@@ -43,6 +43,10 @@ class Agent:
         """4 지금 차례 멈추기 → err (None = 됨)."""
         return "이 AI 는 멈추기를 못 해요"
 
+    # (선택, 1.5.0) tell(..., mid=) 를 받으면 뇌가 말마다 mid 를 줌 → on_msg(sid, mid, st, via) 로 알림 (뇌가 꽂음).
+    # unqueue(sid, mid) → 대기열에서 뺐나 · cut(sid, text, files, mid) → (sid, err) 끼어들기 · seen(sid, items) → 기록에 보인 mid.
+    # 없으면 뇌가 self.runner (runner.Runner) 로 대신함.
+
     def status(self) -> tuple:
         """5 → (STATUS 중 하나, 고치는 한 줄)."""
         return "missing", "설치 안 됨"

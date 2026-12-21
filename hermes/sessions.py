@@ -16,8 +16,13 @@ PC 앱 질문 (1.4, apps = appask.AppAsk): 기기에 올린 PC 세션이 데스�
 req (kind ask, id "<세션 id>:a-<6 자>") 로 띄움. 기기 답 → apps 가 앱 창 보기를 대신 누름 (앱 창은 그대로 떠 있음).
 끝나면 알림 (1.4.23, 종): set_bell 로 켠 세션 = 줄에 bell 참. 그 세션이 끝 (done) 으로 바뀌면 종을 끄고
 rang {"at", "id", "title", "text"} 을 새로 씀 (기기 = at 이 커지면 진동) + on_ring(줄) (폰 알림). 메모리에만 (뇌를 끄면 잊음).
+AI 무전기 (1.5.0): send = 말 보내기 · 끼어들기 (cut) → {ok, how (app · sent · queued), mid, error}, cid 로 두 번 안 넣음.
+  보낸 말 = outbox (outbox.py) → 세션 줄 outbox [{mid, text, at, st}] (있을 때만). outbox_cancel = 대기열에서 빼기.
+  세션 줄 ch = 1~4 채널 (고정 세션 = 기기 설정 pins 순서, 나머지 = id 해시). answer {again} = 되묻기 말.
+  허락 답은 where ("device" · "panel") 를 permits 에 넘김 (위험 명령 허락은 device 만).
 """
 import hashlib
+import inspect
 import json
 import logging
 import re
@@ -25,7 +30,9 @@ import threading
 import time
 
 from . import appask
-from .agents.runner import one_line
+from .agents.runner import Runner, one_line
+from .outbox import Outbox
+from . import permit
 from .permit import ask_qs
 
 log = logging.getLogger("hermes.sessions")
@@ -44,6 +51,9 @@ BELL_MAX = 20                                          # 종 켠 세션 수 상�
 RANG_N = 80                                            # 울림 글 글자 수
 HIDE_N = 200                                           # 기기가 「PC에서 답하기」 · 「끝」 으로 닫은 물음 id 기억 수
 SET_KEYS, SET_KEY_N, SET_VAL_B = 64, 40, 2048      # 기기 설정: 모두 합쳐 키 수 · 키 길이 · 값 하나 JSON 바이트
+CH_N = 4                                               # 진동 채널 수
+AGAIN = "질문을 잘 못 알아들었어요. 더 쉬운 말로, 예를 들어 다시 물어봐 주세요."
+SENT_IN = "이미 들어갔어요"
 
 
 def _thread(f):
@@ -67,14 +77,26 @@ class Brain:
         self._last_st = {}                             # 세션 id → 지난 목록의 상태 (종 울림 판단)
         self.rang = None                               # 마지막 울림 {"at", "id", "title", "text"}
         self.on_ring = None                            # 울릴 때 부름 (줄) → 폰 알림
+        self.outbox = Outbox(clock)                    # 보낸 말 · 수신 확인 · cid (1.5.0)
+        for a in agents:
+            self._hook_msg(a)
 
     def _hook(self, a):
         if self.permits and hasattr(a, "on_turn_end") and a.on_turn_end is None:
             a.on_turn_end = lambda local, k=a.key, p=self.permits: p.cancel("%s:%s" % (k, local))
 
+    def _hook_msg(self, a):
+        cb = lambda local, mid, st, via=None, k=a.key: self.outbox.mark("%s:%s" % (k, local), mid, st, via)
+        if hasattr(a, "on_msg"):
+            if a.on_msg is None:
+                a.on_msg = cb
+        elif isinstance(getattr(a, "runner", None), Runner) and a.runner.on_msg is None:
+            a.runner.on_msg = cb
+
     def add_agent(self, a):
         """돌던 중 어댑터 더하기 (웹앱 계정 더하기)."""
         self._hook(a)
+        self._hook_msg(a)
         with self._lk:
             self.agents = dict(self.agents, **{a.key: a})
 
@@ -164,8 +186,13 @@ class Brain:
                         nid = "%s:n-%s" % (r["id"], h.hexdigest()[:6])
                         if nid not in self._hidden:
                             r["req"] = {"id": nid, "kind": "next", "options": nxt}
+                    self._seen(a, r["id"], r["id"][len(key) + 1:])
+                    ob = self.outbox.rows(r["id"])
+                    if ob:
+                        r["outbox"] = ob
                     rows.append(r)
         rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
+        self._channels(rows)
         rows = rows[:MAX_ROWS]
         self._ring(rows)
         self.full = {r["id"]: full[r["id"]] for r in rows if r["id"] in full}
@@ -177,12 +204,35 @@ class Brain:
         allow_all = bool(self.permits and self.permits.auto and self.permits.auto())   # 기기가 「다 허용 중」 표시
         rang = self.rang
         sig = json.dumps([allow_all, rang and rang["at"]] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),
-                                         r.get("title"), r.get("acct"), r.get("bell")) for r in rows], ensure_ascii=False)
+                                         r.get("title"), r.get("acct"), r.get("bell"), r.get("ch"),
+                                         [(m["mid"], m["st"]) for m in r.get("outbox") or ()]) for r in rows], ensure_ascii=False)
         out = {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
                "allow_all": allow_all, "sessions": rows}
         if rang:
             out["rang"] = dict(rang)
         return out
+
+    def _seen(self, a, sid, local):
+        """훅으로 PC 앱에 넣은 말이 기록에 보이면 got (수신 확인)."""
+        items = self.outbox.waiting(sid)
+        if not items or not hasattr(a, "seen"):
+            return
+        try:
+            got = a.seen(local, items)
+        except Exception:
+            log.exception("수신 확인 실패 %s", sid)
+            return
+        for mid in got or ():
+            self.outbox.mark(sid, mid, "got")
+
+    def _channels(self, rows):
+        """세션 줄 ch = 1~4: 고정 세션 (기기 설정 pins) = 그 순서, 나머지 = id 해시 (세션마다 늘 같음)."""
+        pins = (self.cfg.get("device") or {}).get("pins")
+        pins = [p for p in pins if isinstance(p, str)] if isinstance(pins, list) else []
+        for r in rows:
+            sid = r["id"]
+            r["ch"] = (pins.index(sid) % CH_N + 1) if sid in pins else \
+                int(hashlib.sha1(sid.encode("utf-8")).hexdigest()[:8], 16) % CH_N + 1
 
     def _ring(self, rows):
         """종: 켠 세션이 끝으로 바뀌었으면 울림 (종 끔 · rang · on_ring), 아니면 줄에 bell 참."""
@@ -264,17 +314,75 @@ class Brain:
         return d
 
     def tell(self, sid, text, files=()):
+        """옛 모양 → (how, 오류). how = app · sent · queued · error."""
+        _, res = self.send(sid, text, files)
+        return (res["how"], None) if res["ok"] else ("error", res["error"])
+
+    def send(self, sid, text, files=(), cid=None, cut=False):
+        """말 보내기 · 끼어들기 (1.5.0) → (코드, {ok, how, mid, error[, dup]}). cid = 10 분 안 같은 cid 는 첫 결과 그대로."""
+        if cid is not None:
+            prev = self.outbox.claim(cid)
+            if prev is not None:
+                return 200, prev
+        res = {"ok": False, "how": "error", "mid": None, "error": "뇌 오류"}
+        try:
+            res = self._send(sid, text, files, cut)
+        finally:
+            if cid is not None:
+                self.outbox.done(cid, res)
+        return (200 if res["ok"] else 409), res
+
+    @staticmethod
+    def _takes_mid(f):
+        try:
+            return "mid" in inspect.signature(f).parameters
+        except (TypeError, ValueError):
+            return False
+
+    def _send(self, sid, text, files, cut):
+        def bad(e):
+            return {"ok": False, "how": "error", "mid": None, "error": e}
         a, local = self._split(sid)
         if not a:
-            return "error", "없는 세션이에요"
+            return bad("없는 세션이에요")
         st, fix = self.status(a.key)
         if st != "ready":
-            return "error", fix or st
-        busy = any(r.get("id") == local and r.get("state") == "working" for r in a.sessions())
-        _, err = a.tell(local, text, files)
+            return bad(fix or st)
+        if not str(text or "").strip():
+            return bad("빈 말이에요")
+        runner = getattr(a, "runner", None) if isinstance(getattr(a, "runner", None), Runner) else None
+        f = (getattr(a, "cut", None) or (runner.cut if runner else None)) if cut else a.tell
+        if f is None:
+            return bad("이 AI 는 끼어들기를 못 해요")
+        if self._takes_mid(f):
+            mid = self.outbox.new(sid, str(text).strip())
+            _, err = f(local, text, files, mid=mid)
+            if err:
+                self.outbox.mark(sid, mid, "drop")
+                return bad(err)
+            m = self.outbox.get(sid, mid) or {}
+            how = "queued" if m.get("st") == "queued" else "app" if m.get("via") == "app" else "sent"
+            return {"ok": True, "how": how, "mid": mid, "error": None}
+        busy = any(r.get("id") == local and r.get("state") == "working" for r in a.sessions())   # mid 모르는 어댑터 (덧붙이기)
+        _, err = f(local, text, files)
         if err:
-            return "error", err
-        return ("queued" if busy else "sent"), None
+            return bad(err)
+        return {"ok": True, "how": "queued" if busy else "sent", "mid": None, "error": None}
+
+    def outbox_cancel(self, sid, mid):
+        """아직 안 들어간 말 빼기 → (코드, {ok, error})."""
+        a, local = self._split(sid)
+        m = self.outbox.get(sid, mid) if a else None
+        if not m:
+            return 404, {"ok": False, "error": "없는 말이에요"}
+        if m["st"] != "queued":
+            return 409, {"ok": False, "error": SENT_IN}
+        runner = getattr(a, "runner", None)
+        f = getattr(a, "unqueue", None) or (runner.unqueue if isinstance(runner, Runner) else None)
+        if f is None or not f(local, mid):
+            return 409, {"ok": False, "error": SENT_IN}
+        self.outbox.mark(sid, mid, "drop")
+        return 200, {"ok": True, "error": None}
 
     def new(self, text, key=None):
         text = str(text or "").strip()
@@ -311,12 +419,17 @@ class Brain:
                 self._hidden.append(qid)
                 del self._hidden[:-HIDE_N]
 
-    def answer(self, body):
+    def answer(self, body, where="device"):
         """기기 답. 펌웨어 · 옛 PC 쪽 (tower) 모양도 받음: 다음 후보 = {"id", "text"}, 「PC에서 답하기」 · 「끝」 = {"id", "pc": true},
-        허락 · 객관식에 말로 답 = {"id", "text"}."""
+        허락 · 객관식에 말로 답 = {"id", "text"}. 되묻기 (1.5.0) = {"id", "again": true} → AGAIN 을 말로 답함 (물음 닫힘).
+        where = 답이 온 곳 ("device" · "panel" = 가상 기기 옆 칸) → 위험 명령 허락은 device 만."""
         qid = str(body.get("id") or "")
         sid, _, tail = qid.rpartition(":")               # 물음 id = "<세션 id>:<6 자>-<번호>"
         pc = bool(body.get("pc"))
+        if body.get("again") is True:                    # 되묻기: 보기 · 허락 대신 쉬운 말로 다시 물어 달라는 말
+            if tail.startswith("n-") or pc:
+                return 400, {"ok": False, "error": "되물을 질문이 아니에요"}
+            body = {"id": qid, "text": AGAIN}
         if tail.startswith("n-") or tail.startswith("a-"):
             if pc:                                       # 다음 후보 닫기 · PC 앱 질문은 PC 에서
                 self._hide(qid)
@@ -336,9 +449,9 @@ class Brain:
         if not self.permits or not sid or not self.permits.pending(sid):
             return 409, {"ok": False, "error": GONE}
         err = self.permits.answer(sid, body.get("behavior"), bool(body.get("always")), qid=qid, answers=body.get("answers"),
-                                  text=body.get("text"))
+                                  text=body.get("text"), where=where)
         if err:
-            return (409 if err == GONE else 400), {"ok": False, "error": err}
+            return (409 if err == GONE else 403 if err == permit.DANGER_DEV else 400), {"ok": False, "error": err}
         return 200, {"ok": True, "error": None}
 
     def settings(self):

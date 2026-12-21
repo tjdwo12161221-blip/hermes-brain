@@ -4,6 +4,7 @@
 1 차 주소: GET /api/settings · /api/state · /api/session
            POST /api/answer · /api/tell · /api/new · /api/stop · /api/settings · /api/bell (1.4.23 끝나면 알림)
            GET · POST /api/phrases (1.4.25 자주 쓰는 말) · POST /api/pc/key (1.4.25 발표 리모컨 다음 · 이전)
+1.5.0: POST /api/tell · /api/cut {sid, text, cid?} → {ok, how, mid, error[, dup]} · POST /api/outbox/cancel {sid, mid}
 1.4 주소: GET /api/view · /api/view/page (답 속 PDF · HTML · 그림 → 쪽 JPEG, viewer.py).
 3 차 주소: GET /dev/fw/info · /dev/fw/bin (펌웨어 새 판) · POST /dev/crash (고장 기록) — 관제탑 기기 입구와 같은 계약 (devfw.py).
 1.4.23: 기기 앱 길 = 가상 기기와 같은 devapps (brain.devapps) — /api/voice · /api/photo · /api/meet/* (자막 live 포함) ·
@@ -33,7 +34,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, devfw, pair, viewer
+from . import config, devfw, outbox, pair, viewer
 from .config import clean_text, write_atomic
 
 log = logging.getLogger("hermes.gate")
@@ -45,7 +46,8 @@ BUSY_MAX = 16                      # 동시에 처리하는 요청 수
 CONN_MAX = 32                      # 동시에 잡고 있는 연결 수 (넘치면 그 연결만 바로 닫음)
 IP_CONN_MAX = 8                    # 주소 하나가 동시에 잡는 연결 수 (인증 전에 한 주소가 다 채우지 못하게)
 API_GET = ("/api/settings", "/api/state", "/api/session", "/api/view", "/api/view/page", "/api/phrases")                         # 기기 약속 (웹앱 가상 기기도 같은 주소)
-API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings", "/api/bell", "/api/phrases", "/api/pc/key")
+API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings", "/api/bell", "/api/phrases", "/api/pc/key",
+            "/api/cut", "/api/outbox/cancel")
 BAD = 400, {"ok": False, "error": "요청 모양이 이상해요"}
 OOPS = 500, {"ok": False, "error": "뇌 오류"}
 
@@ -112,11 +114,22 @@ def api_get(brain, path, q):
     return 404, {}
 
 
-def api_post(brain, path, d):
-    """POST 하나 → (코드, JSON 값). d = load_body 결과. 같은 PC 허락 답 막기는 부르는 쪽이."""
-    if path == "/api/tell":
-        how, err = brain.tell(d.get("sid") or "", str(d.get("text") or ""))
-        return (409 if err else 200), {"ok": not err, "how": how, "error": err}
+def api_post(brain, path, d, where="device"):
+    """POST 하나 → (코드, JSON 값). d = load_body 결과. 같은 PC 허락 답 막기는 부르는 쪽이.
+    where = 허락 답이 온 곳 (기기 문 · 가상 기기 화면 = "device", 가상 기기 옆 칸 = "panel")."""
+    if path in ("/api/tell", "/api/cut"):
+        cid = d.get("cid")
+        if cid is not None and not outbox.ok_cid(cid):
+            raise ValueError("cid 모양")
+        if not hasattr(brain, "send"):                  # 옛 뇌 모양 (시험 · 덧붙이기)
+            how, err = brain.tell(d.get("sid") or "", str(d.get("text") or ""))
+            return (409 if err else 200), {"ok": not err, "how": how, "error": err}
+        return brain.send(d.get("sid") or "", str(d.get("text") or ""), cid=cid, cut=path == "/api/cut")
+    if path == "/api/outbox/cancel":
+        mid = d.get("mid")
+        if not outbox.ok_cid(mid) or not ok_id(d.get("sid")):
+            raise ValueError("mid 모양")
+        return brain.outbox_cancel(d["sid"], mid)
     if path == "/api/new":
         k = d.get("agent")                             # 옆 칸에서 고른 AI · 계정 (기기는 안 보냄 = 기본)
         err = brain.new(str(d.get("text") or ""), k if isinstance(k, str) and k else None)
@@ -125,7 +138,7 @@ def api_post(brain, path, d):
         err = brain.stop(d.get("id") or "")
         return (400 if err else 200), {"ok": not err, "error": err}
     if path == "/api/answer":
-        return brain.answer(d)
+        return brain.answer(d, where) if where != "device" else brain.answer(d)
     if path == "/api/settings":
         err = brain.set_settings(d)
         return (400 if err else 200), {"ok": not err, "error": err}

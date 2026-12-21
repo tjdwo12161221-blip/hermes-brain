@@ -12,11 +12,15 @@ sid = 뇌 전체 id (예 "claude:<uuid>"). 같은 세션의 물음은 하나씩 
   답 = {"id", "answers": {질문 글: 고른 보기 (여러 개면 ", " 로)}} → 허용 + updatedInput.answers (원래 질문 글로 되돌려).
 바뀔 내용 (1.4.23) = perm 물음의 what: [요약, "− 지운 줄", "+ 더한 줄", …] (Edit · MultiEdit · Write · NotebookEdit 만).
   permit_mcp 가 원본 입력으로 만들어 slim 결과의 "_what" 칸에 실어 보냄 (Write 는 지금 파일과 비교, 512 KB 까지).
+위험 명령 (1.5.0) = perm 물음에 danger: true · why: 위험 이유 한 줄 (원래 설명은 about). 표 = DANGER_* 한 곳.
+  「다 허용」 · 「항상 허용」 으로 안 넘어가고 기기에서 물음. 허락 (allow) 은 기기 문 · 가상 기기 화면에서만 (where="device"),
+  가상 기기 옆 칸 (where="panel") 은 거절만.
 """
 import difflib
 import itertools
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -42,6 +46,30 @@ SAID = "사용자가 기기에서 보기 대신 말로 답했어요: %s"
 SAY_N = 2000
 WHAT_N, WHAT_W = 7, 80                          # 바뀔 내용 = 요약 + 6 줄, 줄마다 80 자
 WHAT_FILE_MAX, WHAT_LINES_MAX = 512 * 1024, 5000 # Write 비교: 지금 파일 크기 · 줄 수 상한 (넘으면 줄 수만)
+DANGER_DEV = "위험한 명령은 기기에서만 허락할 수 있어요"
+GIT = r"\bgit\s+(?:(?:-[Cc]|--git-dir|--work-tree)\s+\S+\s+|-\S+\s+)*"   # git 앞 옵션 (-C 폴더 등)
+# 위험 명령 표 (1.5.0): 되돌리기 어려운 것만 (파일 하나 지우기 · 보통 git 은 안 잡음). (정규식, 이유)
+DANGER_SHELL = [(re.compile(x, re.I), why) for x, why in (
+    (r"(?:^|[\s;&|(])rm\s+(?:-\S+\s+)*-(?:[a-z]*r[a-z]*|-recursive)\b", "폴더째 지우기 (rm -r)"),
+    (r"(?:^|[\s;&|(])(?:del|erase)\b[^\n;&|]*\s/s\b", "하위 폴더까지 지우기 (del /s)"),
+    (r"(?:^|[\s;&|(])(?:rmdir|rd)\b[^\n;&|]*\s/s\b", "폴더째 지우기 (rmdir /s)"),
+    (r"\b(?:Remove-Item|ri|rm|rmdir|del|rd)\b[^\n;|]*\s-r(?:ecurse|ecurs|ecur|ecu|ec|e)?\b", "폴더째 지우기 (Remove-Item -Recurse)"),
+    (GIT + r"push\b", "원격 저장소에 올리기 (git push)"),
+    (GIT + r"reset\b[^\n;&|]*--hard\b", "고친 것 버리기 (git reset --hard)"),
+    (GIT + r"clean\b[^\n;&|]*\s-[a-z]*f", "추적 안 하는 파일 지우기 (git clean)"),
+    (GIT + r"(?:checkout|switch)\b[^\n;&|]*\s(?:-f|--force)\b", "고친 것 버리기 (git checkout -f)"),
+    (GIT + r"branch\b[^\n;&|]*\s(?-i:-D|--delete\s+--force)\b", "브랜치 지우기 (git branch -D)"),
+    (r"(?:^|[\s;&|(])format(?:\.com)?\s+[a-z]:", "디스크 포맷 (format)"),
+    (r"\b(?:Format-Volume|Clear-Disk|Initialize-Disk|diskpart|mkfs(?:\.\w+)?)\b", "디스크 포맷 · 지우기"),
+    (r"\b(?:Copy-Item|Move-Item|cpi|mi|copy|cp|move|mv)\b[^\n;|]*\s-Force\b", "강제 덮어쓰기 (-Force)"),
+    (r"(?:^|[\s;&|(])(?:cp|mv)\s+(?:-\S+\s+)*-[a-z]*f", "강제 덮어쓰기 (-f)"),
+    (r"(?:^|[\s;&|(])(?:copy|move|xcopy)\b[^\n;&|]*\s/y\b", "강제 덮어쓰기 (/y)"),
+    (r"\brobocopy\b[^\n;&|]*\s/(?:mir|purge)\b", "대상 폴더를 같게 지우며 복사 (robocopy /mir)"),
+)]
+DANGER_SHELL_TOOLS = ("Bash", "PowerShell")
+# MCP 도구 이름 (mcp__서버__도구) 의 도구 쪽 낱말 → 이유. 보내기 · 게시 · 지우기 · 공유
+DANGER_WORDS = {"send": "보내기", "reply": "보내기", "forward": "보내기", "post": "게시", "publish": "게시",
+                "share": "공유", "delete": "지우기", "trash": "지우기", "destroy": "지우기", "purge": "지우기", "wipe": "지우기"}
 FIELD = {"Bash": "command", "PowerShell": "command", "Edit": "file_path", "Write": "file_path",
          "MultiEdit": "file_path", "Read": "file_path", "NotebookEdit": "notebook_path", "WebFetch": "url"}
 
@@ -162,7 +190,36 @@ def slim(tool, inp):
     what = change_lines(tool, inp)
     if what:
         out["_what"] = what
+    bad, why = danger(tool, inp)
+    if bad:                                          # 원본으로 판단 (긴 명령은 보낼 때 가운데가 잘림)
+        out["_danger"] = why
     return out, cut
+
+
+def _words(name):
+    """도구 이름 → 낱말 (밑줄 · 빼기 · 낙타 글자에서 끊음, 작은 글자)."""
+    return [w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", name)]
+
+
+def danger(tool, inp):
+    """위험 명령인가 → (참 · 거짓, 이유 한 줄). 판단은 이 표 (DANGER_*) 하나."""
+    tool = str(tool or "")
+    pre = inp.get("_danger") if isinstance(inp, dict) else None
+    if isinstance(pre, str) and pre.strip():         # permit_mcp 가 원본 (자르기 전) 으로 판단해 실어 보냄
+        return True, one_line(clean_text(pre), WHY_N)
+    if tool in DANGER_SHELL_TOOLS:
+        cmd = inp.get("command") if isinstance(inp, dict) else None
+        if isinstance(cmd, str):
+            for rx, why in DANGER_SHELL:
+                if rx.search(cmd):
+                    return True, why
+        return False, ""
+    if tool.startswith("mcp__"):
+        name = tool.rsplit("__", 1)[-1]
+        for w in _words(name):
+            if w in DANGER_WORDS:
+                return True, "%s 도구 (%s)" % (DANGER_WORDS[w], one_line(name, 30))
+    return False, ""
 
 
 def make_req(qid, tool, inp, cut=False):
@@ -181,6 +238,9 @@ def make_req(qid, tool, inp, cut=False):
     req = {"id": qid, "kind": "perm", "tool": name, "desc": v,
            "why": one_line(clean_text(why), WHY_N) if isinstance(why, str) else "",
            "always": "" if cut or tool in NO_ALWAYS else name, "pc": False}
+    bad, why2 = danger(tool, inp)
+    if bad:                                          # 위험 = 이유를 why 에, 원래 설명은 about · 「항상」 단추 없음
+        req.update(danger=True, why=why2, about=req["why"], always="")
     what = inp.get("_what")
     if isinstance(what, list):
         what = [one_line(clean_text(x), WHAT_W) for x in what[:WHAT_N] if isinstance(x, str)]
@@ -222,7 +282,8 @@ class Permits:
         tool = str(tool or "")
         inp = inp if isinstance(inp, dict) else {}
         allow = {"behavior": "allow", "updatedInput": inp}
-        if self.auto is not None and self.auto() and tool != ASK_TOOL:   # 객관식은 「다 허용」 이어도 물음
+        bad = danger(tool, inp)[0]
+        if self.auto is not None and self.auto() and tool != ASK_TOOL and not bad:   # 객관식 · 위험 명령은 「다 허용」 이어도 물음
             log.info("다 허용으로 통과 %s", one_line(clean_text(tool), TOOL_N))
             return allow
         with self._cv:
@@ -230,7 +291,7 @@ class Permits:
             while True:                              # 앞 물음이 끝날 때까지 남은 시간만큼만 줄 섬
                 if self._gen[sid] != gen:
                     return {"behavior": "deny", "message": ENDED}
-                if tool in self._always.get(sid, ()):          # 앞 물음에서 「항상 허용」 됐을 수 있음
+                if tool in self._always.get(sid, ()) and not bad:   # 앞 물음에서 「항상 허용」 됐을 수 있음
                     return allow
                 left = end - self.clock()
                 if left <= 0:
@@ -267,9 +328,10 @@ class Permits:
             q = self._open.get(sid)
             return dict(q["req"]) if q and q["res"] is None else None
 
-    def answer(self, sid, behavior, always=False, qid=None, answers=None, text=None):
+    def answer(self, sid, behavior, always=False, qid=None, answers=None, text=None, where="device"):
         """→ 오류 글 또는 None. qid 를 주면 그 물음일 때만 받음. 객관식은 answers (거절은 behavior deny).
-        text = 보기 · 허락 대신 말로 답함 (기기 음성 · 글) → 거절 + 그 말을 AI 에게."""
+        text = 보기 · 허락 대신 말로 답함 (기기 음성 · 글) → 거절 + 그 말을 AI 에게.
+        where = 답이 온 곳 ("device" = 기기 문 · 가상 기기 화면, "panel" = 가상 기기 옆 칸) → 위험 명령 허락은 device 만."""
         text = str(text or "").strip()[:SAY_N] if behavior is None and answers is None else ""
         with self._cv:
             q = self._open.get(sid)
@@ -288,6 +350,8 @@ class Permits:
                 return None
             if behavior not in ("allow", "deny"):
                 return BAD
+            if behavior == "allow" and q["req"].get("danger") and where != "device":
+                return DANGER_DEV
             q["res"] = behavior
             if behavior == "allow" and always and q["req"]["always"]:     # 단추가 없던 물음은 기억 안 함
                 self._always.setdefault(sid, set()).add(q["tool"])

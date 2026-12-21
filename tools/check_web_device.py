@@ -197,6 +197,16 @@ class Run:
         self.pg.keyboard.up(k)
 
 
+def nocid(b):
+    """1.5: tell · cut · 답 본문의 cid (기기가 만든 고유 글) · 옆 칸 답의 from 을 빼고 비교 (cid 가 없으면 그대로 둬서 틀리게)"""
+    b = dict(b)
+    if b.get("cid"):
+        b.pop("cid")
+    if b.get("from") == "panel":
+        b.pop("from")
+    return b
+
+
 def brain_asks(fx, key, state="question"):
     """가짜 뇌: 세션 하나에 물음 (fx[key] = {sid, req}) 을 붙이고 판 번호를 바꿈 → 기기가 다음 poll 에 받음"""
     q = fx[key]
@@ -271,7 +281,7 @@ def check_page(pg, fx, run, size, shot):
     shot("2_chat")
     pg.wait_for_timeout(UNDO_S * 1000)
     tell = run.posts("/api/tell")
-    run.need(len(tell) == 1 and json.loads(tell[0]["body"]) == {"sid": sid_a, "text": "첫 줄\n둘째 줄"}
+    run.need(len(tell) == 1 and nocid(json.loads(tell[0]["body"])) == {"sid": sid_a, "text": "첫 줄\n둘째 줄"}
              and tell[0]["headers"].get("x-hermes-web") == "1" and "x-hermes" not in tell[0]["headers"], "POST /api/tell %r" % tell)
 
     # 기기 → 탭 (Esc 로 글 칸 나간 뒤 기기 키 →) · 기기 L 짧게 → 글 칸
@@ -329,7 +339,7 @@ def check_page(pg, fx, run, size, shot):
     run.hold("l", 1300)
     run.wait("!!document.querySelector('[data-slot=pending-bar]')", "말하기 → 보내기 막대", 8000)
     pg.wait_for_timeout(UNDO_S * 1000)
-    tell = [json.loads(r["body"]) for r in run.posts("/api/tell")]
+    tell = [nocid(json.loads(r["body"])) for r in run.posts("/api/tell")]
     run.need(len(tell) == 2 and tell[1] == {"sid": sid_b, "text": voice}, "말하기 → POST /api/tell %r" % tell)
 
     # 게임 칸: 별 받기 + 롬 → 별 받기 해 보기 → 메뉴 (Esc) → 나가기 (x)
@@ -411,7 +421,7 @@ def check_page(pg, fx, run, size, shot):
     pg.locator("[data-slot=prompt-card] button", has_text="거부").click()
     pg.wait_for_timeout(UNDO_S * 1000)
     ans = run.posts("/api/answer")
-    run.need(len(ans) == 1 and json.loads(ans[0]["body"]) == {"id": p["req"]["id"], "behavior": "deny", "always": False},
+    run.need(len(ans) == 1 and nocid(json.loads(ans[0]["body"])) == {"id": p["req"]["id"], "behavior": "deny", "always": False},
              "POST /api/answer %r" % ans)
 
     # 질문 (ask) = Item + 선택지 칩
@@ -435,7 +445,7 @@ def check_page(pg, fx, run, size, shot):
     pg.wait_for_timeout(UNDO_S * 1000)
     ans = run.posts("/api/answer")
     want = {"id": q["req"]["id"], "answers": {q0["q"]: q0["options"][1]["label"], q1["q"]: "%s, %s" % (q1["options"][0]["label"], q1["options"][2]["label"])}}
-    run.need(len(ans) == 2 and json.loads(ans[1]["body"]) == want, "객관식 → POST /api/answer %r" % ans[1:])
+    run.need(len(ans) == 2 and nocid(json.loads(ans[1]["body"])) == want, "객관식 → POST /api/answer %r" % ans[1:])
 
     # 다음 후보 (next) = 글 칸 위 suggestion 칩 → 고르면 그 글을 보냄 (/api/tell)
     n = brain_asks(fx, "next", state="done")

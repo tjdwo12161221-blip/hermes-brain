@@ -96,8 +96,8 @@ class GeminiAgyAgent(Agent):
     def detail(self, sid, n=1):
         return self.runner.detail(sid, n)
 
-    def tell(self, sid, text, files=()):
-        return self.runner.tell(sid, text, ())          # 사진은 아직 안 넘김 (caps.photo = False)
+    def tell(self, sid, text, files=(), mid=None):
+        return self.runner.tell(sid, text, (), mid)     # 사진은 아직 안 넘김 (caps.photo = False)
 
     def stop(self, sid):
         return self.runner.stop(sid)

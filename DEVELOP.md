@@ -30,6 +30,7 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `agents/gemini_agy.py` | 제미나이 (agy) |
 | `agents/runner.py` | 화면 없는 AI 도구를 차례마다 한 번씩 부르는 공통 일꾼 |
 | `agents/pc_hook.py` | PC 클로드 앱에 열린 세션에 기기 말 넣기 (세션 갈라짐 막기) |
+| `outbox.py` | 보낸 말 대기열 · 수신 확인 (queued · sent · got) · cid 두 번 막기 (1.5.0, 메모리) |
 | `agents/echo.py` | 시험용 AI (구독 안 씀) |
 | `gate.py` | 기기 문: https (자체 인증서) + 기기 토큰 |
 | `pair.py` | 기기 짝: 기기별 토큰 · QR · USB 굽기 파일 |
@@ -51,12 +52,14 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | 주소 | 하는 일 |
 |---|---|
 | `GET /api/settings` · `POST /api/settings` | 기기 설정 읽기 · 쓰기 |
-| `GET /api/state` | 세션 목록 · 상태 (질문 · 일하는 중 · 다 됨) |
+| `GET /api/state` | 세션 목록 · 상태 (질문 · 일하는 중 · 다 됨). 1.5.0: 줄마다 `ch` (1~4 진동 채널, 고정 세션 = 설정 `pins` 순서 · 나머지 = id 해시) · 보낸 말이 있으면 `outbox` [{mid, text 40 자, at, st: queued · sent · got}] 최근 5 개 (got 은 2 분 뒤 빠짐). 허락 물음 req 에 위험 명령이면 `danger: true` · `why` (위험 이유) · `about` (원래 설명) |
 | `GET /api/session?id=&n=` | 세션 하나의 최근 차례 (n ≤ 30) |
-| `POST /api/tell` `{sid, text}` | 세션에 말 보내기 |
+| `POST /api/tell` `{sid, text, cid?}` | 세션에 말 보내기 → `{ok, how, mid, error}`. how = `app` (PC 앱 세션에 바로) · `sent` · `queued` (일하는 중 → 대기열). `cid` (보이는 ASCII 40 자) = 10 분 안 같은 cid 는 다시 안 넣고 첫 결과 + `dup: true` (성공만 기억) |
+| `POST /api/cut` `{sid, text, cid?}` | 끼어들기 (1.5.0): 뇌가 돌리는 차례를 멈추고 이 말을 대기열 맨 앞에 (남은 대기열 그대로). 일 안 하는 세션 = 그냥 보냄. PC 앱에서 일하는 중 = 409 |
+| `POST /api/outbox/cancel` `{sid, mid}` | 대기열 말 빼기 (1.5.0). 이미 들어감 = 409 「이미 들어갔어요」 · 모르는 mid = 404 |
 | `POST /api/new` `{text}` | 새 세션 |
 | `POST /api/stop` `{id}` | 멈추기 |
-| `POST /api/answer` | 허락 · 객관식 답 (같은 PC 에서 온 답은 403). 파일 고치는 허락 물음엔 `what` = 바뀔 내용 줄 |
+| `POST /api/answer` | 허락 · 객관식 답 (같은 PC 에서 온 답은 403). 파일 고치는 허락 물음엔 `what` = 바뀔 내용 줄. 1.5.0: `{id, again: true}` = 되묻기 말을 보내고 물음 닫음 (다음 후보엔 400). 위험 명령 허락 (`danger`) 은 기기 문 · 가상 기기 화면만, 「다 허용」 · 「항상」 안 먹음 · 가상 기기 옆 칸 (본문 `from: "panel"`) 에서 allow = 403 (거절은 됨) |
 | `POST /api/bell` `{id, on}` | 끝나면 알림 켜기 · 끄기. 켠 세션 줄엔 `bell`, 끝나면 `/api/state` 의 `rang` {at, id, title, text} |
 | `GET /api/phrases` · `POST /api/phrases` `{add}` · `{del}` | 자주 쓰는 말 (1.4.25) `{ok, items: [{t, mine}], busy}`. 내 말 먼저 · 추천 = 최근 세션에서 두 번 넘게 보낸 짧은 말. 추천을 빼면 숨김 |
 | `POST /api/pc/key` `{key: next \| prev}` | 발표 리모컨 (1.4.25): PC 맨 앞 창에 PageDown · PageUp 하나. `{ok, app (앞 창 이름 40 자), error}` · 잠김 = 409 |

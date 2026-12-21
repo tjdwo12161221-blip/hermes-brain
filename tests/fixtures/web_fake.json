@@ -240,7 +240,8 @@
         "text": "",
         "ask": "시험 돌려 줘",
         "age": 3,
-        "since": 75
+        "since": 75,
+        "ch": 2
       },
       {
         "id": "claude2:bbb",
@@ -252,7 +253,8 @@
         "text": "검토 끝났어요.",
         "ask": "도면 검토해 줘",
         "age": 300,
-        "since": null
+        "since": null,
+        "ch": 3
       }
     ]
   },

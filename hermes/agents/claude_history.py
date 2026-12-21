@@ -468,3 +468,35 @@ def feed(path, n=1):
     n = max(1, min(int(n or 1), FEED_MAX))
     path = Path(path)
     return _cached(("f", str(path), n), path.stat(), lambda: _feed(path, n))
+
+
+SAID_N, SAID_SLACK = 60, 5          # 말 앞 60 자로 찾음 · 시각 여유 (초)
+
+
+def _flat(t):
+    return " ".join(str(t or "").split())
+
+
+def _users(path):
+    """끝쪽 사람 · 훅 말 줄들 [(시각, 한 줄로 편 원문)] (system-reminder 안 글 포함 = 훅이 넣은 말)."""
+    recs, _, _ = _back(path, 8, INFO_BYTES)
+    out = []
+    for r in recs:
+        if r.get("type") != "user" or r.get("isSidechain"):
+            continue
+        text, res = _text(_msg(r).get("content"))
+        if text and not res:
+            out.append((_ts(r), _flat(text)))
+    return out
+
+
+def said(path, items):
+    """수신 확인 (1.5.0): [(mid, 보낸 말, 보낸 시각)] 중 그 시각 뒤 기록에 나타난 mid 들."""
+    path = Path(path)
+    us = _cached(("u", str(path)), path.stat(), lambda: _users(path))
+    got = set()
+    for mid, text, at in items:
+        key = _flat(text)[:SAID_N]
+        if key and any(ts is not None and ts >= at - SAID_SLACK and key in t for ts, t in us):
+            got.add(mid)
+    return got

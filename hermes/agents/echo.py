@@ -26,8 +26,8 @@ class EchoAgent(Agent):
     def detail(self, sid, n=1):
         return self.runner.detail(sid, n)
 
-    def tell(self, sid, text, files=()):
-        return self.runner.tell(sid, text, files)
+    def tell(self, sid, text, files=(), mid=None):
+        return self.runner.tell(sid, text, files, mid)
 
     def stop(self, sid):
         return self.runner.stop(sid)

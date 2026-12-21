@@ -6,6 +6,7 @@
 글 암호 = RFC 8291 (aes128gcm), 보낸 이 증명 = VAPID (RFC 8292, ES256). 키 = 자료 폴더 push_key.pem (만든 뒤 그대로).
 기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 질문만 (끝은 안 보냄).
 끝 본문 = 답의 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분.
+다시 알림 (1.5.0): 질문 · 허락이 10 분 넘게 열려 있으면 그 물음마다 한 번 더 (본문 앞 「다시 · 」).
 """
 import base64
 import hashlib
@@ -39,6 +40,7 @@ SUBJECT = "https://github.com/tjdwo12161221-blip/hermes-brain"   # VAPID sub (�
 TTL = 6 * 3600                                          # 폰이 꺼져 있으면 푸시 서버가 들고 있는 시간
 EVERY = 5                                               # 상태 보는 간격 (초)
 REPEAT_S = 600                                          # 같은 세션 · 같은 상태는 10 분 안에 다시 안 보냄
+AGAIN_S = 600                                           # 질문이 이만큼 열려 있으면 한 번 더
 TITLE_N, BODY_N = 40, 110
 HEAD = {"question": "질문", "done": "끝"}                # 1.4.15: 질문 · 끝만 (멈춤 = 오류로 멈춤은 안 보냄)
 SUM_HEAD = ("▸ 요약:", "▸ 요약 :", "▸ 요약：")
@@ -155,6 +157,8 @@ class Push:
         self._key = None
         self._prev = None                               # 세션 id -> (상태, 물음 id), 처음 한 번은 보기만
         self._sent = {}                                 # (id, 상태, 물음 id) -> 보낸 시각
+        self._asked = {}                                # (id, 물음 id) -> 처음 본 시각 (다시 알림)
+        self._again = set()                             # 다시 알린 (id, 물음 id)
 
     # ---- 키 · 구독 ----
     def key(self):
@@ -242,6 +246,13 @@ class Push:
                 continue
             st, rid = r.get("state"), (r.get("req") or {}).get("id") if r.get("state") == "question" else None
             cur[sid] = (st, rid)
+            if st == "question":
+                k2 = (sid, rid)
+                t0 = self._asked.setdefault(k2, now)
+                if now - t0 >= AGAIN_S and k2 not in self._again:   # 10 분 넘게 안 받음 → 한 번 더
+                    self._again.add(k2)
+                    out.append(dict(r, _again=True))
+                    continue
             was = (self._prev or {}).get(sid)
             if self._prev is None or was is None or was == (st, rid) or st not in HEAD:
                 continue
@@ -252,6 +263,9 @@ class Push:
             out.append(r)
         self._prev = cur
         self._sent = {k: t for k, t in self._sent.items() if now - t < REPEAT_S}
+        live = {(sid, v[1]) for sid, v in cur.items() if v[0] == "question"}
+        self._asked = {k: t for k, t in self._asked.items() if k in live}
+        self._again &= live
         return out
 
     def line(self, r):
@@ -268,7 +282,8 @@ class Push:
         else:
             text = _summary(r.get("text") or r.get("note")) or "다 됐어요"   # text = 답 전체 (note 는 70 자로 잘림)
         title = (getattr(self.brain, "full", None) or {}).get(r["id"]) or r.get("title") or "Hermes"
-        return {"t": one_line(title, TITLE_N), "b": HEAD[st] + " · " + one_line(text, BODY_N), "sid": r["id"]}
+        return {"t": one_line(title, TITLE_N), "b": ("다시 · " if r.get("_again") else "") + HEAD[st] + " · " + one_line(text, BODY_N),
+                "sid": r["id"]}
 
     def tick(self):
         subs = self.subs()

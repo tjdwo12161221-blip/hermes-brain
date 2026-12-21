@@ -430,28 +430,99 @@ def test_picked_working_while_brain_writes_then_stop(tmp_path):
     assert a.stop(PC) == "일하는 중이 아니에요"
 
 
-def test_tell_picked_guard_when_pc_window_writes(tmp_path):
-    run = FakeRun([(0, ok_json("됨", PC), ""), (0, ok_json("됨", PC), "")])
+def test_tell_picked_queues_when_pc_window_writes(tmp_path, monkeypatch):
+    # 1.5.0: PC 창에서 쓰는 중 = 오류 대신 뇌 대기열 (취소 가능) → PC 가 조용해지면 넣음
+    monkeypatch.setattr(cc, "PUMP_S", 0.03)
+    run = FakeRun([(0, ok_json("됨", PC), ""), (0, ok_json("됨", PC), ""), (0, ok_json("됨", PC), "")])
     a = make(tmp_path, run)
+    notes = []
+    a.on_msg = lambda *x: notes.append(x)
     d = proj(tmp_path)
     p = pc_log(tmp_path, talk(d), age=5)                           # 5 초 전에 바뀜 = PC 창에서 쓰는 중
     a.pick(PC, True)
-    assert a.tell(PC, "x") == (PC, cc.PC_BUSY)
+    assert a.tell(PC, "x", mid="m1") == (PC, None)
     pc_log(tmp_path, talk(d, done=False), age=60)                  # 1 분 조용해도 PC 차례가 열려 있음
     assert next(x for x in a.sessions() if x["id"] == PC)["note"] == "PC 에서 작업 중"
-    assert a.tell(PC, "x") == (PC, cc.PC_BUSY)
-    assert run.calls == []
-    pc_log(tmp_path, talk(d), age=60)
-    assert a.tell(PC, "x") == (PC, None)
+    assert a.tell(PC, "y", mid="m2") == (PC, None)
+    assert notes == [(PC, "m1", "queued", None), (PC, "m2", "queued", None)]
+    time.sleep(0.15)
+    assert run.calls == []                                         # 일하는 중엔 안 넣음
+    assert a.unqueue(PC, "m2") is True and a.unqueue(PC, "m2") is False
+    pc_log(tmp_path, talk(d), age=60)                              # PC 가 조용해짐 = 앱에 안 열린 세션 → claude -p
     wait_until(lambda: run.calls and not a.pc.busy(PC))
+    assert len(run.calls) == 1 and run.calls[0]["args"][2] == "x" and run.calls[0]["args"][5:7] == ["--resume", PC]
+    assert (PC, "m1", "got", None) in notes and not any(n[1] == "m2" and n[2] != "queued" for n in notes)
+    wait_until(lambda: not a._pumping)                             # 대기열이 비면 뒤 스레드도 끝남
     end = a._pc_end[PC]
     os.utime(p, (end - 0.5, end - 0.5))                            # 방금 뇌 차례가 쓴 것 = 막지 않음
     assert a.tell(PC, "y") == (PC, None)
     wait_until(lambda: len(run.calls) == 2 and not a.pc.busy(PC))
     now = time.time() + 1
-    os.utime(p, (now, now))                                        # 뇌 차례 뒤 PC 창이 씀
-    assert a.tell(PC, "z") == (PC, cc.PC_BUSY)
+    os.utime(p, (now, now))                                        # 뇌 차례 뒤 PC 창이 씀 = 대기열
+    assert a.tell(PC, "z", mid="m3") == (PC, None)
+    assert notes[-1] == (PC, "m3", "queued", None) and len(run.calls) == 2
+    a.pick(PC, False)                                              # 목록에서 빼면 대기열 말은 버림
+    wait_until(lambda: notes[-1] == (PC, "m3", "drop", None))
     assert len(run.calls) == 2
+
+
+def test_queued_pc_app_words_go_in_through_hook_together(tmp_path, monkeypatch):
+    # PC 앱에서 일하는 중 = 뇌 대기열 → 차례가 끝나 훅이 기다리면 모아서 한 번에 (claude -p 안 띄움)
+    monkeypatch.setattr(cc, "PUMP_S", 0.03)
+    run = FakeRun([])
+    got, ok = [], [False]
+    a = make_p(tmp_path, run, hook=lambda sid, t: ok[0] and not got.append((sid, t)))
+    notes = []
+    a.on_msg = lambda *x: notes.append(x)
+    d = proj(tmp_path)
+    pc_log(tmp_path, talk(d, done=False), age=1)
+    a.pick(PC, True)
+    assert a.tell(PC, "하나", mid="m1") == (PC, None) and a.tell(PC, "둘", mid="m2") == (PC, None)
+    time.sleep(0.1)
+    assert got == [] and [n[2] for n in notes] == ["queued", "queued"]
+    ok[0] = True                                                   # 차례가 끝나 훅이 기다림
+    wait_until(lambda: got)
+    assert got == [(PC, "하나\n\n둘")] and run.calls == []
+    wait_until(lambda: (PC, "m2", "sent", "app") in notes)
+    assert (PC, "m1", "sent", "app") in notes
+    assert a.cut(PC, "끼어들기") == (PC, cc.NO_CUT)                 # PC 앱 차례는 못 멈춤
+
+
+def test_cut_brain_turn_runs_new_words_first(tmp_path):
+    run = Block()
+    a = make(tmp_path, run)
+    notes = []
+    a.on_msg = lambda *x: notes.append(x)
+    pc_log(tmp_path, talk(proj(tmp_path)))
+    a.pick(PC, True)
+    a.tell(PC, "길게", mid="m0")
+    run.started.wait(2)
+    a.tell(PC, "다음", mid="m1")
+    run.started.clear()
+    assert a.cut(PC, "급해", mid="m2") == (PC, None)
+    wait_until(lambda: len(run.calls) == 2)
+    assert run.calls[1]["args"][2] == "급해"                       # 끼어든 말이 먼저, 남은 말은 그 뒤
+    assert a.pc.queued(PC) == ["m1"]
+    a.stop(PC)
+    wait_until(lambda: not a.pc.busy(PC) or len(run.calls) == 3)
+    assert (PC, "m1", "drop", None) in notes or len(run.calls) == 3
+
+
+def test_seen_finds_hook_words_in_transcript(tmp_path):
+    a = make(tmp_path, FakeRun([]))
+    d = proj(tmp_path)
+    old = "2026-12-21T00:00:00.000Z"
+    new = "2026-12-21T00:10:00.000Z"
+    t_new = 1797811800.0                                           # new 의 epoch
+    recs = [dict(talk(d, me="같은 말")[0], timestamp=old),
+            {"type": "user", "timestamp": new, "cwd": str(d), "turnOrigin": "task_notification",
+             "message": {"role": "user", "content": "<system-reminder>Stop hook blocking error from command \"Stop\": "
+                                                    "[Hermes 기기] 답: 도면   검토\n해 줘</system-reminder>"}}]
+    pc_log(tmp_path, recs, age=1)
+    a.pick(PC, True)
+    items = [("m1", "도면 검토 해 줘", t_new - 1), ("m2", "같은 말", t_new - 1), ("m3", "없는 말", 0)]
+    assert a.seen(PC, items) == {"m1"}                             # 같은 말은 보낸 뒤 기록에만 (옛 차례는 안 침)
+    assert a.seen("bbbbbbbb-0000-0000-0000-000000000000", items) == set()
 
 
 def test_tell_picked_needs_session_folder(tmp_path):

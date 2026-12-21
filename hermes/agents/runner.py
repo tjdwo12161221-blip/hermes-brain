@@ -3,6 +3,8 @@
 - 세션마다 차례 기록 (me · reply · err · start · end) 을 자료 폴더 JSON 하나에 저장
 - tell = 바로 돌아옴. 일하는 중이면 대기열에 넣고 차례가 끝나면 이어서
 - stop = 지금 차례를 멈춤 (cancel 이 섬) + 대기열 비움. 멈춘 뒤 (끄는 중) 들어온 말은 그다음 차례로 돎
+- 1.5.0: 말마다 mid (뇌 outbox) → on_msg(sid, mid, st): 대기열에 들어감 queued · 바로 돎 sent · 차례 시작 got ·
+  stop 으로 버림 drop. unqueue = 대기열에서 하나 빼기, cut = 지금 차례를 멈추고 이 말을 대기열 맨 앞에 (남은 대기열은 그대로)
 
 run_fn(sid, native, text, files, cancel) -> (reply, native, err)
   native = 그 AI 쪽 대화 id (클로드는 sid 그대로, agy 는 agy 가 준 id). 처음엔 None
@@ -101,6 +103,7 @@ def run_cmd(args, cwd, env, timeout, cancel):
 class Runner:
     def __init__(self, key, store, run_fn, clock=time.time):
         self.key, self.store, self.run_fn, self.clock = key, Path(store), run_fn, clock
+        self.on_msg = None          # (sid, mid, st) → 뇌 outbox (1.5.0)
         self.lk = threading.Lock()
         self.live = {}              # sid -> cancel Event (일하는 중인 세션)
         self.db = self._load()      # sid -> {"title", "native", "created", "turns": [...], "queue": [[text, files], ...]}
@@ -126,7 +129,14 @@ class Runner:
         except Exception:                                    # 저장 실패로 일꾼이 죽으면 세션이 「작업 중」 에 갇힘
             log.exception("차례 기록 저장 실패 %s", self.key)
 
-    def tell(self, sid, text, files=()):
+    def _note(self, sid, mid, st):
+        if mid and self.on_msg:
+            try:
+                self.on_msg(sid, mid, st)
+            except Exception:
+                log.exception("outbox 알림 실패 %s", self.key)
+
+    def tell(self, sid, text, files=(), mid=None, front=False):
         text = clean_text(str(text or "")).strip()
         if not text:
             return sid, "빈 말이에요"
@@ -140,12 +150,37 @@ class Runner:
             if s is None:
                 return sid, "없는 세션이에요"
             if sid in self.live:
-                s["queue"].append([text, files])
+                s["queue"].insert(0, [text, files, mid]) if front else s["queue"].append([text, files, mid])
+                self._note(sid, mid, "queued")
                 return sid, None
             self.live[sid] = threading.Event()
             self._save()
-        threading.Thread(target=self._work, args=(sid, text, files), daemon=True).start()
+            self._note(sid, mid, "sent")
+        threading.Thread(target=self._work, args=(sid, text, files, mid), daemon=True).start()
         return sid, None
+
+    def unqueue(self, sid, mid):
+        """대기열에서 그 말을 뺌 → 뺐나."""
+        with self.lk:
+            q = (self.db.get(sid) or {}).get("queue") or []
+            for x in q:
+                if len(x) > 2 and x[2] == mid:
+                    q.remove(x)
+                    self._save()
+                    return True
+        return False
+
+    def queued(self, sid):
+        with self.lk:
+            return [x[2] for x in (self.db.get(sid) or {}).get("queue") or [] if len(x) > 2 and x[2]]
+
+    def cut(self, sid, text, files=(), mid=None):
+        """끼어들기: 일하는 중이면 지금 차례를 멈추고 이 말을 맨 앞에 (남은 대기열은 그대로) · 아니면 그냥 tell."""
+        with self.lk:
+            ev = self.live.get(sid)
+            if ev is not None:
+                ev.set()
+        return self.tell(sid, text, files, mid, front=ev is not None)
 
     def add(self, sid, title, native=None, cwd=None):
         """밖에서 만든 세션 (PC 에서 연 클로드 세션) 을 이어 갈 수 있게 등록. 이미 있으면 cwd 만 새로."""
@@ -157,7 +192,7 @@ class Runner:
             if cwd:
                 s["cwd"] = str(cwd)
 
-    def _work(self, sid, text, files):
+    def _work(self, sid, text, files, mid=None):
         while True:
             with self.lk:
                 s, cancel = self.db[sid], self.live[sid]
@@ -166,6 +201,7 @@ class Runner:
                 native = s.get("native")
                 kw = {"cwd": s["cwd"]} if s.get("cwd") else {}     # 없으면 옛 부름 그대로 (agy · echo)
                 self._save()
+                self._note(sid, mid, "got")                        # 차례 기록에 내 말이 들어감
             try:
                 reply, native2, err = self.run_fn(sid, native, text, files, cancel, **kw)
             except Cancelled:
@@ -183,7 +219,7 @@ class Runner:
                     del self.live[sid]
                     self._save()
                     return
-                text, files = s["queue"].pop(0)
+                text, files, mid = (s["queue"].pop(0) + [None])[:3]
                 self._save()
 
     def stop(self, sid):
@@ -192,6 +228,8 @@ class Runner:
             if ev is None:
                 return "일하는 중이 아니에요"
             ev.set()
+            for x in self.db[sid]["queue"]:
+                self._note(sid, x[2] if len(x) > 2 else None, "drop")
             self.db[sid]["queue"].clear()
             return None
 

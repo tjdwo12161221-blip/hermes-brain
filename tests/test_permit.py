@@ -331,11 +331,11 @@ def test_auto_allows_without_asking(caplog):
     # 「다 허용」 = 물음을 만들지 않고 원래 입력 그대로 허용 + 기록
     caplog.set_level(logging.INFO, logger="hermes.permit")
     p = Permits(auto=lambda: True)
-    inp = {"command": "rm -rf build", "description": "지우기"}
+    inp = {"command": "rm build.log", "description": "지우기"}                # 1.5.0: 위험 명령 (rm -rf 등) 은 다 허용이어도 물음 (test_v150)
     assert p.ask(SID, "Bash", inp) == {"behavior": "allow", "updatedInput": inp}
     assert p.pending(SID) is None
     assert "다 허용으로 통과 Bash" in caplog.text
-    assert "rm -rf" not in caplog.text                                     # 명령 내용은 안 남김
+    assert "build.log" not in caplog.text                                  # 명령 내용은 안 남김
 
 
 def test_auto_off_asks_as_before():
