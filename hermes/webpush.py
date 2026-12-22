@@ -257,6 +257,8 @@ class Push:
             if self._prev is None or was is None or was == (st, rid) or st not in HEAD:
                 continue
             k = (sid, st, rid)
+            if st == "done" and r.get("auto"):          # 저절로 뜬 세션 (1.6.2) = 질문만, 끝은 직접 켠 것만
+                continue
             if now - self._sent.get(k, -1e9) < REPEAT_S:
                 continue
             self._sent[k] = now

@@ -6,8 +6,11 @@
 모델 = 설정 stt_model (기본 gemini-flash-latest). generativelanguage v1beta models/<모델>:generateContent.
 입력 = PCM16 · 16 kHz · 모노 → WAV 로 감싸 inline_data audio/wav.
 실시간 자막 (1.4.23) = live(): 회의 녹음 조각 몇 초를 한국어로 (다른 말은 번역), 시간 상한 짧게 · 다시 안 함.
+헛말 막기 (1.6.2): 제미나이는 말소리가 없어도 그럴듯한 말을 지어냄 → speech() 로 소리 크기를 먼저 보고 없으면 안 보냄,
+보낸 뒤에도 말이 없다고 하면 (NONE) 빈 글.
 받아 적은 글은 로그에 안 남김 (길이 · 시간만). urllib 만 씀 (새 의존 없음). 시험은 HTTP 를 바꿔 끼움 (네트워크 안 씀).
 """
+import array
 import base64
 import http.client
 import io
@@ -38,10 +41,12 @@ LIVE_X_N = 200                      # 자막 한 줄 글자 수 상한
 LIVE_PROMPT = ("회의 녹음의 몇 초짜리 조각이다. 들린 말을 한국어 글로만 적어 그 글만 출력하세요. "
                "한국어로 한 말은 들린 그대로 받아 적고, 다른 언어 (러시아어 · 영어 등) 로 한 말은 자연스러운 한국어로 "
                "번역해서 적으세요 (원문은 쓰지 말 것). 말 한 마디가 끝날 때마다 줄을 바꾸고, 시각 · 화자 · 설명 · 따옴표는 "
-               "쓰지 마세요. 앞뒤가 잘린 말은 들린 만큼만. 말소리가 없으면 아무것도 출력하지 마세요.")
+               "쓰지 마세요. 앞뒤가 잘린 말은 들린 만큼만. 사람 말소리가 없으면 (잡음 · 딸깍 소리 · 음악뿐이면) "
+               "지어내지 말고 정확히 [없음] 만 출력하세요.")
 LIVE_PREV = "\n바로 앞 자막 (이어지는 말 참고만, 다시 쓰지 말 것):\n"
 VOICE_PROMPT = ("짧은 한국어 음성이다. 들린 말을 그대로 받아 적어 그 글만 출력하세요 (설명 · 따옴표 없이). "
-                "영어 낱말은 들린 그대로. 말소리가 없으면 아무것도 출력하지 마세요.")
+                "영어 낱말은 들린 그대로. 사람 말소리가 없으면 (잡음 · 딸깍 소리 · 음악뿐이면) 지어내지 말고 정확히 [없음] 만 출력하세요.")
+NONE = "[없음]"
 
 
 class SttError(Exception):
@@ -120,6 +125,39 @@ def wav(pcm):
     return buf.getvalue()
 
 
+FRAME = RATE // 50                  # 20 ms
+LOUD_MIN = 60                       # 이 크기 (16 비트 RMS) 아래는 사실상 무음
+LOUD_X = 1.7                        # 바닥 소리의 몇 배부터 말로 볼까 (고른 잡음은 1.2 배를 안 넘음)
+LOUD_FRAMES = 5                     # 그런 조각이 0.1 초는 있어야 (딸깍 한 번은 말이 아님)
+
+
+def speech(pcm):
+    """사람 말이 있을 법한 소리인가: 바닥 소리보다 뚜렷이 큰 20 ms 조각이 0.1 초 이상. 애매하면 참 (말을 버리지 않게)."""
+    a = array.array("h", pcm[:len(pcm) // 2 * 2])
+    fr = []
+    for i in range(0, len(a) - FRAME + 1, FRAME):
+        x = a[i:i + FRAME]
+        m = sum(x) / FRAME
+        fr.append(max(0.0, sum(v * v for v in x) / FRAME - m * m) ** 0.5)   # 치우침 (DC) 뺀 크기
+    if not fr:
+        return False
+    floor = sorted(fr)[len(fr) // 5]
+    need = max(LOUD_MIN, floor * LOUD_X)
+    return sum(v >= need for v in fr) >= LOUD_FRAMES
+
+
+def louder(pcm):
+    """작게 들어온 소리 키우기 (12 배까지, 이미 크면 그대로). 작은 말은 제미나이가 딴말로 받아 적음."""
+    a = array.array("h", pcm[:len(pcm) // 2 * 2])
+    if not a:
+        return pcm
+    p = sorted(abs(v) for v in a[::8])
+    k = min(12.0, 16000 / (p[int((len(p) - 1) * .995)] or 1))
+    if k <= 1.3:
+        return pcm
+    return array.array("h", [max(-32768, min(32767, int(v * k))) for v in a]).tobytes()
+
+
 def fmt_ts(s):
     s = int(s)
     return "%d:%02d:%02d" % (s // 3600, s % 3600 // 60, s % 60) if s >= 3600 else "%02d:%02d" % (s // 60, s % 60)
@@ -164,7 +202,7 @@ def _ask(parts, cfg, tries=1, timeout=TIMEOUT_S):
     k, _ = key()
     if not k:
         raise SttError(NO_KEY, 409)
-    body = {"contents": [{"role": "user", "parts": parts}]}
+    body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": {"temperature": 0}}   # 0 = 지어내기 줄임
     url = API + model(cfg) + ":generateContent"
     data = json.dumps(body).encode("utf-8")
     err = None
@@ -185,29 +223,34 @@ def _ask(parts, cfg, tries=1, timeout=TIMEOUT_S):
 
 
 def _audio(pcm):
-    return {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav(pcm)).decode("ascii")}}
+    return {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav(louder(pcm))).decode("ascii")}}
 
 
 def voice(pcm, cfg):
-    """말하기 (짧은 것, 90 초까지) → 글 한 줄. 0.3 초 미만 = ""."""
+    """말하기 (짧은 것, 90 초까지) → 글 한 줄. 0.3 초 미만 · 말소리 없음 = ""."""
     pcm = pcm[:len(pcm) // 2 * 2]
     if len(pcm) < BPS * SHORT_S:
         return ""
+    if key()[0] and not speech(pcm):                     # 키가 없으면 아래에서 키 오류를 먼저 알림
+        log.info("말하기 %.1f 초 = 말소리 없음 (안 보냄)", len(pcm) / BPS)
+        return ""
     t0 = time.monotonic()
-    text = " ".join(_ask([{"text": VOICE_PROMPT}, _audio(pcm)], cfg).split())
+    text = " ".join(_ask([{"text": VOICE_PROMPT}, _audio(pcm)], cfg).replace(NONE, " ").split())
     log.info("말하기 받아씀 %.1f 초 → %.1f 초 걸림", len(pcm) / BPS, time.monotonic() - t0)
     return text
 
 
 def live(pcm, cfg, prev=()):
-    """회의 녹음 조각 (몇 초) → 한국어 자막 줄들. 0.3 초 미만 = []."""
+    """회의 녹음 조각 (몇 초) → 한국어 자막 줄들. 0.3 초 미만 · 말소리 없음 = []."""
     pcm = pcm[:len(pcm) // 2 * 2]
     if len(pcm) < BPS * SHORT_S:
+        return []
+    if key()[0] and not speech(pcm):
         return []
     t0 = time.monotonic()
     prompt = LIVE_PROMPT + (LIVE_PREV + "\n".join(prev) if prev else "")
     txt = _ask([{"text": prompt}, _audio(pcm)], cfg, timeout=LIVE_TIMEOUT_S)
-    out = [" ".join(x.split())[:LIVE_X_N] for x in txt.splitlines()]
+    out = [" ".join(x.split())[:LIVE_X_N] for x in txt.replace(NONE, "").splitlines()]
     out = [x for x in out if x and not x.startswith("```")]
     log.info("자막 %.1f 초 → %d 줄 · %.1f 초 걸림", len(pcm) / BPS, len(out), time.monotonic() - t0)
     return out

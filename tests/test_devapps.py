@@ -96,7 +96,7 @@ def test_voice(t, monkeypatch, caplog):
     fake = gemini(monkeypatch, ok("안녕 하세요"))
     with caplog.at_level(logging.DEBUG):
         assert t.web("POST", "/api/voice", raw=pcm(1), ctype=OCT) == (200, {"text": "안녕 하세요"})
-    assert fake.audio() == (16000, 1, pcm(1))
+    assert fake.audio() == (16000, 1, stt.louder(pcm(1)))
     assert "안녕" not in caplog.text and KEY not in caplog.text
     stt.save_key("")
     assert t.web("POST", "/api/voice", raw=pcm(1), ctype=OCT) == (409, {"error": stt.NO_KEY})

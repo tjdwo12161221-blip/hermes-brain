@@ -18,6 +18,7 @@ DEFAULTS = {
     "gate_port": 47620,
     "web_port": 47621,
     "new_agent": "claude",          # 기기에서 「새 세션」 = 이 AI
+    "auto_sessions": True,          # 하루 안에 쓴 PC 클로드 세션을 고르지 않아도 기기에 (1.6.2)
     "turn_timeout_s": 1800,         # 차례 하나 최대 30 분
     "claude_mode": None,            # None = PC 클로드 허락 설정 따름. 시험 때만 "default"
     "agents": {

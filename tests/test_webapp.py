@@ -274,7 +274,7 @@ def test_state_shape(app):
     app.ctx.seen_map = {"책상": added + 5, "가방": None}
     code, d = app.jcall("GET", "/api/web/state")
     assert code == 200
-    assert set(d) == {"version", "gate", "agents", "devices", "devices_error", "allow_all", "gemini", "fw",
+    assert set(d) == {"version", "gate", "agents", "devices", "devices_error", "allow_all", "auto_sessions", "gemini", "fw",
                       "crash_count", "update", "doctor", "device", "new_agent", "stt", "games", "tg", "mail"}
     assert d["tg"] is None and d["mail"] is None                                  # 연결 없는 뇌 (1.6.0)
     assert d["stt"] == {"key": "", "model": "gemini-flash-latest"}                # 시험 = 키 없음
@@ -428,6 +428,13 @@ def test_sessions_hide_and_home_folder(app, monkeypatch):
         assert app.call("POST", "/api/web/hide", bad)[0] == 400, bad
     monkeypatch.setattr(webapp.Path, "home", classmethod(lambda c: webapp.Path("C:\\work\\shop-app")))
     assert app.jcall("GET", "/api/web/sessions")[1]["sessions"][0]["cwd"] == ""
+
+
+def test_auto_sessions_switch(app):
+    assert app.jcall("GET", "/api/web/state")[1]["auto_sessions"] is True
+    assert app.jcall("POST", "/api/web/auto_sessions", {"on": False}) == (200, {"ok": True})
+    assert app.jcall("GET", "/api/web/state")[1]["auto_sessions"] is False and app.cfg.get("auto_sessions") is False
+    assert app.call("POST", "/api/web/auto_sessions", {"on": "y"})[0] == 400
 
 
 def test_sessions_without_history(app):

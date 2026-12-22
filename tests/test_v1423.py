@@ -96,7 +96,7 @@ def test_live_captions(t, monkeypatch):
     t.run()
     code, got = t.web("GET", "/api/meet/live?id=%s&n=0" % mid)
     assert code == 200 and got["lines"] == [{"n": 1, "t": 0.0, "x": "안녕하세요"}, {"n": 2, "t": 0.0, "x": "오늘 일정은 화요일입니다"}]
-    assert got["lag"] == 0 and fake.audio()[2] == pcm(3) + pcm(4)
+    assert got["lag"] == 0 and fake.audio()[2] == stt.louder(pcm(3) + pcm(4))
     chunk(t, mid, 2, pcm(6))
     t.run()
     body = fake.calls[1]["body"]["contents"][0]["parts"][0]["text"]

@@ -56,6 +56,8 @@ HELLO = "안녕이라고 한 단어로만 답해"
 PERMIT_TOOL = "mcp__hermes__permit"
 MCP_TIMEOUT_MS = "330000"
 PICK_MAX = 20
+AUTO_S, AUTO_N, AUTO_KEEP, AUTO_EVERY_S = 86400, 5, 8, 5   # 저절로 띄우기 (1.6.2): 하루 안에 쓴 것 · 계정마다 5 개 · 이미 뜬 건 8 위까지 둠 · 다시 고르는 간격
+OFF_MAX = 200
 PC_BUSY_S = 20             # 뇌 차례가 아닌데 이 안에 기록이 바뀌었으면 = PC 에서 쓰는 중
 NO_DIR = "그 세션 폴더가 없어요"
 PC_BUSY = "PC 에서 쓰는 중이에요 · 잠시 뒤에"
@@ -107,6 +109,9 @@ class ClaudeCodeAgent(Agent):
         self.picked_file = Path(store).with_name("picked.json")
         self._plk = threading.Lock()
         self._last_picked = []
+        self.auto = None                                         # 저절로 띄우기: () → None (끔) 또는 숨긴 id 들 (cli 가 끼움)
+        self.off_file = Path(store).with_name("picked_off.json")  # 저절로 뜬 것 중 사용자가 끈 것
+        self._auto_got, self._auto_t = [], None
         self._pc_end = {}                                        # sid -> 뇌 차례가 끝난 시각 (덧막이용)
         self.hook = hook                                         # PC 앱 세션에 훅으로 넣기 (pc_hook.tell) · None = 안 씀
         self.on_msg = None                                       # (sid, mid, st, via) → 뇌 outbox (1.5.0)
@@ -200,6 +205,45 @@ class ClaudeCodeAgent(Agent):
         self._last_picked = out[:PICK_MAX]
         return list(self._last_picked)
 
+    def _off(self):
+        try:
+            got = json.loads(self.off_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [s for s in got if isinstance(s, str)] if isinstance(got, list) else []
+
+    def _auto(self, picked):
+        """하루 안에 쓴 PC 세션 (고른 것 말고) AUTO_N 개까지: 답 기다림 · 일하는 중 먼저, 그다음 새것.
+        뺌 = 프로그램이 돌린 것 · 뇌가 연 것 · 사용자가 끈 것 · 목록에서 숨긴 것. 말이 기다리는 세션은 끝까지 둠."""
+        hid = self.auto() if self.auto else None
+        if hid is None:
+            self._auto_got, self._auto_t = [], None
+            return []
+        now = time.monotonic()
+        if self._auto_t is None or now - self._auto_t >= AUTO_EVERY_S:
+            skip, mine, rows = set(hid) | set(self._off()), self._mine(), []
+            for f in claude_history.used(self.claude_dir(), time.time() - AUTO_S):
+                if f.stem in skip or f.stem in mine or f.stem in picked or claude_history.auto_run(f):
+                    continue
+                try:
+                    d = claude_history.info(f)
+                except OSError:
+                    continue
+                if not d["title"] or self._is_mine(d):
+                    continue
+                keep = self.pc.busy(f.stem) or bool(self._appq.get(f.stem))
+                rows.append((0 if keep else 1 if d.get("pend") else 2 if d["state"] == "working" else 3, -d["mtime"], f.stem))
+            rows.sort()
+            was = set(self._auto_got)                        # 보던 세션이 새 세션에 밀려 바로 사라지지 않게
+            self._auto_got = [x[2] for i, x in enumerate(rows) if x[0] == 0 or i < AUTO_N or (i < AUTO_KEEP and x[2] in was)]
+            self._auto_t = now
+        return [s for s in self._auto_got if s not in picked]
+
+    def _shown(self):
+        """기기에 보이는 PC 세션 = 고른 것 + 저절로 뜬 것."""
+        got = self._picked()
+        return got + self._auto(got)
+
     def _mine(self):
         """뇌가 연 세션 id."""
         with self.runner.lk:
@@ -210,7 +254,7 @@ class ClaudeCodeAgent(Agent):
 
     def history(self, limit=40):
         """PC 웹앱용: PC 의 클로드 세션 (새것 먼저) + "picked". 뇌가 연 세션은 뺌. 목록 밖으로 밀린 고른 세션은 끝에 붙임."""
-        picked, mine = self._picked(), self._mine()
+        picked, mine = self._shown(), self._mine()          # 저절로 뜬 것도 켜진 것으로
         rows = [dict(r, picked=r["id"] in picked)
                 for r in claude_history.recent(self.claude_dir(), limit, skip_cwds=(self.work,), skip_ids=mine)]
         seen = {r["id"] for r in rows}
@@ -227,13 +271,17 @@ class ClaudeCodeAgent(Agent):
 
     def pick(self, sid, on=True):
         """PC 세션을 기기 목록에 넣기 · 빼기 → 바라는 대로 됐나. sid 글자가 틀리면 ValueError.
+        뺀 것은 저절로도 다시 안 뜸 (다시 넣으면 풀림).
         안 됨 = 기록 없음 · 뇌가 연 세션 · 이미 20 개."""
         sid = str(sid or "")
         if not claude_history.ID_RE.match(sid):
             raise ValueError("세션 id 가 이상해요")
         with self._plk:
             cur = self._picked()
+            off = [x for x in self._off() if x != sid]
             if not on:
+                write_atomic(self.off_file, json.dumps((off + [sid])[-OFF_MAX:]))
+                self._auto_t = None
                 if sid in cur:
                     cur.remove(sid)
                     write_atomic(self.picked_file, json.dumps(cur))
@@ -250,6 +298,7 @@ class ClaudeCodeAgent(Agent):
                 return False
             cur.append(sid)
             write_atomic(self.picked_file, json.dumps(cur))
+            write_atomic(self.off_file, json.dumps(off))
             return True
 
     def _pc_row(self, sid, run, now):
@@ -276,15 +325,18 @@ class ClaudeCodeAgent(Agent):
     def sessions(self):
         rows, now = self.runner.rows(), time.time()
         runs = {r["id"]: r for r in self.pc.rows()}
-        for sid in self._picked():
+        picked = self._picked()
+        for sid in self._shown():
             r = self._pc_row(sid, runs.get(sid), now)
             if r:
+                if sid not in picked:
+                    r["auto"] = True                         # 저절로 뜬 것 (폰 알림은 질문만)
                 rows.append(r)
         return rows
 
     def app_ask(self, sid):
         """기기에 올린 PC 세션이 PC 앱 질문 창에서 기다리는 객관식 {"tid", "questions"} 또는 None."""
-        if sid not in self._picked() or self.pc.busy(sid):
+        if sid not in self._shown() or self.pc.busy(sid):
             return None
         p = claude_history.find(self.claude_dir(), sid)
         try:
@@ -293,7 +345,7 @@ class ClaudeCodeAgent(Agent):
             return None
 
     def detail(self, sid, n=1):
-        if sid in self._picked():
+        if sid in self._shown():
             p = claude_history.find(self.claude_dir(), sid)
             return claude_history.feed(p, n) if p else None
         return self.runner.detail(sid, n)
@@ -338,7 +390,7 @@ class ClaudeCodeAgent(Agent):
         return True, err
 
     def tell(self, sid, text, files=(), mid=None):
-        if sid is None or sid not in self._picked():
+        if sid is None or sid not in self._shown():
             return self.runner.tell(sid, text, files, mid)
         d = self._info(sid)
         if d is None:
@@ -382,7 +434,7 @@ class ClaudeCodeAgent(Agent):
             items = self._appq.pop(sid, [])
         if not items:
             return
-        d = self._info(sid) if sid in self._picked() else None
+        d = self._info(sid) if sid in self._shown() else None
         if d is None:                                        # 목록에서 뺐거나 기록이 없어짐 = 버림
             for _, _, mid in items:
                 self._note(sid, mid, "drop")
@@ -412,7 +464,7 @@ class ClaudeCodeAgent(Agent):
 
     def cut(self, sid, text, files=(), mid=None):
         """끼어들기: 뇌가 돌리는 차례만 멈추고 이 말 먼저. PC 앱에서 일하는 중이면 NO_CUT."""
-        if sid is None or sid not in self._picked():
+        if sid is None or sid not in self._shown():
             return self.runner.cut(sid, text, files, mid)
         if self.pc.busy(sid):
             return self.pc.cut(sid, text, files, mid)
@@ -423,7 +475,7 @@ class ClaudeCodeAgent(Agent):
 
     def seen(self, sid, items):
         """훅으로 넣은 말 [(mid, 원문, 넣은 시각)] 중 기록에 나타난 mid 들."""
-        p = claude_history.find(self.claude_dir(), sid) if sid in self._picked() else None
+        p = claude_history.find(self.claude_dir(), sid) if sid in self._shown() else None
         if p is None or not items:
             return set()
         try:

@@ -111,7 +111,8 @@ function hvAiSync() {
     if (was === "working" && (s.state === "done" || s.state === "question") && (sleeping || !MUSE.here() || tabNow().sid !== s.id)) HV.jump = s.id;
   });
   HV.order = HV.order.concat(ids.filter(id => !HV.order.includes(id))).slice(-200);   // 1.4.18 잠깐 빠진 세션도 자리 기억 (빼면 돌아올 때 맨 끝으로 가서 순서가 바뀜)
-  const vis = HV.order.filter(id => ids.includes(id));
+  const isQ = id => find(id).state === "question" ? 0 : 1;
+  const vis = HV.order.filter(id => ids.includes(id)).sort((a, b) => isQ(a) - isQ(b));   // 1.6.2 물어보는 세션이 맨 앞 (답하면 제자리로)
   const mon = msgOn(), k = JSON.stringify([vis.map(id => [id, find(id).title]), mon]);
   if (k !== HV.aik) {
     const first = !HV.aik; HV.aik = k;

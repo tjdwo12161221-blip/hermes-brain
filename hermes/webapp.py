@@ -7,7 +7,7 @@ GET  /api/web/state                        상태 한 번에 (device = 가상 �
 GET  /api/web/sessions                     켜진 클로드 계정 모두의 PC 세션 최근 목록 (agent = 계정 key · name = 바꾼 이름)
 GET  /api/web/accounts                     찾은 클로드 로그인 폴더 {found: [{dir, label, email, plan, expires, added}], busy}
 POST /api/web/pair {name, ssid, pw}        짝 키 + QR (SVG 글, 메모리에만)
-POST /api/web/unpair {name} · pick {agent, id, on} · gemini {on, agree} · allow_all {on} · recheck
+POST /api/web/unpair {name} · pick {agent, id, on} · auto_sessions {on} · gemini {on, agree} · allow_all {on} · recheck
 POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 안 받음) → 다음 claudeN 어댑터를 뇌에 더함
      account_remove {key} (기본 계정 빼고) · account {key, name} · agent {key, on} · new_agent {key}
      rename {agent, id, title} ("" = 원래 이름) · phone {} → 폰용 QR {svg, expires_s, hint}
@@ -114,7 +114,7 @@ def _thread(f):
     threading.Thread(target=f, name="hermes-web-doctor", daemon=True).start()
 
 
-POSTS = ("pair", "unpair", "pick", "gemini", "allow_all", "recheck",
+POSTS = ("pair", "unpair", "pick", "auto_sessions", "gemini", "allow_all", "recheck",
          "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
          "stt_key", "stt_check", "games_open", "key_new", "hide",
          "tg_start", "tg_code", "tg_pw", "tg_off", "mail_set", "mail_off")
@@ -285,6 +285,7 @@ class Web:
             "devices": devs,
             "devices_error": bad,
             "allow_all": bool(self.mem.allow_all),
+            "auto_sessions": bool(self.cfg.get("auto_sessions")),   # 최근 세션 저절로 띄우기 (1.6.2)
             "gemini": {"on": bool(g.get("on")), "consent": bool(g.get("consent")), "warning": consent.WARNING},
             "fw": self._c("fw", {"v3": None, "v1": None}),
             "crash_count": self._c("crash_count", 0),
@@ -370,6 +371,14 @@ class Web:
             return 404, {"error": "세션을 고를 수 없어요"}
         if not a.pick(sid, on):                        # 참 = 됨, 거짓 = 기록 없음 · 뇌가 연 세션 · 이미 가득 (id 이상 = ValueError)
             return 409, {"error": "이 세션은 고를 수 없어요 (기록 없음 · 뇌가 연 세션 · 이미 20 개)"}
+        return 200, {"ok": True}
+
+    def auto_sessions(self, d):
+        """하루 안에 쓴 세션을 고르지 않아도 기기에 (1.6.2) 켜기 · 끄기."""
+        on = d.get("on")
+        if not isinstance(on, bool):
+            raise ValueError("본문 모양")
+        self.cfg.set("auto_sessions", on)
         return 200, {"ok": True}
 
     def gemini(self, d):
@@ -492,7 +501,7 @@ class Web:
         return 200, {"ok": True}
 
     def hide(self, d):
-        """첫 화면 세션 목록에서 숨기기 · 다시 보이기 (기록 · 기기 목록은 그대로)."""
+        """첫 화면 세션 목록에서 숨기기 · 다시 보이기 (기록 · 직접 켠 것은 그대로, 저절로 뜬 것은 기기에서도 빠짐)."""
         key, sid, on = d.get("agent"), d.get("id"), d.get("on")
         if not isinstance(key, str) or not isinstance(sid, str) or not isinstance(on, bool) or not LOCAL_ID.match(sid) or ".." in sid:
             raise ValueError("본문 모양")

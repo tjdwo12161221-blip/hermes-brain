@@ -40,6 +40,7 @@ export interface WebState {
   devices: Device[]
   devices_error?: string | null
   allow_all: boolean
+  auto_sessions?: boolean // 최근 세션 저절로 띄우기 (1.6.2)
   gemini: { on: boolean; consent: boolean; warning: string }
   fw?: { v3?: Fw | null; v1?: Fw | null }
   crash_count?: number

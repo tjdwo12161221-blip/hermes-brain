@@ -22,13 +22,14 @@ const TITLE_N = 40
 const ALL = "_all"
 
 export function Sessions() {
-  const { S, ses, sesErr, flash, loadSes } = useBrain()
+  const { S, ses, sesErr, flash, loadSes, load } = useBrain()
   const [tab, setTab] = useState<string>(ALL)
   const [q, setQ] = useState("")
   const [all, setAll] = useState(false)
   const [want, setWant] = useState<Record<string, boolean>>({}) // 보낸 뒤 답 올 때까지
   const [edit, setEdit] = useState<Session | null>(null)
   const [showHid, setShowHid] = useState(false)
+  const [autoWant, setAutoWant] = useState<boolean | null>(null)
 
   const claudes = (S?.agents || []).filter((a) => kindOf(a) === "claude")
   const byKey: Record<string, Agent> = Object.fromEntries((S?.agents || []).map((a) => [a.key, a]))
@@ -65,6 +66,18 @@ export function Sessions() {
     loadSes()
   }
 
+  async function onAuto(on: boolean) {
+    setAutoWant(on)
+    try {
+      await api("auto_sessions", { on })
+      await load()
+    } catch (e) {
+      flash(errText(e))
+    }
+    setAutoWant(null)
+    loadSes()
+  }
+
   let quiet = ""
   if (ses === null) quiet = sesErr ? "세션 목록을 못 읽어요" : "읽는 중…"
   else if (!list.length) quiet = "PC 클로드 세션이 없어요"
@@ -94,6 +107,14 @@ export function Sessions() {
             <InputGroupInput className="h-full" type="search" placeholder="세션 검색" value={q} onChange={(e) => setQ(e.target.value)} aria-label="세션 검색" />
           </InputGroup>
         </div>
+        <Separator />
+        <label className="flex min-h-16 items-center gap-3 px-4 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">최근 세션 저절로 켜기</p>
+            <p className="text-xs text-muted-foreground">하루 안에 쓴 세션 · 계정마다 5 개쯤 · 폰 알림은 질문만</p>
+          </div>
+          <Switch checked={autoWant ?? !!S?.auto_sessions} disabled={!S || autoWant !== null} onCheckedChange={onAuto} aria-label="최근 세션 저절로 켜기" className={SWITCH_HIT} />
+        </label>
         <Separator />
         {quiet && <p className="px-4 py-3 text-sm text-muted-foreground">{quiet}</p>}
         {shown.map((s, i) => {
@@ -146,7 +167,7 @@ export function Sessions() {
         ) : null}
         {hidN ? <MoreRow onClick={() => setShowHid(!showHid)}>{showHid ? "숨긴 세션 빼고 보기" : `숨긴 세션 보기 (${hidN} 개)`}</MoreRow> : null}
       </Card>
-      <p className="mt-2 px-1 text-xs text-muted-foreground">켠 세션만 기기 목록에 보여요. 연필 = 기기에 보일 이름 · 목록에서 숨기기.</p>
+      <p className="mt-2 px-1 text-xs text-muted-foreground">켠 세션만 기기 목록에 보여요. 끈 세션은 저절로 다시 켜지지 않아요. 연필 = 기기에 보일 이름 · 목록에서 숨기기.</p>
       <RenameSession s={edit} onClose={() => setEdit(null)} />
     </section>
   )

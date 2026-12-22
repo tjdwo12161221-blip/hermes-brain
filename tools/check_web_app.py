@@ -403,7 +403,7 @@ def pc_main(r, scheme):
         if p.get_by_role("switch", name=re.compile("^기기에 보이기")).count() != 1:
             r.fail(g.name, "검색 「배포」 결과가 한 줄이 아님")
         g.shot("session_search")
-        p.get_by_role("button", name="기기에 보일 이름: 배포 준비").click()
+        p.get_by_role("button", name="이름 · 숨기기: 배포 준비").click()
         dlg.wait_for()
         dlg.get_by_label("이름").fill("배포")
         g.shot("session_rename")

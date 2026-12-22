@@ -46,10 +46,14 @@ def claude_agent(cfg, key="claude", permit_cfg=None):
     """클로드 계정 하나의 어댑터. key = "claude" (기본 계정 = 기본 폴더) · "claude2" … (설정의 dir 폴더).
     permit_cfg = 어댑터 key → 허락 도구 설정 파일 쓰개 (permit_writer), 없으면 허락 문 없음."""
     a = cfg.agent(key)
-    return ClaudeCodeAgent(config.agent_store(key), config.work_dir(), timeout=int(cfg.get("turn_timeout_s") or 1800),
+    ad = ClaudeCodeAgent(config.agent_store(key), config.work_dir(), timeout=int(cfg.get("turn_timeout_s") or 1800),
                            permit=permit_cfg(key) if permit_cfg else None, mode=cfg.get("claude_mode"), key=key,
                            claude_dir=None if key == "claude" else a.get("dir"), name=str(a.get("name") or ""),
                            hook=pc_hook.tell)
+    pre = key + ":"
+    ad.auto = lambda: ({x[len(pre):] for x in cfg.get("hidden_sessions") or [] if isinstance(x, str) and x.startswith(pre)}
+                       if cfg.get("auto_sessions") else None)      # 저절로 띄우기 (1.6.2)
+    return ad
 
 
 def build_agents(cfg, permit_cfg=None):

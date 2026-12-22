@@ -53,8 +53,9 @@ def keyed(monkeypatch):
 
 
 def pcm(seconds, v=1000):
+    """말소리 흉내: 0.1 초 조용 · 0.1 초 소리 (크기 v)."""
     n = int(16000 * seconds)
-    return (v.to_bytes(2, "little", signed=True)) * n
+    return b"".join((v if i // 1600 % 2 and i % 2 else -v if i // 1600 % 2 else 0).to_bytes(2, "little", signed=True) for i in range(n))
 
 
 def wav_file(path, seconds):
@@ -113,7 +114,7 @@ def test_voice_sends_wav_with_key_header(keyed, cfg, caplog):
     assert c["method"] == "POST"
     assert c["url"] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
     assert c["headers"]["x-goog-api-key"] == KEY and KEY not in c["url"]
-    assert fake.audio() == (16000, 1, pcm(1.5))
+    assert fake.audio() == (16000, 1, stt.louder(pcm(1.5)))
     assert "오늘" not in caplog.text and KEY not in caplog.text                # 받아 적은 글 · 키는 로그에 없음
 
 

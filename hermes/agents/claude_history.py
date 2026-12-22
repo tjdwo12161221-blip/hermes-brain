@@ -374,6 +374,42 @@ def info(path, now=None):
             "start": d["start"] if working else None, "pend": d.get("pend")}
 
 
+_autorun = {}                                                # 경로 → 사람 없이 돌린 세션인가 (한 번 정해지면 안 바뀜)
+
+
+def auto_run(path):
+    """사람이 연 세션이 아니라 프로그램이 돌린 기록 (claude -p · SDK) 인가: 첫머리 entrypoint 가 sdk-…"""
+    k = str(path)
+    if k in _autorun:
+        return _autorun[k]
+    try:
+        with open(path, "rb") as f:
+            data = f.read(HEAD_BYTES)
+    except OSError:
+        return False
+    for raw in data.split(b"\n"):
+        r = _load(raw) if b'"entrypoint"' in raw else None
+        if r is not None and r.get("entrypoint"):
+            if len(_autorun) > 2000:
+                _autorun.clear()
+            _autorun[k] = str(r["entrypoint"]).startswith("sdk")
+            return _autorun[k]
+    return False
+
+
+def used(claude_dir, since):
+    """since (시각) 뒤에 바뀐 기록 경로들, 새것 먼저."""
+    got = []
+    for f in (Path(claude_dir) / "projects").glob("*/*.jsonl"):
+        try:
+            m = f.stat().st_mtime
+        except OSError:
+            continue
+        if m >= since and ID_RE.match(f.stem):
+            got.append((m, f))
+    return [f for _, f in sorted(got, key=lambda x: x[0], reverse=True)]
+
+
 def recent(claude_dir, limit=40, skip_cwds=(), skip_ids=()):
     """새것 먼저 [{"id", "title", "cwd", "mtime", "state"}]. skip_cwds 폴더에서 연 세션 · skip_ids · 말이 없는 기록은 뺌."""
     skip = {_norm(c) for c in skip_cwds if c}

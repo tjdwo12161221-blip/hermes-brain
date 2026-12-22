@@ -71,6 +71,7 @@
     ],
     "devices_error": null,
     "allow_all": false,
+    "auto_sessions": true,
     "gemini": {
       "on": true,
       "consent": false,
@@ -272,6 +273,7 @@
     "v": "fake0001",
     "now": 1765500000.0,
     "allow_all": false,
+    "auto_sessions": true,
     "sessions": [
       {
         "id": "claude:aaa",
