@@ -379,7 +379,52 @@ def filein(c):                                       # 1.6.5 폰 녹음 파일 �
     c.need(p.evaluate("!!homeItems()[cur().sel].rec"), "돌아오면 방금 넣은 녹음이 골라져 있음")
 
 
-CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs, leave, filein)}
+def library(c):                                      # 1.6.6 녹음 목록: 듣기 · 이름 · 보내기 · 다시 보내기
+    import wave
+    b, told = c.s.apps.brain, []
+    b.full = {}
+    b.state = lambda: {"v": "x", "now": time.time(), "sessions": [
+        {"id": "echo:%d" % i, "title": n, "state": "done"} for i, n in enumerate(("설계 검토", "이름이 아주 길어서 한 줄에 다 안 들어가는 세션 " * 2))]}
+    b.send = lambda sid, text, **kw: told.append((sid, text)) or (200, {"ok": True, "how": "sent", "mid": 1, "error": None})
+    d = c.s.tmp / "data" / "recordings"
+    d.mkdir(parents=True, exist_ok=True)
+    for i, (mid, st) in enumerate((("261223_090000", "ready"), ("261222_140000", "done"), ("261221_110000", "ready"))):
+        if i < 2:
+            with wave.open(str(d / ("회의 녹음_%s.wav" % mid)), "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+                w.writeframes(bytes(range(256)) * 125 * (300 if i else 10))      # 10 초 · 300 초 (9.6 MB)
+        (d / (mid + ".json")).write_text(json.dumps({"id": mid, "kind": "회의", "at": "2026-12-%sT%s:00:00" % (mid[4:6], mid[7:9]), "status": st,
+                                                     "dur": 300 if i else 10, "title": "", "miss": [{"at": 70, "s": 12}] if i else []}), encoding="utf-8")
+    p = c.p
+    p.goto(c.base + "/")
+    p.click("button:has-text('녹음 목록')")
+    p.wait_for_selector("text=12월 22일 14:00 회의")
+    c.go(0.5)
+    c.shot("list")
+    c.need(p.locator("[aria-label$=듣기]").count() == 0 and p.locator("text=파일 없음").count() == 1, "접힌 목록 · 파일 없는 것 표시")
+    p.click("button:has-text('12월 22일 14:00')")
+    p.wait_for_selector("audio")
+    a = "document.querySelector('audio')"
+    p.evaluate(a + ".play()")
+    c.wait(a + ".currentTime > 0.3")
+    p.evaluate("%s.currentTime = 200" % a)                 # 가운데로 건너뛰기
+    c.wait(a + ".currentTime > 200.3")
+    c.need(abs(p.evaluate(a + ".duration") - 300) < 1, "소리가 나고 · 건너뛰어도 이어짐 · 길이")
+    p.fill("[aria-label='녹음 이름']", "감리 회의")
+    p.click("button:has-text('이름 저장')")
+    p.wait_for_selector("text=이름을 바꿨어요")
+    p.click("[aria-label='보낼 세션']")
+    p.click("[role=option]:has-text('설계 검토')")
+    p.click("button:text-is('보내기')")
+    p.wait_for_selector("text=보냈어요")
+    c.go(0.4)
+    c.shot("open")
+    c.need(len(told) == 1 and told[0][0] == "echo:0" and "감리 회의" in told[0][1] and "빠진 곳" in told[0][1], "그 세션에 이름 · 경로가 감")
+    c.need(p.locator("button:text-is('다시 보내기')").count() == 1, "보낸 뒤 = 다시 보내기")
+    c.need(p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "옆으로 안 넘침")
+
+
+CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs, leave, filein, library)}
 
 
 def main():

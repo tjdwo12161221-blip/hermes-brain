@@ -485,6 +485,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/view":
             q.setdefault("fit", "phone")              # 실물 기기 화면은 늘 좁음 → HTML 은 폰 폭 종이로 (펌웨어 안 고쳐도 됨)
         code, obj = api_get(self.server.brain, path, q)
+        apps = getattr(self.server.brain, "devapps", None)
+        if path == "/api/state" and code == 200 and apps:   # 녹음 카드 (1.6.6): 펌웨어는 전부터 읽음 · 가상 기기와 같은 목록
+            obj = apps.with_recs(obj)
         self.out(code, obj, "image/jpeg") if isinstance(obj, bytes) else self.out(code, obj)
 
     def _post(self):

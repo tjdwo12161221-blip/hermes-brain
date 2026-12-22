@@ -15,6 +15,8 @@ POST /api/meet/start · chunk?id=&seq= · stop {"id"}   ·   GET /api/meet/live?
      1.6.0: 끝난 뒤 받아쓰기 · 요약은 안 함 (뇌는 전달만) → 소리 파일 경로를 세션에 넘기면 받아쓰기는 그 세션이.
 GET  /api/rec?id=  · POST /api/rec {"id", "act": send|done|retry, "sid"} (send = /api/recs/hand 한 개, retry = 파일 다시 보기)
      카드 = recordings/<id>.json (옛 판 전문 = recordings/<id>.txt 가 있으면 lines). /api/state 의 recs = 처리 중 · 볼 것 · 실패 · 보낼 대기 (7 일 · 최신 10)
+     act "name" + "title" = 이름 바꾸기 (1.6.6)
+GET  /api/recs · /api/rec/sound?id=   제어 앱만 (1.6.6): 지금까지의 녹음 전부 (보낸 것 · 치운 것도) · 소리 (Range 조각)
 GET  /api/games · /api/games/rom?name= · GET·POST /api/games/file?name=&slot=&kind=
      롬 = games/*.gba, 세이브 칸 = games/saves/<롬 이름>/<n>.sav|.state (잠금 하나 · .bak 하나 · .tmp 바꿔치기)
 route() 는 (코드, JSON 값 또는 바이트) 를 돌려줌. 이진 본문은 read(종류, 상한) 로 받음 (상한 · 종류 검사는 웹앱).
@@ -40,7 +42,9 @@ log = logging.getLogger("hermes.apps")
 GET_PATHS = frozenset(("/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/meet/live"))
 POST_PATHS = frozenset(("/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
                         "/api/rec", "/api/rec/file", "/api/games/file", "/api/recs/hand", "/api/gal/hand"))
-PATHS = GET_PATHS | POST_PATHS
+SOUND = "/api/rec/sound"               # 1.6.6 제어 앱만 (기기 문엔 없음): 소리 듣기 (<audio> 라 머리말 없이 옴 · 조각으로)
+WEB_GET = frozenset(("/api/recs", SOUND))
+PATHS = GET_PATHS | POST_PATHS | WEB_GET
 PCM = "application/octet-stream"
 JPEG = "image/jpeg"
 VOICE_MAX = 16000 * 2 * 90          # 90 초
@@ -70,6 +74,13 @@ REC_KEYS = ("id", "kind", "who", "at", "dur", "status", "step", "title", "gist",
             "sent_to", "err")
 REC_SHOW = ("working", "ready", "failed", "queued")
 REC_DAYS, REC_N, LINES_N = 7, 10, 3000
+ALL_N, TITLE_N = 200, 60               # 제어 앱 녹음 목록 수 · 이름 글자 수
+SOUND_PART = 2_000_000                 # 듣기 한 번에 주는 크기 (브라우저가 이어서 또 물음)
+SOUND_TYPE = {"m4a": "audio/mp4", "mp4": "audio/mp4", "mov": "audio/mp4", "qta": "audio/mp4", "mp3": "audio/mpeg",
+              "wav": "audio/wav", "aac": "audio/aac", "ogg": "audio/ogg", "oga": "audio/ogg", "opus": "audio/ogg",
+              "webm": "audio/webm", "flac": "audio/flac", "3gp": "audio/3gpp", "3ga": "audio/3gpp", "amr": "audio/amr",
+              "caf": "audio/x-caf", "wma": "audio/x-ms-wma"}
+RANGE = re.compile(r"^bytes=([0-9]{1,15})-([0-9]{0,15})$")
 NO_GAME = "없는 게임 · 칸"
 PHOTO_ID = re.compile(r"^[0-9]{6}_[0-9]{6}(_[0-9]{1,3})?$")
 HAND_N, SAY_N = 20, 2000                # 한 번에 넘기는 수 · 한마디 글자 수
@@ -91,6 +102,11 @@ def query(qs):
     """쿼리 → {이름: 값} (값이 하나인 것만, 칸 8 개까지). 길이는 쓰는 쪽이 봄 (사진 메모는 200 자 넘을 수 있어서)."""
     q = urllib.parse.parse_qs(qs, keep_blank_values=True, max_num_fields=8)
     return {k: v[0] for k, v in q.items() if len(v) == 1}
+
+
+def _title(s):
+    """녹음 이름: 한 줄 · TITLE_N 글자 (세션에 보내는 줄에 들어가서 줄바꿈 · 못 쓰는 글자는 뺌)."""
+    return " ".join("".join(c if c.isprintable() else " " for c in s).split())[:TITLE_N].strip()
 
 
 def _replace(tmp, p):
@@ -144,6 +160,8 @@ class Apps:
         if method == "GET":
             if path == "/api/rec":
                 return self.rec_get(q)
+            if path == "/api/recs":
+                return 200, {"recs": self.recs_all()}
             if path == "/api/games":
                 return 200, {"games": self.games()}
             if path == "/api/games/rom":
@@ -513,7 +531,7 @@ class Apps:
             t = datetime.datetime.fromtimestamp(at) if at else now
         except (OSError, OverflowError, ValueError):
             t = now
-        title = " ".join("".join(c if c.isprintable() else " " for c in name.rsplit(".", 1)[0]).split())[:60]
+        title = _title(name.rsplit(".", 1)[0])
         self.dir("recordings").mkdir(parents=True, exist_ok=True)
         with self._mlk:
             mid = self._new_id()
@@ -676,11 +694,46 @@ class Apps:
             lines = []
         return 200, {"card": self._pub(c), "lines": lines[:LINES_N]}
 
+    def recs_all(self):
+        """제어 앱 녹음 목록: 새것 먼저, 보낸 것 · 치운 것까지. size 0 = 소리 파일이 없음."""
+        out = []
+        for c in self._cards()[:ALL_N]:
+            try:
+                n = self._sound(c).stat().st_size
+            except OSError:
+                n = 0
+            out.append(dict(self._pub(c), size=n))
+        return out
+
+    def sound(self, q, rng):
+        """듣기 조각 → (코드, 바이트, 종류, 덧붙일 머리말). Range 가 없거나 이상하면 처음부터."""
+        c = self._load(q.get("id", ""))
+        try:
+            p = self._sound(c) if c else None
+            size = p.stat().st_size if p else 0
+        except OSError:
+            size = 0
+        if not size:
+            return 404, b"", "text/plain", ()
+        m = RANGE.match((rng or "").strip())
+        a = int(m.group(1)) if m else 0
+        if a >= size:
+            return 416, b"", "text/plain", (("Content-Range", "bytes */%d" % size),)
+        b = min(int(m.group(2)) if m and m.group(2) else size - 1, size - 1, a + SOUND_PART - 1)
+        with open(p, "rb") as f:
+            f.seek(a)
+            data = f.read(max(0, b - a + 1))
+        kind = SOUND_TYPE.get(p.suffix[1:].lower(), "application/octet-stream")
+        head = (("Accept-Ranges", "bytes"),)
+        if not m and len(data) == size:
+            return 200, data, kind, head
+        return 206, data, kind, head + (("Content-Range", "bytes %d-%d/%d" % (a, a + len(data) - 1, size)),)
+
     def message(self, c):
-        """세션에 보낼 녹음 줄: 「[녹음 · 시각 · 길이] 경로」 (받아쓰기는 그 세션이)."""
+        """세션에 보낼 녹음 줄: 「[녹음 · 이름 · 시각 · 길이] 경로」 (받아쓰기는 그 세션이)."""
         at = str(c.get("at") or "")[5:16].replace("T", " ")
         miss = ", ".join("%s 뒤 %d초" % (stt.fmt_ts(x["at"]), round(x["s"])) for x in (c.get("miss") or [])[:10])
-        head = ["폰 녹음" if c.get("file") else "녹음", at, stt.fmt_ts(c["dur"]) if c.get("dur") or not c.get("file") else ""]
+        head = ["폰 녹음" if c.get("file") else "녹음", str(c.get("title") or ""), at, stt.fmt_ts(c["dur"]) if c.get("dur") or not c.get("file") else ""]
         return "[%s%s] %s" % (" · ".join(x for x in head if x), " · 빠진 곳: " + miss if miss else "",
                               self._sound(c).resolve())
 
@@ -707,6 +760,10 @@ class Apps:
             return 404, {"ok": False, "error": "없는 녹음이에요", "how": ""}
         if act == "done":
             self._mark(cid, status="done")
+        elif act == "name":
+            if not isinstance(d.get("title"), str):
+                raise ValueError("title")
+            self._mark(cid, title=_title(d["title"]))
         elif act == "retry":
             if c.get("status") != "failed":
                 return 409, {"ok": False, "error": "실패한 것만 다시 해요", "how": ""}

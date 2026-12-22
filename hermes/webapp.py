@@ -760,10 +760,14 @@ class Web:
             except FileNotFoundError:                  # 가상 기기 화면이 아직 없는 판
                 return self.out(h, 404, {})
             return self.send(h, 200, data, ctype, base=DEV_HEADERS if path in DEV_FILES else HEADERS)
-        if h.headers.get("X-Hermes-Web") != "1":
+        sound = method == "GET" and path == devapps.SOUND   # <audio> 는 머리말을 못 붙임 → 쿠키 (SameSite=Strict) 만 봄
+        if not sound and h.headers.get("X-Hermes-Web") != "1":
             return self.out(h, 403, {})
         if not self.cookie_ok(h, port):
             return self.out(h, 401, {"error": LOCKED})
+        if sound:
+            code, data, kind, head = self.apps.sound(devapps.query(url.query), h.headers.get("Range"))
+            return self.send(h, code, data, kind, head, base=DEV_HEADERS)   # 다른 주소의 화면이 못 끼워 쓰게 (CORP)
         if path in devapps.PATHS:
             return self.vapp(h, method, path, url.query, here)
         if dev:
@@ -806,7 +810,7 @@ class Web:
                 code, obj = gate.api_get(self.brain, path, gate.parse_query(query))
                 if isinstance(obj, bytes):             # 보기 쪽 그림 (JPEG)
                     return self.send(h, code, obj, "image/jpeg")
-                if path == "/api/state" and code == 200:   # 가상 기기만: 녹음 카드 · 새 세션 계정 (기기 문은 그대로)
+                if path == "/api/state" and code == 200:   # 녹음 카드 (기기 문도 1.6.6 부터) · 새 세션 계정 (가상 기기만)
                     f = getattr(self.brain, "full", None) or {}
                     obj = dict(self.apps.with_recs(obj), accts=self.new_accts(),
                                full={r["id"]: f[r["id"]] for r in obj.get("sessions") or [] if r.get("id") in f})
@@ -854,7 +858,7 @@ class Web:
 
     def vapp(self, h, method, path, query, here):
         """가상 기기 앱 (devapps) 요청 하나. 오류도 늘 JSON, 롬 · 세이브 GET 만 바이트."""
-        if path not in (devapps.GET_PATHS if method == "GET" else devapps.POST_PATHS if method == "POST" else ()):
+        if path not in (devapps.GET_PATHS | devapps.WEB_GET if method == "GET" else devapps.POST_PATHS if method == "POST" else ()):
             return self.out(h, 404, {})                # 본문은 안 씀 (작으면 send 가 읽어 버림) · 연결을 닫음
         if method == "POST" and not self.same_origin(h, here):
             return self.out(h, 403, {})
