@@ -74,6 +74,7 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `POST /api/msgs/hand` `{ids, sid, text?, cid?}` | 받은 말 (20 개까지) 을 세션에 넘김 = `/api/tell` 과 같은 길 (how · cid). 첨부는 이때 자료 폴더 `inbox_files\` 에 받아 경로를 넣음. 글이 길면 전문은 파일로 |
 | `POST /api/drafts/send` `{id, cid?}` · `/api/drafts/drop` `{id}` | 클로드가 `reply_draft` 로 맡긴 답장 보내기 · 버리기. 텔레 = 그 방에 원 글 답장, 메일 = Re: · In-Reply-To. 보내기는 기기 문 · 가상 기기 화면만 (같은 PC · 옆 칸 `from: "panel"` = 403) |
 | `POST /api/rec/file?key=&off=&size=&name=&at=&dur=` | 1.6.5 폰 녹음 파일 받기 (본문 = 조각 4 MB 까지, 파일 1 GB 까지). `key` = 파일마다 같은 16 진수, 빈 조각 = 어디까지 왔나 묻기. 답 `have` = 받은 바이트 → 거기부터 다음 조각, 다 오면 `id` = 녹음 카드 (종류 「폰 녹음」, 소리는 안 바꿈). 올리다 만 것은 7 일 둠 |
+| (명령) `hermes phone [off]` | 1.6.9 `phone.py`: `tailscale serve --bg --https=<웹 포트>` 로 폰용 주소 → 설정 `phone_host`. 웹앱 `phone_hosts()` 가 그 Host · `https://` Origin 만 더 받고, 폰 QR 도 그 주소로 |
 | `POST /api/web/net_open` | 1.6.8 이 PC 의 윈도우 네트워크 설정을 엶. 상태 `net.public` = 공용 네트워크 (확인할 때 같이 읽음). 기기 문 주소 따라가기 = `gate.watch_lan` → `Server.rebind` |
 | `POST /api/web/rec_watch` `{on, dir}` · `/api/web/recs_open` | 1.6.7 폰 녹음 저절로 받기 (`recwatch.py`): 폴더를 20 초마다 보고 새 소리 파일의 사본 → 카드. 켤 때 있던 파일은 안 가져옴. 상태 = `/api/web/state` 의 `rec_watch` · 저장 폴더를 탐색기로 |
 | `GET /api/recs` · `GET /api/rec/sound?id=` | 1.6.6 웹앱만 (기기 문엔 없음). 녹음 전부 (`size` 0 = 소리 파일 없음) · 소리 (Range 조각 2 MB 까지, `<audio>` 라 머리말 없이 쿠키만 봄). 이름 = `POST /api/rec {id, act: "name", title}` |

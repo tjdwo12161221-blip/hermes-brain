@@ -50,7 +50,7 @@ import types
 import urllib.parse
 from pathlib import Path
 
-from . import __version__, accounts, consent, devapps, gate, mdns, pair, stt, titles
+from . import __version__, accounts, consent, devapps, gate, mdns, pair, phone, stt, titles
 from .config import clean_text, data_dir, write_atomic
 
 log = logging.getLogger("hermes.web")
@@ -99,7 +99,8 @@ NAME_N, SSID_B, PW_N = 40, 32, 64  # 기기 이름 글자 · 와이파이 이름
 HIST_N = 40
 ACCT_N = 20                        # 계정 이름 글자
 PHONE_MAX = 5                      # 아직 안 쓴 폰 코드 최대 수
-PHONE_HINT = "Termius 등으로 %d 포트를 이 PC 로 전달한 폰 카메라로 찍기 (60 초 · 한 번만)"
+PHONE_HINT = "Termius 등으로 %d 포트를 이 PC 로 전달한 폰 카메라로 찍기 (60 초 · 한 번만) · 더 쉬운 길 = PC 터미널에서 hermes phone"
+PHONE_HINT_TS = "테일스케일을 켠 내 폰 카메라로 찍기 (60 초 · 한 번만)"
 LOCAL_ID = re.compile(r"^[A-Za-z0-9_\-.]{1,80}$")   # 어댑터 안 세션 id (앞붙임 없음)
 MAIN_DIR = "기본"                   # 기본 계정 폴더 표시
 LOCKED = "터미널에서 hermes open 으로 여세요"
@@ -697,13 +698,14 @@ class Web:
                 self._codes.pop(next(iter(self._codes)))
             self._codes[code] = now + QR_S
         try:
-            svg = qr_svg("http://127.0.0.1:%d/open?k=%s" % (port, code))
+            ph = self.phone_hosts()
+            svg = qr_svg(("https://%s/open?k=%s" % (ph[0], code)) if ph else "http://127.0.0.1:%d/open?k=%s" % (port, code))
         except Exception:
             with self._lk:
                 self._codes.pop(code, None)            # 그림을 못 만들면 코드도 버림
             raise
         log.info("폰 QR 을 만들었어요")
-        return 200, {"svg": svg, "expires_s": QR_S, "hint": PHONE_HINT % port}
+        return 200, {"svg": svg, "expires_s": QR_S, "hint": PHONE_HINT_TS if ph else PHONE_HINT % port}
 
     def code_ok(self, k):
         """폰 코드가 맞고 60 초 안이면 참. 맞으면 (늦었어도) 바로 버림 = 한 번만."""
@@ -749,7 +751,7 @@ class Web:
 
     def _handle(self, h, method):
         port = h.server.server_address[1]
-        here = ("127.0.0.1:%d" % port, "localhost:%d" % port)
+        here = ("127.0.0.1:%d" % port, "localhost:%d" % port) + self.phone_hosts()
         if h.client_address[0] not in LOOPBACK or (h.headers.get("Host") or "").strip().lower() not in here:
             return self.out(h, 403, {"error": "이 PC 에서 http://127.0.0.1:%d 로만 열려요" % port})
         url = urllib.parse.urlsplit(h.path)
@@ -812,7 +814,13 @@ class Web:
         self.out(h, code, obj)
 
     def same_origin(self, h, here):
-        return (h.headers.get("Origin") or "") in ["http://" + x for x in here]
+        ph = self.phone_hosts()
+        return (h.headers.get("Origin") or "") in ["https://" + x if x in ph else "http://" + x for x in here]
+
+    def phone_hosts(self):
+        """폰용 주소 (hermes phone 이 설정에 적은 테일스케일 이름:포트, 1.6.9). 테일스케일이 이 PC 안에서 넘겨 줌."""
+        ph = str(self.cfg.get("phone_host") or "").strip().lower()
+        return (ph,) if re.fullmatch(r"[a-z0-9.-]+%s:\d{1,5}" % re.escape(phone.TAILNET), ph) else ()
 
     def vdev(self, h, method, path, query, here):
         """가상 기기 요청 하나: 기기 문과 같은 코드 · 같은 응답 (오류 모양도 gate 그대로). seen 엔 안 남김."""

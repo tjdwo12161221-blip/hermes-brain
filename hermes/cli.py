@@ -7,7 +7,8 @@
   hermes devices            짝 맞춘 기기
   hermes run                뇌 켜기. 끄기 = Ctrl+C
   hermes open               PC 웹앱 열기 (상태 · 기기 더하기 · 세션 고르기 · 허락)
-  hermes open --url         웹앱 키 든 주소만 찍기 (SSH 포트 전달로 폰에서 열 때, 남에게 보이지 않게)
+  hermes phone [off]        폰에서 웹앱 열기: 테일스케일로 내 기기끼리만 보이는 주소 만들기 · 끄기
+hermes open --url         웹앱 키 든 주소만 찍기 (SSH 포트 전달로 폰에서 열 때, 남에게 보이지 않게)
   hermes update            새 판으로 (태그 단위 · 기기 펌웨어도 같이)
   hermes fw-fetch           기기 펌웨어 새 판만 받기
   hermes gemini on|off      제미나이 「묻지 않고 실행」 동의
@@ -26,7 +27,7 @@ import types
 import webbrowser
 from pathlib import Path
 
-from . import (__version__, accounts, appask, config, consent, devfw, gate, local, mail, mdns, msgs, pair, permit, plugins, setup,
+from . import (__version__, accounts, appask, config, consent, devfw, gate, local, mail, mdns, msgs, pair, permit, phone, plugins, setup,
                tg, update, viewer, phrases, pckey, webapp, webpush, winjob, winsetup)
 from .agents import pc_hook
 from .agents.claude_code import ClaudeCodeAgent
@@ -306,6 +307,13 @@ def main(argv=None):
         webbrowser.open(url)                                          # 키 든 주소는 화면 · 로그에 안 찍음
         print("웹앱: http://127.0.0.1:%d/" % port)
         return 0
+    if cmd == "phone":
+        lines = phone.off(cfg) if argv[1:2] == ["off"] else phone.on(cfg)[0]
+        for ok, text in lines:
+            print(("  OK  " if ok else "  !!  ") + text)
+        if all(ok for ok, _ in lines) and argv[1:2] != ["off"]:
+            print("폰에 테일스케일을 켜고, 웹앱 (hermes open) 의 폰 QR 을 폰 카메라로 찍으세요. 끄기 = hermes phone off")
+        return 0 if all(ok for ok, _ in lines) else 1
     if cmd == "pair":
         return cmd_pair(cfg, argv)
     if cmd == "unpair" and len(argv) > 1:

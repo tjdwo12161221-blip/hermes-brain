@@ -26,6 +26,7 @@ DEFAULTS = {
         "gemini": {"on": True, "consent": False},
         "echo": {"on": False},      # 시험용
     },
+    "phone_host": "",               # 폰용 주소 (테일스케일 이름:포트, hermes phone 이 적음 · 1.6.9)
     "rec_watch": {"on": False, "dir": ""},   # 폰 녹음이 들어오는 PC 폴더 (1.6.7, recwatch.py)
     "device": {},                   # 기기 설정 (/api/settings) 그대로
 }
