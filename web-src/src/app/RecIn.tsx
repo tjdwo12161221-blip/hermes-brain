@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react"
-import { UploadIcon } from "lucide-react"
+import { FolderOpenIcon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
+import { Switch } from "@/components/ui/switch"
+import { api, errText } from "./api"
+import { SWITCH_HIT } from "./bits"
+import { useBrain } from "./brain"
+import { ago } from "./format"
 import { Group, Head, Row } from "./More"
 
 // 1.6.5 폰 녹음 가져오기: 다른 앱으로 녹음한 파일을 조각으로 올림 → 기기 녹음 칸 카드.
@@ -171,6 +177,63 @@ export function RecInPane() {
           ? "다 올라갈 때까지 이 화면을 켜 두세요. 닫혔으면 같은 파일을 다시 고르면 이어서 올라가요."
           : "아이폰 음성 메모는 공유 → 파일에 저장을 먼저 하고 여기서 고르세요. 통화 · 녹음 앱 파일도 돼요."}
       </p>
+      <AutoIn />
     </>
+  )
+}
+
+/** 1.6.7 저절로 받기: 폰 녹음이 들어오는 PC 폴더를 지켜보다 새 파일의 사본을 저장 */
+function AutoIn() {
+  const { S, load } = useBrain()
+  const w = S?.rec_watch
+  const [dir, setDir] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState("")
+  if (!w) return null
+  const path = dir ?? w.dir
+
+  async function run(what: "rec_watch" | "recs_open", body: object) {
+    setBusy(true)
+    setErr("")
+    try {
+      await api(what, body)
+      if (what === "rec_watch") setDir(null)
+    } catch (e) {
+      setErr(errText(e))
+    }
+    await load()
+    setBusy(false)
+  }
+  function flip(on: boolean) {
+    if (on && !path.trim()) return setErr("폴더를 먼저 적어 주세요")
+    run("rec_watch", { on, dir: path })
+  }
+  const bad = err || w.err
+
+  return (
+    <Group>
+      <Row
+        title="저절로 받기"
+        sub="PC 폴더에 새 녹음이 오면 사본을 저장해요. 폰에서 지워도 남아요"
+        right={<Switch checked={w.on} onCheckedChange={flip} disabled={busy} aria-label="저절로 받기" className={SWITCH_HIT} />}
+      />
+      {w.on ? (
+        <>
+          <Row title="지켜보는 폴더" sub={<span className="[overflow-wrap:anywhere]">{w.dir}</span>} />
+          <Row title="저장하는 폴더" sub={<span className="[overflow-wrap:anywhere]">{w.to}</span>} />
+          {w.last && <Row title="마지막으로 받음" right={ago(w.last)} />}
+          <Button variant="ghost" className="h-12 w-full gap-2 rounded-none border-t text-info-foreground" onClick={() => run("recs_open", {})} disabled={busy}>
+            <FolderOpenIcon />
+            PC에서 저장 폴더 열기
+          </Button>
+        </>
+      ) : (
+        <div className="flex flex-col gap-2 border-t p-4">
+          <Input value={path} onChange={(e) => setDir(e.target.value)} placeholder="D:\폰 녹음" aria-label="폰 녹음이 들어오는 폴더" className="h-11" />
+          <p className="text-xs break-keep text-muted-foreground">Syncthing · OneDrive 같은 앱이 폰 녹음을 넣어 주는 PC 폴더예요. 켠 뒤에 오는 것부터 받고, 통화 녹음이 있으면 통화도 받아요.</p>
+        </div>
+      )}
+      {bad && <p className="border-t px-4 py-3 text-sm text-destructive">{bad}</p>}
+    </Group>
   )
 }

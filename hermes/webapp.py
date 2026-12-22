@@ -117,7 +117,7 @@ def _thread(f):
 
 POSTS = ("pair", "unpair", "pick", "auto_sessions", "gemini", "allow_all", "recheck",
          "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
-         "stt_key", "stt_check", "games_open", "key_new", "hide",
+         "stt_key", "stt_check", "games_open", "rec_watch", "recs_open", "key_new", "hide",
          "tg_start", "tg_code", "tg_pw", "tg_off", "mail_set", "mail_off")
 HIDE_MAX = 500                     # 첫 화면 세션 목록에서 숨긴 것 (agent:id) 최대 수
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
@@ -295,6 +295,7 @@ class Web:
             "device": (WEB_DIR / "device.html").is_file(),      # 가상 기기 화면이 든 판인가 (단추 보이기)
             "new_agent": self._new_agent(),
             "stt": stt.state(self.cfg),                         # 받아쓰기 키 (어디서만, 원문 없음) · 모델
+            "rec_watch": self.apps.phone.state(),               # 폰 녹음 저절로 받기 (1.6.7)
             "games": self.apps.games_state(),                   # 롬 폴더 · 롬 수
             "tg": self.links["tg"].state() if "tg" in self.links else None,       # 받은 말 연결 (1.6.0)
             "mail": self.links["mail"].state() if "mail" in self.links else None,
@@ -606,6 +607,13 @@ class Web:
         except stt.SttError as e:
             return e.code, {"ok": False, "error": str(e)}
         return 200, {"ok": True, "error": None}
+
+    def rec_watch(self, d):
+        """폰 녹음 저절로 받기 {on, dir} (1.6.7)."""
+        return self.apps.phone.set(d)
+
+    def recs_open(self, d):
+        return self.apps.recs_open()
 
     def games_open(self, d):
         return self.apps.games_open()

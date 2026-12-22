@@ -424,7 +424,53 @@ def library(c):                                      # 1.6.6 녹음 목록: 듣�
     c.need(p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "옆으로 안 넘침")
 
 
-CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs, leave, filein, library)}
+def auto(c):                                         # 1.6.7 저절로 받기: 폴더 켜기 · 통화 받기 · 목록 거르기
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from tests.test_v167 import m4a
+    c.s.apps.brain.full = {}
+    d = c.s.tmp / "phone"
+    (d / "Call").mkdir(parents=True)
+    (d / "옛것.m4a").write_bytes(m4a(5))
+    p, w = c.p, c.s.apps.phone
+    p.goto(c.base + "/#rec")
+    sw = p.locator("[role=switch][aria-label='저절로 받기']")
+    sw.click()
+    p.wait_for_selector("text=폴더를 먼저 적어 주세요")
+    box = p.locator("[aria-label='폰 녹음이 들어오는 폴더']")
+    box.fill(str(d / "없음"))
+    sw.click()
+    p.wait_for_selector("text=그 폴더가 없어요")
+    c.need(box.input_value() == str(d / "없음") and sw.get_attribute("aria-checked") == "false", "틀린 폴더 = 안 켜짐 · 적은 글 그대로")
+    c.shot("off")
+    box.fill('"%s"' % d)                                    # 탐색기 「경로로 복사」 = 따옴표가 붙음
+    sw.click()
+    p.wait_for_selector("text=지켜보는 폴더")
+    for i in range(60):
+        (d / "Call" / ("통화 예시 과장님%d_261222_14%02d00.m4a" % (i, i))).write_bytes(m4a(65 + i, b"z" * i))
+    (d / "현장 회의.m4a").write_bytes(m4a(3600))
+    w.scan(), w.scan()
+    c.need(len(c.s.cards()) == 61, "새로 온 61 개만 (옛것 빼고)")
+    p.reload()
+    p.wait_for_selector("text=마지막으로 받음")
+    c.go(0.4)
+    c.shot("on")
+    c.need(p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "옆으로 안 넘침")
+    p.goto(c.base + "/#recs")
+    p.reload()
+    p.wait_for_selector("text=11개 더 보기")
+    c.go(0.4)
+    c.shot("all")
+    p.click("button:text-is('11개 더 보기')")
+    c.need(p.locator("button[aria-expanded]:has-text('통화 ·')").count() == 60, "더 보기 = 전부")
+    p.click("button:text-is('녹음만')")
+    c.need(p.locator("button[aria-expanded]:has-text('현장 회의')").count() == 1 and p.locator("button[aria-expanded]:has-text('통화 ·')").count() == 0, "녹음만")
+    p.goto(c.base + "/device")
+    c.tap()
+    c.go(2)
+    c.shot("dev")
+
+
+CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs, leave, filein, library, auto)}
 
 
 def main():

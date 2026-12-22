@@ -35,7 +35,7 @@ import urllib.parse
 import wave
 from pathlib import Path
 
-from . import config, gate, outbox, stt
+from . import config, gate, outbox, recwatch, stt
 from .config import write_atomic
 
 log = logging.getLogger("hermes.apps")
@@ -74,7 +74,8 @@ REC_KEYS = ("id", "kind", "who", "at", "dur", "status", "step", "title", "gist",
             "sent_to", "err")
 REC_SHOW = ("working", "ready", "failed", "queued")
 REC_DAYS, REC_N, LINES_N = 7, 10, 3000
-ALL_N, TITLE_N = 200, 60               # 제어 앱 녹음 목록 수 · 이름 글자 수
+CALL_N = 5                             # 그 10 개 중 통화는 이만큼까지 (통화가 많아도 회의 녹음이 안 밀리게)
+ALL_N, TITLE_N = 2000, 60              # 제어 앱 녹음 목록 수 · 이름 글자 수
 SOUND_PART = 2_000_000                 # 듣기 한 번에 주는 크기 (브라우저가 이어서 또 물음)
 SOUND_TYPE = {"m4a": "audio/mp4", "mp4": "audio/mp4", "mov": "audio/mp4", "qta": "audio/mp4", "mp3": "audio/mpeg",
               "wav": "audio/wav", "aac": "audio/aac", "ogg": "audio/ogg", "oga": "audio/ogg", "opus": "audio/ogg",
@@ -137,6 +138,7 @@ class Apps:
         self._wlk = threading.Lock()
         self._watching = False
         self._llk = threading.Lock()                   # 자막
+        self.phone = recwatch.RecWatch(self, FILE_EXT, FILE_MAX)   # 폰 녹음 저절로 받기 (1.6.7)
         self._live = {}                                # 녹음 id → {"cur" 바이트, "lines", "n", "busy", "err", "until"}
 
     # ---- 폴더 ----
@@ -151,6 +153,8 @@ class Apps:
                 self._mark(c["id"], status="failed", step="", err="뇌가 처리 중에 꺼졌어요")
         if any(self.dir("meet_parts").glob("*.json")):
             self._watch()
+        if self.watch:
+            self.phone.start()
 
     # ---- 길 나누기 ----
 
@@ -519,25 +523,27 @@ class Apps:
                 have += len(data)
             if have < size:
                 return 200, {"ok": True, "error": None, "have": have, "id": ""}
-            mid = self._file_card(part, name, ext, at, dur)
+            mid = self.file_card(part, name.rsplit(".", 1)[0], ext, at, dur)
             write_atomic(done, json.dumps({"id": mid}))
         self._file_clean()
         log.info("폰 녹음 받음 %s (%d 바이트)", mid, size)
         return 200, {"ok": True, "error": None, "have": size, "id": mid}
 
-    def _file_card(self, part, name, ext, at, dur):
+    def file_card(self, part, name, ext, at, dur, kind="폰 녹음", named=False):
+        """다 받은 소리 파일 → recordings/ 로 옮기고 카드. named = 파일 이름에 녹음 이름도 (폴더에서 찾기 쉽게)."""
         now = self.now()
         try:
             t = datetime.datetime.fromtimestamp(at) if at else now
         except (OSError, OverflowError, ValueError):
             t = now
-        title = _title(name.rsplit(".", 1)[0])
+        title = _title(name)
         self.dir("recordings").mkdir(parents=True, exist_ok=True)
         with self._mlk:
             mid = self._new_id()
-            f = "폰 녹음_%s.%s" % (mid, ext)
+            more = recwatch.BAD.sub(" ", title)[:40].strip(" .") if named else ""
+            f = "%s_%s%s.%s" % ("통화 녹음" if kind == "통화" else "폰 녹음", mid, "_" + more if more else "", ext)
             _replace(part, self.dir("recordings") / f)
-            self._save({"id": mid, "kind": "폰 녹음", "who": "", "at": min(t, now).isoformat(timespec="seconds"),
+            self._save({"id": mid, "kind": kind, "who": title if kind == "통화" else "", "at": min(t, now).isoformat(timespec="seconds"),
                         "dur": round(dur), "status": "ready", "step": "", "title": title, "gist": [], "todos": [],
                         "decisions": [], "session": "", "sent_to": "", "err": "", "file": f,
                         "added": now.isoformat(timespec="seconds")})
@@ -623,13 +629,16 @@ class Apps:
                 write_atomic(self._card_path(cid), json.dumps(c, ensure_ascii=False, indent=1))
             return c
 
-    def _cards(self):
+    def _cards(self, since=""):
+        """새것 먼저. since = 이 id (시각) 뒤 것만 읽음 (몇 초마다 묻는 길이 몇 천 개를 다 안 읽게)."""
         out = []
         for f in self.dir("recordings").glob("*.json"):
+            if f.stem < since:
+                continue
             c = self._load(f.stem)
             if c:
                 out.append(c)
-        return sorted(out, key=lambda c: str(c.get("added") or c.get("at") or ""), reverse=True)
+        return sorted(out, key=lambda c: (str(c.get("added") or c.get("at") or ""), c["id"]), reverse=True)
 
     @staticmethod
     def _pub(c):
@@ -642,7 +651,7 @@ class Apps:
     def _sound(self, c):
         """카드의 소리 파일: 폰에서 받은 것 = 카드에 적힌 이름, 기기 녹음 = 정해진 이름."""
         f = c.get("file")
-        if isinstance(f, str) and f.startswith("폰 녹음_") and Path(f).name == f:
+        if isinstance(f, str) and f.startswith(("폰 녹음_", "통화 녹음_")) and Path(f).name == f:
             return self.dir("recordings") / f
         return self._wav(c["id"])
 
@@ -662,12 +671,14 @@ class Apps:
         """/api/state 의 recs. 보낼 대기 카드는 그 세션이 일을 마쳤으면 (대기 글이 들어감) sent 로."""
         busy = {r.get("id") for r in sessions or () if isinstance(r, dict) and r.get("state") == "working"}
         cut = (self.now() - datetime.timedelta(days=REC_DAYS)).isoformat(timespec="seconds")
-        out = []
-        for c in self._cards():
+        out, calls = [], 0
+        for c in self._cards((self.now() - datetime.timedelta(days=REC_DAYS + 2)).strftime("%y%m%d")):
             if c.get("status") == "queued" and c.get("sent_to") not in busy:
                 c = self._mark(c["id"], status="sent") or c
             if c.get("status") in REC_SHOW and str(c.get("added") or c.get("at") or "") >= cut:
-                out.append(self._pub(c))
+                calls += c.get("kind") == "통화"
+                if c.get("kind") != "통화" or calls <= CALL_N:
+                    out.append(self._pub(c))
         return out[:REC_N]
 
     def with_recs(self, st):
@@ -729,11 +740,19 @@ class Apps:
             return 200, data, kind, head
         return 206, data, kind, head + (("Content-Range", "bytes %d-%d/%d" % (a, a + len(data) - 1, size)),)
 
+    def recs_open(self):
+        d = self.dir("recordings")
+        d.mkdir(parents=True, exist_ok=True)
+        if self.opener is None:
+            return 409, {"ok": False, "error": "탐색기를 열 수 없어요 (윈도우만)"}
+        self.opener(str(d.resolve()))
+        return 200, {"ok": True}
+
     def message(self, c):
         """세션에 보낼 녹음 줄: 「[녹음 · 이름 · 시각 · 길이] 경로」 (받아쓰기는 그 세션이)."""
         at = str(c.get("at") or "")[5:16].replace("T", " ")
         miss = ", ".join("%s 뒤 %d초" % (stt.fmt_ts(x["at"]), round(x["s"])) for x in (c.get("miss") or [])[:10])
-        head = ["폰 녹음" if c.get("file") else "녹음", str(c.get("title") or ""), at, stt.fmt_ts(c["dur"]) if c.get("dur") or not c.get("file") else ""]
+        head = ["통화 녹음" if c.get("kind") == "통화" else "폰 녹음" if c.get("file") else "녹음", str(c.get("title") or ""), at, stt.fmt_ts(c["dur"]) if c.get("dur") or not c.get("file") else ""]
         return "[%s%s] %s" % (" · ".join(x for x in head if x), " · 빠진 곳: " + miss if miss else "",
                               self._sound(c).resolve())
 

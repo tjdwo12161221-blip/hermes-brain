@@ -275,7 +275,8 @@ def test_state_shape(app):
     code, d = app.jcall("GET", "/api/web/state")
     assert code == 200
     assert set(d) == {"version", "gate", "agents", "devices", "devices_error", "allow_all", "auto_sessions", "gemini", "fw",
-                      "crash_count", "update", "doctor", "device", "new_agent", "stt", "games", "tg", "mail"}
+                      "crash_count", "update", "doctor", "device", "new_agent", "stt", "rec_watch", "games", "tg", "mail"}
+    assert d["rec_watch"] == {"on": False, "dir": "", "err": "", "last": None, "to": d["rec_watch"]["to"]}
     assert d["tg"] is None and d["mail"] is None                                  # 연결 없는 뇌 (1.6.0)
     assert d["stt"] == {"key": "", "model": "gemini-flash-latest"}                # 시험 = 키 없음
     assert d["games"]["n"] == 0 and d["games"]["dir"].endswith("games")
@@ -590,7 +591,7 @@ def test_contract_shapes_match_fixture(app):
     st = app.jcall("GET", "/api/web/state")[1]
     fx = FIXTURE["GET /api/web/state"]
     assert set(st) == set(fx)
-    assert all(set(st[k]) == set(fx[k]) for k in ("stt", "games"))
+    assert all(set(st[k]) == set(fx[k]) for k in ("stt", "rec_watch", "games"))
     assert all(set(a) == set(fx["agents"][0]) for a in st["agents"])
     assert all(set(a["account"]) == set(fx["agents"][0]["account"]) for a in st["agents"] if a["account"])
     rows = app.jcall("GET", "/api/web/sessions")[1]

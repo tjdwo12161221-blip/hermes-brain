@@ -48,6 +48,7 @@ export interface WebState {
   doctor?: { lines?: [boolean, string][] | null; at?: number | null; busy?: boolean }
   device?: boolean
   stt?: Stt // 1.3: 받아쓰기 (제미나이 API 키)
+  rec_watch?: { on: boolean; dir: string; err: string; last: number | null; to: string } // 1.6.7: 폰 녹음 저절로 받기
   games?: { dir: string; n: number } // 1.3: 게임 롬 폴더
   tg?: TgLink | null // 1.6.0: 받은 말 연결 (null = 이 뇌엔 없음)
   mail?: MailLink | null

@@ -26,6 +26,7 @@ DEFAULTS = {
         "gemini": {"on": True, "consent": False},
         "echo": {"on": False},      # 시험용
     },
+    "rec_watch": {"on": False, "dir": ""},   # 폰 녹음이 들어오는 PC 폴더 (1.6.7, recwatch.py)
     "device": {},                   # 기기 설정 (/api/settings) 그대로
 }
 

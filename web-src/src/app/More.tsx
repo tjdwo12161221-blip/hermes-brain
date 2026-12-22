@@ -24,7 +24,7 @@ type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "tg" | "mail" | 
 export function More() {
   const { S } = useBrain()
   // 1.6.1 기기 화면의 「연결 화면 열기」 (/#tg · /#mail · /#rec) 로 오면 그 시트부터. 닫으면 기기 화면으로 돌아감
-  const [open, setOpen] = useState<Which>(() => (location.hash === "#tg" ? "tg" : location.hash === "#mail" ? "mail" : location.hash === "#rec" ? "rec" : null))
+  const [open, setOpen] = useState<Which>(() => (location.hash === "#tg" ? "tg" : location.hash === "#mail" ? "mail" : location.hash === "#rec" ? "rec" : location.hash === "#recs" ? "recs" : null))
   const back = useRef(open !== null)
   function close() {
     setOpen(null)

@@ -74,6 +74,7 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `POST /api/msgs/hand` `{ids, sid, text?, cid?}` | 받은 말 (20 개까지) 을 세션에 넘김 = `/api/tell` 과 같은 길 (how · cid). 첨부는 이때 자료 폴더 `inbox_files\` 에 받아 경로를 넣음. 글이 길면 전문은 파일로 |
 | `POST /api/drafts/send` `{id, cid?}` · `/api/drafts/drop` `{id}` | 클로드가 `reply_draft` 로 맡긴 답장 보내기 · 버리기. 텔레 = 그 방에 원 글 답장, 메일 = Re: · In-Reply-To. 보내기는 기기 문 · 가상 기기 화면만 (같은 PC · 옆 칸 `from: "panel"` = 403) |
 | `POST /api/rec/file?key=&off=&size=&name=&at=&dur=` | 1.6.5 폰 녹음 파일 받기 (본문 = 조각 4 MB 까지, 파일 1 GB 까지). `key` = 파일마다 같은 16 진수, 빈 조각 = 어디까지 왔나 묻기. 답 `have` = 받은 바이트 → 거기부터 다음 조각, 다 오면 `id` = 녹음 카드 (종류 「폰 녹음」, 소리는 안 바꿈). 올리다 만 것은 7 일 둠 |
+| `POST /api/web/rec_watch` `{on, dir}` · `/api/web/recs_open` | 1.6.7 폰 녹음 저절로 받기 (`recwatch.py`): 폴더를 20 초마다 보고 새 소리 파일의 사본 → 카드. 켤 때 있던 파일은 안 가져옴. 상태 = `/api/web/state` 의 `rec_watch` · 저장 폴더를 탐색기로 |
 | `GET /api/recs` · `GET /api/rec/sound?id=` | 1.6.6 웹앱만 (기기 문엔 없음). 녹음 전부 (`size` 0 = 소리 파일 없음) · 소리 (Range 조각 2 MB 까지, `<audio>` 라 머리말 없이 쿠키만 봄). 이름 = `POST /api/rec {id, act: "name", title}` |
 | `GET /api/state` 의 `recs` | 1.6.6 부터 기기 문도 줌 (전엔 가상 기기만) |
 | `POST /api/meet/chunk?id=&seq=&t=` | 녹음 조각 (16 kHz · 16 bit · 모노). `t` = 녹음 시작부터 이 조각까지 초 (안 넣어도 됨, 1.6.3): 소리 길이보다 3 초 넘게 앞서면 카드 `miss` `[{at, s}]` 에 빠진 곳으로 적음. 이미 들어간 `seq` = 200 으로 무시, 마무리된 녹음에 새 조각이 오면 다시 열어 이어 붙임, 409 = 뇌에 없는 녹음 (새로 시작해서 이어 감). 끊어 보기 시험 = `tools/check_web_meet.py` |

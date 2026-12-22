@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { call, errText } from "./api"
 import { size } from "./format"
 import { Group, Head } from "./More"
@@ -16,6 +17,8 @@ type Rec = { id: string; kind: string; at: string; dur: number; status: string; 
 type Ses = { id: string; title: string }
 
 const NAME_N = 60
+const PAGE = 50
+const SHOW = { all: "전체", rec: "녹음만", call: "통화만" }
 
 function clock(s: number) {
   const h = Math.floor(s / 3600)
@@ -36,6 +39,8 @@ export function RecsPane() {
   const [ses, setSes] = useState<Ses[]>([])
   const [err, setErr] = useState("")
   const [open, setOpen] = useState<string | null>(null)
+  const [show, setShow] = useState<keyof typeof SHOW>("all")
+  const [n, setN] = useState(PAGE)
 
   const load = useCallback(async () => {
     try {
@@ -51,17 +56,43 @@ export function RecsPane() {
     load()
   }, [load])
 
+  const calls = (recs || []).filter((r) => r.kind === "통화").length
+  const mixed = calls > 0 && calls < (recs || []).length
+  const list = (recs || []).filter((r) => !mixed || show === "all" || (r.kind === "통화") === (show === "call"))
   return (
     <>
-      <Head title="녹음 목록" desc="기기로 녹음한 것과 폰에서 가져온 것 전부예요. 이미 보냈거나 치운 녹음도 여기 남아 있어요" />
+      <Head title="녹음 목록" desc="기기로 녹음한 것과 폰에서 온 것 전부예요. 이미 보냈거나 치운 녹음도 여기 남아 있어요" />
       {err && <p className="mx-4 mb-4 text-sm text-destructive">{err}</p>}
       {!err && !recs && <p className="mx-4 mb-4 text-sm text-muted-foreground">읽는 중…</p>}
       {recs && !recs.length && <p className="mx-4 mb-4 text-sm text-muted-foreground">아직 녹음이 없어요</p>}
-      {recs && recs.length > 0 && (
+      {mixed && (
+        <ToggleGroup
+          variant="outline"
+          value={[show]}
+          onValueChange={(v) => {
+            if (!v[0]) return
+            setShow(v[0] as keyof typeof SHOW)
+            setN(PAGE)
+          }}
+          className="mx-4 mb-3"
+        >
+          {Object.entries(SHOW).map(([k, t]) => (
+            <ToggleGroupItem key={k} value={k} className="h-11 px-4">
+              {t}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      )}
+      {list.length > 0 && (
         <Group>
-          {recs.map((r) => (
+          {list.slice(0, n).map((r) => (
             <RecRow key={r.id} r={r} ses={ses} open={open === r.id} toggle={() => setOpen((o) => (o === r.id ? null : r.id))} load={load} />
           ))}
+          {list.length > n && (
+            <Button variant="ghost" className="h-12 w-full rounded-none border-t text-info-foreground" onClick={() => setN(n + PAGE)}>
+              {list.length - n}개 더 보기
+            </Button>
+          )}
         </Group>
       )}
     </>

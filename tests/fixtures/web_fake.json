@@ -120,6 +120,13 @@
       "key": "set",
       "model": "gemini-flash-latest"
     },
+    "rec_watch": {
+      "on": false,
+      "dir": "",
+      "err": "",
+      "last": null,
+      "to": "C:\\Users\\me\\hermes-brain\\recordings"
+    },
     "games": {
       "dir": "C:\\Users\\me\\hermes-brain\\games",
       "n": 2
