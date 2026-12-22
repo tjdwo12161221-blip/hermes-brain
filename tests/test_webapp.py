@@ -15,7 +15,7 @@ from hermes.titles import Titles
 KEY = "k-test-123"
 WEB_KEY = "w-test-key-456"
 PW = "pw-secret-Home-5G-123"
-CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+CSP = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 
 
 class FakeAgent:

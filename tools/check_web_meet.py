@@ -310,7 +310,76 @@ def leave(c):                                        # 기기만 있는 화면 �
     c.need(True, "제어 앱 → 글로 대화 칸")
 
 
-CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs, leave)}
+def filein(c):                                       # 1.6.5 폰 녹음 파일 가져오기 · 올리다 끊김 · 화면 닫힘
+    import wave
+    c.wait("tabNow().k === 'rec'")
+    c.need(c.p.evaluate("itemKey(homeItems()[cur().sel])") == "#meet", "처음 고른 것 = 회의 녹음")
+    f = c.s.tmp / "강남 회의.wav"
+    with wave.open(str(f), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+        w.writeframes(bytes(range(256)) * 125 * 1000)              # 1000 초 · 32 MB
+    (c.s.tmp / "메모.txt").write_text("x")
+    c.p.keyboard.press("ArrowUp")
+    c.go(0.4)
+    c.need(c.p.evaluate("itemKey(homeItems()[cur().sel])") == "#in", "위 버튼 = 폰 녹음 가져오기")
+    c.need(c.p.evaluate("getComputedStyle(document.querySelector('.recin.sel .tt')).color") != "rgb(255, 255, 255)", "고른 글자가 보임")
+    c.shot("dev")
+    c.p.keyboard.press("Enter")
+    c.p.wait_for_url("**/#rec", timeout=5000)
+    pick = "input[aria-label='녹음 파일']"
+    c.p.wait_for_selector(pick, state="attached")
+    c.go(0.6)
+    c.shot("sheet")
+    c.p.set_input_files(pick, str(c.s.tmp / "메모.txt"))
+    c.p.wait_for_selector("text=소리 파일이 아니에요")
+    slow = c.c.new_cdp_session(c.p)
+    slow.send("Network.enable")
+    lim = {"offline": False, "latency": 40, "downloadThroughput": -1, "uploadThroughput": 6_000_000}
+    slow.send("Network.emulateNetworkConditions", lim)
+    c.p.set_input_files(pick, str(f))
+    part = c.s.tmp / "data" / "rec_in"
+    size = lambda: max([x.stat().st_size for x in part.glob("*.part")] or [0])
+    end = time.time() + 15
+    while size() < 6_000_000 and time.time() < end:
+        c.go(0.1)
+    c.s.down()                                         # 뇌가 꺼짐
+    slow.send("Network.emulateNetworkConditions", dict(lim, offline=True))
+    c.p.wait_for_selector("text=다시 붙는 중", timeout=15000)
+    a = size()
+    c.shot("cut")
+    c.need(0 < a < f.stat().st_size and not c.s.cards(), "끊긴 동안 %d MB 까지 그대로 · 카드 없음" % (a // 10 ** 6))
+    c.s.up()
+    slow.send("Network.emulateNetworkConditions", lim)
+    end = time.time() + 20
+    while size() <= a and time.time() < end:
+        c.go(0.1)
+    b = size()
+    c.need(b > a, "붙으면 이어서 올라감")
+    c.p.close()                                        # 화면이 닫힘 → 다시 열고 같은 파일
+    time.sleep(1)
+    kept = size()
+    p = c.p = c.c.new_page()
+    p.goto(c.base + "/#rec")
+    p.wait_for_selector(pick, state="attached")
+    first = []
+    p.on("response", lambda r: first.append(r.json()["have"]) if "/api/rec/file" in r.url and not first else None)
+    p.set_input_files(pick, str(f))
+    p.wait_for_selector("text=녹음 칸에 넣었어요", timeout=30000)
+    c.shot("ok")
+    c.need(first and first[0] >= kept > 0, "다시 골라도 처음부터 안 함 (%s)" % first)
+    L = c.s.cards()
+    c.need(len(L) == 1 and L[0]["title"] == "강남 회의" and L[0]["dur"] == 1000, "카드 하나 · 이름 · 길이")
+    c.need((c.s.tmp / "data" / "recordings" / L[0]["file"]).read_bytes() == f.read_bytes(), "소리가 한 바이트도 안 바뀜")
+    p.click("a:has-text('기기에서 보기')")
+    p.wait_for_url("**/device")
+    c.tap()
+    c.go(2)
+    c.shot("card")
+    c.need("강남 회의" in p.locator("#scr").inner_text(), "기기 녹음 칸에 보임")
+    c.need(p.evaluate("!!homeItems()[cur().sel].rec"), "돌아오면 방금 넣은 녹음이 골라져 있음")
+
+
+CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs, leave, filein)}
 
 
 def main():

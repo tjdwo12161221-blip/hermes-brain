@@ -930,6 +930,8 @@ body.locked > :not(#locked) { display: none !important }
 #scr .hvsb .bt b u { display: block; height: 100%; border-radius: 1px; background: currentColor } #scr .hvsb .bt.low { color: #ff9f0a } #scr .hvsb .bt.crit { color: #ff453a } #scr .hvsb .bt.chg b u { background: #30d158 }
 #scr .tabs { top: 22px } #scr .view { top: 22px }
 
+#scr .view .it.mini.recin.sel .tt { color: var(--blue) !important }   /* 1.6.5 폰 녹음 가져오기 */
+
 /* 1.6.4 기기만 (대화 칸은 /device?chat=1 = body.chat 일 때만) */
 body:not(.chat) .hd-page { max-width: 480px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "dev"; grid-template-rows: auto auto; padding-bottom: 24px }
 body:not(.chat) .hd-side, body:not(.chat) .hd-keys { display: none }

@@ -818,7 +818,7 @@ function tabItems(t) {
     return (usageList().length ? [{ usageItem: true }] : []).concat(pinned, a.filter(s => s.state === "question"), a.filter(s => s.state === "working" || s.state === "stalled"), a.filter(s => s.state === "done"), [{ newSess: true }], d.length ? [{ group: true, n: d.length }] : []);
   }
   if (t.k === "muse" || MSGT[t.k]) return [];
-  if (t.k === "rec") { const L = recs().filter(r => !r.card.inbox), n = recPicked().length; return (n ? [{ handItem: true, n }] : []).concat(L, [{ meetItem: true }]) }
+  if (t.k === "rec") { const L = recs().filter(r => !r.card.inbox), n = recPicked().length; return (n ? [{ handItem: true, n }] : []).concat(L, data ? [{ inItem: true }] : [], [{ meetItem: true }]) }
   if (t.k === "cam") return [{ camItem: true }]; if (t.k === "gal") return [{ galItem: true }];
   if (t.k === "game") return [{ ptItem: true }, { boardItem: true }].concat(romList.map(r => ({ game: "rom:" + r.name, t: r.name.replace(/\.gba$/i, ""), d: (r.size / 1048576).toFixed(0) + " MB · " + ((r.slots || []).length ? "세이브 " + r.slots.length + "개" : "새 게임") }))
     .concat(GAMES.map(x => ({ game: x.id, t: x.t, d: x.d }))));
@@ -834,10 +834,10 @@ function tabBadge(t) {
   return inboxAll().filter(r => r.card.kind === t.k && r.card.new).length + (FEAT ? drafts(t.k).length : 0);
 }
 function homeItems() { const its = tabItems(tabNow()); return devLink() === "off" || CONN.rekey ? [{ connItem: true }].concat(its) : its }
-function itemKey(it) { return it ? (it.connItem ? "#conn" : it.usageItem ? "#usage" : it.allSeen ? "#allseen" : it.inboxGroup ? "#inbox" : it.group ? "#group" : it.settings ? "#settings" : it.meetItem ? "#meet" : it.newSess ? "#new" : it.handItem ? "#hand" : it.camItem ? "#cam" : it.ptItem ? "#pt" : it.boardItem ? "#board" : it.galItem ? "#gal" : it.musItem ? "#music" : it.pastItem ? "#past" : it.draft ? "#draft:" + it.draft : it.kaRead ? "#karead" : it.game ? "#game:" + it.game : it.id) : null }
+function itemKey(it) { return it ? (it.connItem ? "#conn" : it.usageItem ? "#usage" : it.allSeen ? "#allseen" : it.inboxGroup ? "#inbox" : it.group ? "#group" : it.settings ? "#settings" : it.meetItem ? "#meet" : it.inItem ? "#in" : it.newSess ? "#new" : it.handItem ? "#hand" : it.camItem ? "#cam" : it.ptItem ? "#pt" : it.boardItem ? "#board" : it.galItem ? "#gal" : it.musItem ? "#music" : it.pastItem ? "#past" : it.draft ? "#draft:" + it.draft : it.kaRead ? "#karead" : it.game ? "#game:" + it.game : it.id) : null }
 function anchor(c, items) {
   if (c.key != null) { const i = items.findIndex(x => itemKey(x) === c.key); if (i >= 0) c.sel = i }
-  if (c.key == null && !c.sel && items.length > 1) { let k = 0; while (k < items.length - 1 && items[k] && (items[k].usageItem || items[k].allSeen || items[k].kaRead)) k++; c.sel = k }
+  if (c.key == null && !c.sel && items.length > 1) { let k = 0; while (k < items.length - 1 && items[k] && (items[k].usageItem || items[k].allSeen || items[k].inItem || items[k].kaRead)) k++; c.sel = k }
   c.sel = Math.max(0, Math.min(c.sel || 0, items.length - 1)); c.key = data ? itemKey(items[c.sel]) : null;
 }
 function find(id) { return data && data.sessions.find(s => s.id === id) }
@@ -1577,6 +1577,7 @@ function appRows(view, items, c, T, calm) {
     if (s.allSeen) { if (!T) view.appendChild(miniRow("모두 읽음", sel, "all")) }
     else if (s.kaRead) { if (!T) view.appendChild(miniRow("새로 읽기", sel, "all")) }
     else if (s.pastItem) view.appendChild(miniRow("지난 것 " + s.n + "개 ›", sel, "past"));
+    else if (s.inItem) view.appendChild(miniRow("폰 녹음 가져오기 ›", sel, "past recin"));
     else if (s.meetItem) pin = recBtn(sel);
     else if (s.rec) view.appendChild(memoRow(s, sel));
     else { const g = item(s, sel); decorate(g, s); g.classList.add("g1", "gl"); view.appendChild(g) }
@@ -2155,6 +2156,7 @@ function click() {
     if (it.pastItem) { stack.push({ v: "inbox", kind: it.kind, sel: 0 }); tick(); draw(); return }
     if (it.ptItem) { ptOpen(); return }
     if (it.handItem) { const ids = recPicked(); handOpen("recs", ids, "녹음 " + ids.length + " 개"); return }
+    if (it.inItem) { msgLink("rec"); return }                    // 1.6.5 다른 앱으로 녹음한 파일 → 제어 앱의 그 시트
     if (it.boardItem) { BOARD.manual = true; tick(); draw(); return }
     if (it.camItem) { camOpen(); return }
     if (it.galItem) { galView(); return }

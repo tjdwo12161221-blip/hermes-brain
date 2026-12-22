@@ -324,6 +324,7 @@ def check_page(pg, fx, run, size, shot):
 
     # 회의 녹음: 시작 → 1 초 → 끝 (조각 · 끝 신호)
     run.wait("%s === 'rec' && window.HermesDevice.snapshot().current === %s" % (tab_kind(), json.dumps(sid_b)), "녹음 칸으로 돌아옴")
+    run.key("ArrowDown")                               # 1.6.5 폰 녹음 가져오기 줄을 지나
     run.key("ArrowDown")
     run.key("Enter", 1500)
     run.need(len(run.posts("/api/meet/start")) == 1, "POST /api/meet/start")

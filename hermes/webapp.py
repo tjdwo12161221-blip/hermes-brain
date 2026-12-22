@@ -71,7 +71,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
          "/web/icon-180.png": ("icon-180.png", "image/png"),
          "/web/icon-512.png": ("icon-512.png", "image/png")}
-CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+CSP = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 HEADERS = (("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
            ("Content-Security-Policy", CSP), ("Referrer-Policy", "no-referrer"))
 # 가상 기기 화면 (/device): 자기 주소 파일만 + 틀에 못 넣음 (허락 단추를 다른 사이트가 덮어 누르게 하지 못하게).

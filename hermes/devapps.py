@@ -39,13 +39,18 @@ from .config import write_atomic
 log = logging.getLogger("hermes.apps")
 GET_PATHS = frozenset(("/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/meet/live"))
 POST_PATHS = frozenset(("/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
-                        "/api/rec", "/api/games/file", "/api/recs/hand", "/api/gal/hand"))
+                        "/api/rec", "/api/rec/file", "/api/games/file", "/api/recs/hand", "/api/gal/hand"))
 PATHS = GET_PATHS | POST_PATHS
 PCM = "application/octet-stream"
 JPEG = "image/jpeg"
 VOICE_MAX = 16000 * 2 * 90          # 90 초
 PHOTO_MAX = 8_000_000
 CHUNK_MAX = 2_000_000
+FILE_MAX = 1_000_000_000               # 폰 녹음 파일 하나
+FILE_PART = 4_000_000                  # 그 조각
+FILE_EXT = frozenset(("m4a", "mp3", "wav", "aac", "ogg", "opus", "oga", "webm", "flac", "amr", "3gp", "3ga", "caf", "qta", "mp4", "mov", "wma"))
+FILE_KEEP_S = 7 * 86400                # 올리다 만 파일은 이만큼 두었다 버림 (다시 고르면 이어서)
+FILE_KEY = re.compile(r"^[0-9a-f]{16,64}$")
 SAVE_MAX = {"sav": 2_000_000, "state": 8_000_000}
 NOTE_N = 500
 MEET_ID = re.compile(r"^[0-9]{6}_[0-9]{6}$")
@@ -111,6 +116,7 @@ class Apps:
         self.opener = opener or getattr(os, "startfile", None)   # 탐색기로 폴더 열기 (윈도우)
         self._mlk = threading.Lock()                   # 회의 조각
         self._clk = threading.Lock()                   # 카드
+        self._flk = threading.Lock()                   # 폰 녹음 파일 받기
         self._glk = threading.Lock()                   # 게임 세이브 (15 초 저장 · 메뉴 저장이 같은 .tmp 를 쓰지 않게)
         self._wlk = threading.Lock()
         self._watching = False
@@ -159,6 +165,8 @@ class Apps:
             return self.meet_stop(body())
         if path == "/api/rec":
             return self.rec_post(body())
+        if path == "/api/rec/file":
+            return self.file_put(q, read)
         if path == "/api/games/file":
             return self.save_post(q, read)
         if path == "/api/recs/hand":
@@ -245,16 +253,20 @@ class Apps:
         except (OSError, ValueError):
             return None
 
+    def _new_id(self):
+        """안 쓴 녹음 id (지금 시각). 같은 초에 또 = 1 초 뒤 이름. _mlk 안에서 부름."""
+        t = self.now()
+        while True:
+            mid = t.strftime("%y%m%d_%H%M%S")
+            if not (self.dir("meet_parts") / ("%s.json" % mid)).exists() and not self._card_path(mid).exists():
+                return mid
+            t += datetime.timedelta(seconds=1)
+
     def meet_start(self):
         d = self.dir("meet_parts")
         d.mkdir(parents=True, exist_ok=True)
         with self._mlk:
-            t = self.now()
-            while True:                                # 같은 초에 또 시작 = 1 초 뒤 이름
-                mid = t.strftime("%y%m%d_%H%M%S")
-                if not (d / ("%s.json" % mid)).exists() and not (self.dir("recordings") / ("%s.json" % mid)).exists():
-                    break
-                t += datetime.timedelta(seconds=1)
+            mid = self._new_id()
             (d / ("%s.pcm" % mid)).write_bytes(b"")
             write_atomic(d / ("%s.json" % mid), json.dumps({"seq": 0, "at": self.clock(), "gaps": 0, "size": 0, "miss": []}))
         log.info("회의 녹음 시작 %s", mid)
@@ -445,6 +457,82 @@ class Apps:
         log.info("회의 녹음 끝 %s %d 초%s", mid, size // MEET_MIN, "" if out else " (버림)")
         return out
 
+    # ---- 폰 녹음 파일 받기 (1.6.5) ----
+
+    def file_put(self, q, read):
+        """다른 앱으로 녹음한 소리 파일을 조각으로 받음 → 녹음 카드. 소리는 안 바꿈 (받은 그대로).
+        key = 파일마다 같은 값 (같은 파일을 다시 고르면 이어서), off = 이 조각 자리, size = 전체.
+        빈 조각 = 어디까지 왔나 묻기. → {ok, have, id (다 오면)}."""
+        key, name = q.get("key", ""), q.get("name", "")
+        try:
+            off, size, at = int(q.get("off", "")), int(q.get("size", "")), float(q.get("at") or 0)
+            dur = float(q.get("dur") or 0)
+        except ValueError:
+            raise ValueError("숫자")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if not FILE_KEY.match(key) or not 0 <= off <= size or not 0 <= dur < 10 ** 6 or not 0 <= at < 10 ** 11:
+            raise ValueError("파일")
+        if ext not in FILE_EXT:
+            return 415, {"ok": False, "error": "소리 파일이 아니에요 (m4a · mp3 · wav 등)"}
+        if not 0 < size <= FILE_MAX:
+            return 413, {"ok": False, "error": "비었거나 너무 커요 (1 GB 까지)"}
+        data = read(PCM, FILE_PART, empty=True)
+        d = self.dir("rec_in")
+        d.mkdir(parents=True, exist_ok=True)
+        part, done = d / (key + ".part"), d / (key + ".json")
+        with self._flk:
+            try:                                       # 다 받은 파일의 마지막 답이 사라져 또 온 것 = 같은 카드
+                mid = json.loads(done.read_text(encoding="utf-8"))["id"]
+                if self._load(mid):
+                    return 200, {"ok": True, "error": None, "have": size, "id": mid}
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            have = part.stat().st_size if part.exists() else 0
+            if have > size:                            # 있을 수 없는 꼬리 = 처음부터
+                part.unlink()
+                have = 0
+            if off + len(data) > size:
+                raise ValueError("조각이 파일보다 큼")
+            if data and off == have:
+                with open(part, "ab") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                have += len(data)
+            if have < size:
+                return 200, {"ok": True, "error": None, "have": have, "id": ""}
+            mid = self._file_card(part, name, ext, at, dur)
+            write_atomic(done, json.dumps({"id": mid}))
+        self._file_clean()
+        log.info("폰 녹음 받음 %s (%d 바이트)", mid, size)
+        return 200, {"ok": True, "error": None, "have": size, "id": mid}
+
+    def _file_card(self, part, name, ext, at, dur):
+        now = self.now()
+        try:
+            t = datetime.datetime.fromtimestamp(at) if at else now
+        except (OSError, OverflowError, ValueError):
+            t = now
+        title = " ".join("".join(c if c.isprintable() else " " for c in name.rsplit(".", 1)[0]).split())[:60]
+        self.dir("recordings").mkdir(parents=True, exist_ok=True)
+        with self._mlk:
+            mid = self._new_id()
+            f = "폰 녹음_%s.%s" % (mid, ext)
+            _replace(part, self.dir("recordings") / f)
+            self._save({"id": mid, "kind": "폰 녹음", "who": "", "at": min(t, now).isoformat(timespec="seconds"),
+                        "dur": round(dur), "status": "ready", "step": "", "title": title, "gist": [], "todos": [],
+                        "decisions": [], "session": "", "sent_to": "", "err": "", "file": f,
+                        "added": now.isoformat(timespec="seconds")})
+        return mid
+
+    def _file_clean(self):
+        for f in self.dir("rec_in").glob("*"):
+            try:
+                if self.clock() - f.stat().st_mtime > FILE_KEEP_S:
+                    f.unlink()
+            except OSError:
+                pass
+
     def _new_card(self, mid, size, m):
         at = datetime.datetime.strptime("20" + mid, "%Y%m%d_%H%M%S")
         return {"id": mid, "kind": "회의", "who": "", "at": at.isoformat(timespec="seconds"),
@@ -523,7 +611,7 @@ class Apps:
             c = self._load(f.stem)
             if c:
                 out.append(c)
-        return sorted(out, key=lambda c: str(c.get("at") or ""), reverse=True)
+        return sorted(out, key=lambda c: str(c.get("added") or c.get("at") or ""), reverse=True)
 
     @staticmethod
     def _pub(c):
@@ -533,14 +621,22 @@ class Apps:
             out["miss"] = c["miss"]
         return out
 
+    def _sound(self, c):
+        """카드의 소리 파일: 폰에서 받은 것 = 카드에 적힌 이름, 기기 녹음 = 정해진 이름."""
+        f = c.get("file")
+        if isinstance(f, str) and f.startswith("폰 녹음_") and Path(f).name == f:
+            return self.dir("recordings") / f
+        return self._wav(c["id"])
+
     def _wav(self, cid):
         return self.dir("recordings") / ("회의 녹음_%s.wav" % cid)
 
     def process(self, cid):
         """카드 하나 (옛 판 실패 카드 · retry): 소리 파일이 있으면 ready, 없으면 failed. 받아쓰기는 안 함 (1.6.0)."""
-        if self._load(cid) is None:
+        c = self._load(cid)
+        if c is None:
             return None
-        if self._wav(cid).is_file():
+        if self._sound(c).is_file():
             return self._mark(cid, status="ready", step="", err="")
         return self._mark(cid, status="failed", step="", err="녹음 파일이 없어요")
 
@@ -584,14 +680,15 @@ class Apps:
         """세션에 보낼 녹음 줄: 「[녹음 · 시각 · 길이] 경로」 (받아쓰기는 그 세션이)."""
         at = str(c.get("at") or "")[5:16].replace("T", " ")
         miss = ", ".join("%s 뒤 %d초" % (stt.fmt_ts(x["at"]), round(x["s"])) for x in (c.get("miss") or [])[:10])
-        return "[녹음 · %s · %s%s] %s" % (at, stt.fmt_ts(c.get("dur") or 0), " · 빠진 곳: " + miss if miss else "",
-                                        self._wav(c["id"]).resolve())
+        head = ["폰 녹음" if c.get("file") else "녹음", at, stt.fmt_ts(c["dur"]) if c.get("dur") or not c.get("file") else ""]
+        return "[%s%s] %s" % (" · ".join(x for x in head if x), " · 빠진 곳: " + miss if miss else "",
+                              self._sound(c).resolve())
 
     def recs_hand(self, d):
         """녹음 여러 개 → 세션에 경로 줄들 (+ 한마디). 카드 = sent · queued."""
         ids, sid, say, cid = self._hand_args(d, MEET_ID)
         cards = [self._load(i) for i in ids]
-        if not all(cards) or not all(self._wav(c["id"]).is_file() for c in cards):
+        if not all(cards) or not all(self._sound(c).is_file() for c in cards):
             return 404, {"ok": False, "how": "error", "mid": None, "error": "없는 녹음이 있어요"}
         body = "\n".join(self.message(c) for c in cards)
         if len(cards) > 1 or say:

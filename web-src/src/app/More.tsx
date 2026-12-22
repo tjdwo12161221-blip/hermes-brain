@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MailIcon, MessageSquareTextIcon, MicIcon, SendIcon, PlusIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MailIcon, MessageSquareTextIcon, MicIcon, SendIcon, PlusIcon, AudioLinesIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, Trash2Icon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,15 +14,16 @@ import { Confirm, QrImage, QrTimer, SHEET_CLS, SWITCH_HIT, useQr, useSheetSide }
 import { useBrain } from "./brain"
 import { ago, size } from "./format"
 import { MailPane, TgPane, mailSub, tgSub } from "./Links"
+import { RecInPane } from "./RecIn"
 import type { QrData } from "./types"
 
-type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "tg" | "mail" | "phr" | "key" | null
+type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "tg" | "mail" | "phr" | "key" | "rec" | null
 
 /** 아래 작은 카드: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 · 게임 롬 · 웹앱 열쇠 (누르면 시트) */
 export function More() {
   const { S } = useBrain()
-  // 1.6.1 기기 화면의 「연결 화면 열기」 (/#tg · /#mail) 로 오면 그 시트부터. 닫으면 기기 화면으로 돌아감
-  const [open, setOpen] = useState<Which>(() => (location.hash === "#tg" ? "tg" : location.hash === "#mail" ? "mail" : null))
+  // 1.6.1 기기 화면의 「연결 화면 열기」 (/#tg · /#mail · /#rec) 로 오면 그 시트부터. 닫으면 기기 화면으로 돌아감
+  const [open, setOpen] = useState<Which>(() => (location.hash === "#tg" ? "tg" : location.hash === "#mail" ? "mail" : location.hash === "#rec" ? "rec" : null))
   const back = useRef(open !== null)
   function close() {
     setOpen(null)
@@ -56,6 +57,7 @@ export function More() {
     },
     { k: "stt", icon: <MicIcon />, title: "받아쓰기", sub: !S?.stt ? "" : S.stt.key ? STT_SHORT[S.stt.key] : <Bad>키 없음</Bad> },
     { k: "games", icon: <Gamepad2Icon />, title: "게임 롬", sub: !S?.games ? "" : S.games.n ? "롬 " + S.games.n + " 개" : "롬 없음" },
+    { k: "rec", icon: <AudioLinesIcon />, title: "폰 녹음 가져오기", sub: "다른 앱으로 녹음한 파일" },
     { k: "tg", icon: <SendIcon />, title: "텔레그램", sub: tgSub(S?.tg) },
     { k: "mail", icon: <MailIcon />, title: "메일", sub: mailSub(S?.mail) },
     { k: "phr", icon: <MessageSquareTextIcon />, title: "자주 쓰는 말", sub: "기기 세션 화면에서 골라 보냄" },
@@ -88,6 +90,7 @@ export function More() {
           {open === "ver" && <VerPane />}
           {open === "stt" && <SttPane />}
           {open === "games" && <GamesPane />}
+          {open === "rec" && <RecInPane />}
           {open === "tg" && <TgPane />}
           {open === "mail" && <MailPane />}
           {open === "phr" && <PhrasesPane />}
