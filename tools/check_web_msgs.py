@@ -105,7 +105,7 @@ def check_msgs(pg, fx, run, shot, phone):
     pg.route("**/api/msgs?*", msgs)
     pg.route("**/api/photo*", photo)
 
-    pg.goto(run.base + "/device")
+    pg.goto(run.base + "/device?chat=1")
     run.wait(cd.scr_has("Hermes 디자인"), "기기 처음 칸 = 첫 세션")
     # 5 상태줄: 뇌 연결 · 와이파이 (가벼운 모양에서도 보임)
     run.wait("!!document.querySelector('#scr .hvsb .nb[data-brain=on]')", "5 뇌 연결 아이콘 = 붙음")
@@ -297,7 +297,7 @@ def check_msgs(pg, fx, run, shot, phone):
     # 1.6.1 연결 전 (msgs 없음): 칸은 보이고 누르면 웹앱 그 연결 시트 → 닫으면 기기로
     fx["GET /api/state"].pop("msgs", None)
     fx["GET /api/state"].pop("drafts", None)
-    pg.goto(run.base + "/device")
+    pg.goto(run.base + "/device?chat=1")
     run.wait(cd.scr_has("Hermes 디자인"), "연결 전: 다시 엶")
     run.need(pg.evaluate("TABS.slice(-3).map(t => t.k).join()") == "tg,mail,set", "연결 전 칸 = 설정 바로 앞")
     for k, word in (("mail", "메일"), ("tg", "텔레그램")):
@@ -311,7 +311,7 @@ def check_msgs(pg, fx, run, shot, phone):
             pg.wait_for_timeout(500)
             pg.screenshot(path=str(run.out / ("%s_m9_sheet_%s.png" % (run.size, k))))
             pg.get_by_role("button", name="닫기").last.click()
-            pg.wait_for_url("**/device", timeout=5000)
+            pg.wait_for_url("**/device*", timeout=5000)
         except Exception as e:
             run.need(False, "연결 시트 %s: %s" % (k, str(e).splitlines()[0][:120]))
         run.wait(cd.scr_has("Hermes 디자인") + " || " + cd.scr_has("연결 화면 열기"), "기기로 돌아옴 " + k)

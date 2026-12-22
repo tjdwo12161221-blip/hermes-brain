@@ -238,7 +238,7 @@ def check_page(pg, fx, run, size, shot):
     sid_a, sid_b = "claude:aaa", "claude2:bbb"
     card = fx["GET /api/state"]["recs"][0]
     voice = fx["POST /api/voice"]["text"]
-    pg.goto(run.base + "/device")
+    pg.goto(run.base + "/device?chat=1")
     run.wait("document.querySelector('#hd-head [data-conn=on]')", "머리 「뇌 연결됨」")
     run.wait("document.querySelectorAll('#hd-side [role=tab]').length === 2", "세션 탭 둘 (새 세션 탭 없음)")
     snap = pg.evaluate(SNAP)
@@ -247,7 +247,7 @@ def check_page(pg, fx, run, size, shot):
     run.need(pg.locator(TAB % sid_a).get_attribute("aria-selected") == "true", "처음 = 첫 세션 탭")
     run.need(pg.locator('[role="tab"][data-sid=""]').count() == 0, "새 세션 탭이 남음")
     run.need("회사" in pg.locator(TAB % sid_b).inner_text(), "탭에 계정 이름 (회사)")
-    run.need(pg.locator("#hd-head").inner_text().startswith("Hermes"), "머리 글")
+    run.need(pg.locator("#hd-head").inner_text().startswith("제어 앱"), "머리 글 (1.6.4 제어 앱으로)")
     run.need(pg.evaluate("window.crossOriginIsolated") is True, "crossOriginIsolated 아님 (COOP · COEP)")
     run.wait(scr_has("Hermes 디자인"), "기기 처음 칸 = 첫 세션")
     shot("1_start")

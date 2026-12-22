@@ -929,4 +929,9 @@ body.locked > :not(#locked) { display: none !important }
 #scr .hvsb .bt { display: inline-flex; align-items: center; gap: 4px } #scr .hvsb .bt b { position: relative; width: 20px; height: 10px; box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 3px; padding: 1px }
 #scr .hvsb .bt b u { display: block; height: 100%; border-radius: 1px; background: currentColor } #scr .hvsb .bt.low { color: #ff9f0a } #scr .hvsb .bt.crit { color: #ff453a } #scr .hvsb .bt.chg b u { background: #30d158 }
 #scr .tabs { top: 22px } #scr .view { top: 22px }
+
+/* 1.6.4 기기만 (대화 칸은 /device?chat=1 = body.chat 일 때만) */
+body:not(.chat) .hd-page { max-width: 480px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "dev"; grid-template-rows: auto auto; padding-bottom: 24px }
+body:not(.chat) .hd-side, body:not(.chat) .hd-keys { display: none }
+body:not(.chat) .hd-head { min-height: 68px }
 }

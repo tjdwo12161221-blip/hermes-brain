@@ -284,7 +284,33 @@ def tabs(c):                                         # 다른 탭을 열어도 �
     c.done()
 
 
-CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs)}
+def leave(c):                                        # 기기만 있는 화면 · 녹음 중 「제어 앱」 = 안 나감 · 끝낸 뒤 = 나감 (1.6.4)
+    c.need(c.p.evaluate("!document.querySelector('#hd-side').children.length && !document.querySelector('#hd-keys').children.length"), "기기만 보임")
+    c.need(c.p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "옆으로 안 넘침")
+    c.shot("solo")
+    c.p.set_viewport_size({"width": 1280, "height": 860})
+    c.go(0.7)
+    c.shot("solo_pc")
+    c.p.set_viewport_size({"width": 390, "height": 844})
+    c.rec()
+    c.go(3)
+    c.p.click("a:has-text('제어 앱')")
+    c.go(1)
+    c.need(c.p.evaluate("location.pathname") == "/device" and c.p.evaluate("!!meet"), "녹음 중엔 안 나감")
+    c.shot("stay")
+    c.hold()
+    c.done()
+    c.p.click("a:has-text('제어 앱')")
+    c.p.wait_for_url(c.base + "/")
+    c.go(1.5)
+    c.shot("app")
+    c.p.click("a:has-text('글로 대화')")
+    c.p.wait_for_url("**/device?chat=1")
+    c.p.wait_for_selector("[data-slot=session-panel]")
+    c.need(True, "제어 앱 → 글로 대화 칸")
+
+
+CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs, leave)}
 
 
 def main():

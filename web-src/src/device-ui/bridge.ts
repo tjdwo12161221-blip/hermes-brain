@@ -83,7 +83,7 @@ export interface HermesDevice {
   stop(): boolean // 지금 세션 멈추기 (기기 길게 누르기와 같은 길 = 3 초 보내기 막대)
   logo(kind: string): string
   files(text: string): DocFile[] // 답 원문 → 파일 (기기 세션 칸과 같은 규칙)
-  meet(act: "go" | "end" | "show"): void // 끊긴 녹음 이어서 · 끝내기 · 녹음 화면 보기
+  meet(act: "go" | "end" | "show" | "stay"): void // 끊긴 녹음 이어서 · 끝내기 · 녹음 화면 보기
   open(sid: string, path: string): boolean // 기기 화면에 뷰어 열기 (그 세션 칸으로 가서)
 }
 

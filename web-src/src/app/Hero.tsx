@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { MonitorIcon, SmartphoneIcon } from "lucide-react"
+import { MessageSquareIcon, MonitorIcon, SmartphoneIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -50,16 +50,16 @@ function useCounts() {
 
 const NO_DEVICE = "이 판엔 가상 기기 화면이 없어요"
 
-function OpenHere({ can, className, children }: { can: boolean; className?: string; children: React.ReactNode }) {
+function OpenHere({ can, chat, className, children }: { can: boolean; chat?: boolean; className?: string; children: React.ReactNode }) {
   const cls = cn("h-11 gap-2 px-4", className)
   if (!can)
     return (
-      <Button size="lg" className={cls} disabled>
+      <Button size="lg" variant={chat ? "outline" : "default"} className={cls} disabled>
         {children}
       </Button>
     )
   return (
-    <Button size="lg" className={cls} nativeButton={false} render={<a href="/device" target="_blank" rel="noopener" />}>
+    <Button size="lg" variant={chat ? "outline" : "default"} className={cls} nativeButton={false} render={<a href={chat ? "/device?chat=1" : "/device"} />}>
       {children}
     </Button>
   )
@@ -80,9 +80,12 @@ export function Hero() {
         <div className="min-w-0 flex-1">
           <div className="text-lg font-semibold">가상 기기</div>
           <div className={cn("truncate text-sm text-muted-foreground", c.asking > 0 && "text-warning-foreground")}>{note || sub}</div>
-          <OpenHere can={can} className="mt-2">
-            열기
-          </OpenHere>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <OpenHere can={can}>열기</OpenHere>
+            <OpenHere can={can} chat>
+              글로 대화
+            </OpenHere>
+          </div>
         </div>
       </div>
 
@@ -99,6 +102,9 @@ export function Hero() {
           <div className="flex flex-wrap gap-2">
             <OpenHere can={can}>
               <MonitorIcon />이 PC 에서 열기
+            </OpenHere>
+            <OpenHere can={can} chat>
+              <MessageSquareIcon />글로 대화
             </OpenHere>
             <PhoneOpen can={can} />
           </div>

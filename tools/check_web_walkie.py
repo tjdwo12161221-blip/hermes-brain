@@ -70,7 +70,7 @@ def body(r):
 def check_walkie(pg, fx, run, shot):
     voice = fx["POST /api/voice"]["text"]
     walkie_state(fx)
-    pg.goto(run.base + "/device")
+    pg.goto(run.base + "/device?chat=1")
     run.wait(cd.scr_has("Hermes 디자인"), "기기 처음 칸 = 첫 세션")
     run.wait("(document.querySelector('#scr .hvobx') || {}).innerText === undefined ? false : document.querySelector('#scr .hvobx').innerText.includes('보낼 말 1')",
              "3 보낼 말 1 줄")

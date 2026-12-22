@@ -66,7 +66,7 @@ if (-not (Test-Path (Join-Path $bin 'hermes.exe'))) { throw 'hermes.exe missing'
 
 ## 4 기기 더하기 · 또는 가상 기기
 
-PC 웹앱이 열립니다. 「실물 기기」 카드의 짝 맞추기 QR 을 기기 카메라로 찍으면 끝. 기기가 아직 없으면 웹앱 맨 위 가상 기기 카드의 「이 PC 에서 열기」 = 이 PC 브라우저 새 탭에서 Hermes 기기 화면으로 씁니다 (QR · 방화벽 필요 없음. 말하기 받아쓰기 · 녹음 중 자막은 웹앱 「받아쓰기」 카드에 제미나이 API 키를 넣으면 켜짐, 없어도 나머지는 됨).
+PC 웹앱이 열립니다. 「실물 기기」 카드의 짝 맞추기 QR 을 기기 카메라로 찍으면 끝. 기기가 아직 없으면 웹앱 맨 위 가상 기기 카드의 「이 PC 에서 열기」 = 이 PC 브라우저에서 Hermes 기기 화면으로 씁니다 (QR · 방화벽 필요 없음. 말하기 받아쓰기 · 녹음 중 자막은 웹앱 「받아쓰기」 카드에 제미나이 API 키를 넣으면 켜짐, 없어도 나머지는 됨).
 
 ```powershell
 & (Join-Path $env:USERPROFILE 'hermes-brain\bin\hermes.exe') open

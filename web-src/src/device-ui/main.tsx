@@ -5,6 +5,7 @@ import "@/index.css"
 import "./device-ui.css"
 import { followSystemTheme } from "@/lib/theme"
 import { DeviceHeader } from "./header"
+import { CHAT } from "./mode"
 import { KeyGuide } from "./key-guide"
 import { SidePanel } from "./side-panel"
 
@@ -25,5 +26,8 @@ function mount(id: string, node: ReactNode) {
 }
 
 mount("hd-head", <DeviceHeader />)
-mount("hd-side", <SidePanel />)
-mount("hd-keys", <KeyGuide />)
+if (CHAT) {
+  document.body.classList.add("chat")
+  mount("hd-side", <SidePanel />)
+  mount("hd-keys", <KeyGuide />)
+}

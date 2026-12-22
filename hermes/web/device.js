@@ -3158,7 +3158,7 @@ function hdNotify() {
   HD.sig = k; HD.snap = s;
   HD.subs.forEach(f => { try { f(s) } catch (e) { setTimeout(() => { throw e }, 0) } });
 }
-function hdTalk() { HD.talk++; hdNotify() }
+function hdTalk() { if (!document.body.classList.contains("chat")) { toast("L1 을 누른 채 말하세요"); return } HD.talk++; hdNotify() }   // 기기만 있는 화면엔 글 칸이 없음 (1.6.4)
 function hdSend(text) {
   const t = hdStr(text).trim(), T = hdTab();
   if (!t) { edge(); return { ok: false, error: "empty" } }
@@ -3185,6 +3185,7 @@ window.HermesDevice = Object.freeze({
   files(text) { return docFiles(text).map(f => Object.assign({}, f)) },
   open: hdOpen,
   meet(act) {
+    if (act === "stay") { edge(); toast("녹음 중 · 길게 눌러 끝낸 뒤 나가세요"); act = "show" }
     if (act !== "show") { meetCutGo(act === "go"); if (act !== "go") return }
     else if (meet && cur().v !== "meet") { input(); stack.push({ v: "meet" }); draw() }
     $("p2-devbox").scrollIntoView({ behavior: "smooth", block: "center" });
