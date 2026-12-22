@@ -6,6 +6,7 @@
 글 암호 = RFC 8291 (aes128gcm), 보낸 이 증명 = VAPID (RFC 8292, ES256). 키 = 자료 폴더 push_key.pem (만든 뒤 그대로).
 기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 질문만 (끝은 안 보냄).
 끝 본문 = 답의 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분.
+녹음 멈춤 (1.6.3): 열린 회의 녹음에 소리가 15 초 넘게 안 오면 멈출 때마다 한 번 (알림 설정과 상관없이).
 다시 알림 (1.5.0): 질문 · 허락이 10 분 넘게 열려 있으면 그 물음마다 한 번 더 (본문 앞 「다시 · 」).
 """
 import base64
@@ -158,6 +159,7 @@ class Push:
         self._prev = None                               # 세션 id -> (상태, 물음 id), 처음 한 번은 보기만
         self._sent = {}                                 # (id, 상태, 물음 id) -> 보낸 시각
         self._asked = {}                                # (id, 물음 id) -> 처음 본 시각 (다시 알림)
+        self._stall = {}                                # 녹음 id -> 알린 멈춤 (마지막 소리 시각)
         self._again = set()                             # 다시 알린 (id, 물음 id)
 
     # ---- 키 · 구독 ----
@@ -287,8 +289,23 @@ class Push:
         return {"t": one_line(title, TITLE_N), "b": ("다시 · " if r.get("_again") else "") + HEAD[st] + " · " + one_line(text, BODY_N),
                 "sid": r["id"]}
 
+    def stall(self, subs):
+        apps = getattr(self.brain, "devapps", None)
+        cur = dict(apps.stalled()) if apps else {}
+        new = [k for k, at in cur.items() if self._stall.get(k) != at]
+        self._stall = cur
+        for k in new:
+            log.warning("회의 녹음 소리가 안 와요 %s", k)
+            for s in subs:
+                self.send(s, {"t": "녹음이 멈춘 것 같아요", "b": "소리가 안 들어와요 · 눌러서 녹음 화면을 다시 켜 주세요", "sid": "meet"})
+        return len(new)
+
     def tick(self):
         subs = self.subs()
+        try:
+            self.stall(subs)
+        except Exception:
+            log.exception("녹음 멈춤 보기 실패")
         if not subs:
             self._prev = None                           # 구독이 생기면 그때 상태부터 봄 (옛 변화를 몰아 보내지 않게)
             return 0

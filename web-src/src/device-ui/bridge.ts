@@ -60,8 +60,12 @@ export type DeviceSnap = {
   pending: DevicePending | null
   talk: number // L1 · 키보드 L 을 짧게 누를 때마다 +1 (글 입력칸으로)
   view: DeviceView | null
+  meet: DeviceMeet | null
   accts: DeviceAcct[] // 옆 칸 「새 세션」 에서 고를 AI · 계정 (쓸 수 있는 것만) · def = 기본
 }
+
+/** 회의 녹음 (1.6.3): on = 담기는 중 · bad = 소리가 안 담김 · cut = 화면이 닫혀 끊긴 녹음이 있음 */
+export type DeviceMeet = { state: "on" | "bad" | "cut"; clock: string; say: string }
 
 export type DeviceAcct = { key: string; kind: string; label: string; def: boolean }
 
@@ -79,6 +83,7 @@ export interface HermesDevice {
   stop(): boolean // 지금 세션 멈추기 (기기 길게 누르기와 같은 길 = 3 초 보내기 막대)
   logo(kind: string): string
   files(text: string): DocFile[] // 답 원문 → 파일 (기기 세션 칸과 같은 규칙)
+  meet(act: "go" | "end" | "show"): void // 끊긴 녹음 이어서 · 끝내기 · 녹음 화면 보기
   open(sid: string, path: string): boolean // 기기 화면에 뷰어 열기 (그 세션 칸으로 가서)
 }
 
@@ -88,7 +93,7 @@ declare global {
   }
 }
 
-const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0, view: null, accts: [] }
+const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0, view: null, meet: null, accts: [] }
 
 export function device(): HermesDevice | null {
   return window.HermesDevice ?? null

@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { useDevice, type Conn } from "./bridge"
+import { MeetBar } from "./meet-bar"
 import { PushButton } from "./push-button"
 
 const CONN: Record<Conn, [string, string]> = {
@@ -13,6 +14,8 @@ export function DeviceHeader() {
   const { conn } = useDevice()
   const [text, dot] = CONN[conn]
   return (
+    <>
+    <MeetBar />
     <div className="flex items-center gap-3 pt-6 pb-3 max-md:pt-4 max-md:pb-2">
       <h1 className="flex min-w-0 items-baseline gap-2">
         <span className="text-2xl font-extrabold tracking-tight">Hermes</span>
@@ -31,5 +34,6 @@ export function DeviceHeader() {
         {text}
       </Badge>
     </div>
+    </>
   )
 }

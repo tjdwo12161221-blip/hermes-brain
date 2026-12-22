@@ -60,6 +60,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/web/app.css": ("app.css", "text/css; charset=utf-8"),
          "/device": ("device.html", "text/html; charset=utf-8"),
          "/web/device.js": ("device.js", "text/javascript; charset=utf-8"),
+         "/web/meet-mic.js": ("meet-mic.js", "text/javascript; charset=utf-8"),   # 회의 녹음 소리 받기 (1.6.3)
          "/web/device.css": ("device.css", "text/css; charset=utf-8"),
          "/web/device-ui.js": ("device-ui.js", "text/javascript; charset=utf-8"),
          "/web/device-ui.css": ("device-ui.css", "text/css; charset=utf-8"),
@@ -81,7 +82,7 @@ DEV_CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blo
 ISOLATE = (("Cross-Origin-Opener-Policy", "same-origin"), ("Cross-Origin-Embedder-Policy", "require-corp"),
            ("Cross-Origin-Resource-Policy", "same-origin"))
 DEV_HEADERS = tuple((k, DEV_CSP if k == "Content-Security-Policy" else v) for k, v in HEADERS) + ISOLATE
-DEV_FILES = frozenset(("/device", "/web/device.js", "/web/device.css", "/web/device-ui.js", "/web/device-ui.css",
+DEV_FILES = frozenset(("/device", "/web/device.js", "/web/meet-mic.js", "/web/device.css", "/web/device-ui.js", "/web/device-ui.css",
                        "/emu/mgba.js", "/emu/mgba.wasm"))
 VDEV = "가상 기기"
 PC_GET, PC_POST = "/api/pc/sessions", "/api/pc/pick"   # 가상 기기 옆 칸만: PC 세션 목록 · 기기에 보이기 (기기 문엔 없음)

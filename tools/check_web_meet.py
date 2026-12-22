@@ -1,0 +1,320 @@
+"""회의 녹음을 일부러 끊어 보기 (1.6.3): 진짜 웹 서버 (빈 자료 폴더) + 크롬 가짜 마이크.
+
+python tools/check_web_meet.py --out 폴더 [--only reload,offline,…]
+녹음한 시간과 저장된 소리 길이를 견줌. 실패가 있으면 끝 코드 1. 마이크 · 화면은 가짜 (창 안 뜸).
+"""
+import argparse
+import json
+import sys
+import tempfile
+import time
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+for _m in ("zeroconf",):                             # 안 쓰는 꾸러미 (기기 찾기) 가 없어도 돌게
+    try:
+        __import__(_m)
+    except ImportError:
+        sys.modules[_m] = types.SimpleNamespace(ServiceInfo=None, Zeroconf=None)
+from hermes import devapps, gate, local, webapp  # noqa: E402
+from hermes.config import Config  # noqa: E402
+from hermes.permit import Permits  # noqa: E402
+
+KEY = "k" * 43
+ARGS = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"]
+
+
+class Brain:
+    agents, devapps = {}, None
+
+    def state(self):
+        return {"v": "x", "now": time.time(), "sessions": []}
+
+    def settings(self):
+        return {}
+
+    def __getattr__(self, k):
+        if k.startswith("_"):
+            raise AttributeError(k)
+        return lambda *a, **kw: None
+
+
+class Server:
+    def __init__(self, tmp):
+        self.tmp, self.port = tmp, 0
+        self.up()
+
+    def up(self):
+        brain = Brain()
+        cfg = Config(self.tmp / "c.json")
+        self.apps = brain.devapps = devapps.Apps(brain, cfg, data=lambda: self.tmp / "data")
+        g = self.tmp / "g"
+        if not g.exists():
+            gate.init(g, "192.0.2.9", 47620)
+        ctx = types.SimpleNamespace(host=lambda: "192.0.2.9", port=lambda: 47620, mdns=lambda: "", fingerprint=lambda: "f" * 43,
+                                    seen=dict, doctor=list)
+        self.srv = local.serve(Permits(), "127.0.0.1", self.port, "k-local", web=webapp.Web(brain, cfg, g, ctx, key=KEY, apps=self.apps))
+        self.port = self.srv.server_address[1]
+
+    def down(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def cards(self):
+        return [json.loads(f.read_text(encoding="utf-8")) for f in sorted((self.tmp / "data" / "recordings").glob("*.json"))]
+
+
+class Case:
+    def __init__(self, b, name, out):
+        self.name, self.out, self.bad = name, out, []
+        self.s = Server(Path(tempfile.mkdtemp(prefix="hermes_meet_")))
+        self.base = "http://127.0.0.1:%d" % self.s.port
+        self.c = b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
+        self.c.grant_permissions(["microphone"], origin=self.base)
+        self.c.add_cookies([{"name": "hermes_web_%d" % self.s.port, "value": KEY, "url": self.base}])
+        self.open()
+
+    def open(self):
+        p = self.p = self.c.new_page()
+        p.on("pageerror", lambda e: self.bad.append("pageerror %s" % e))
+        p.on("dialog", lambda d: d.accept())
+        p.goto(self.base + "/device")
+        self.tap()
+
+    def tap(self):
+        self.p.wait_for_timeout(500)
+        self.p.evaluate("document.getElementById('start').click(); localStorage.setItem('helpSeen', '1'); stack.length = 1")
+
+    def wait(self, js, timeout=8000):
+        """wait_for_function 은 이 화면의 보안 규칙 (eval 금지) 에 막혀서 직접 물어봄."""
+        end = time.time() + timeout / 1000
+        while time.time() < end:
+            if self.p.evaluate("!!(%s)" % js):
+                return
+            self.p.wait_for_timeout(100)
+        raise TimeoutError("안 됨: " + js)
+
+    def rec(self):
+        self.p.evaluate("meetStart()")
+        self.wait("!!meet && meet.n + meet.next > 0", timeout=8000)
+        self.t0 = time.time()
+
+    def net(self, on):
+        """뇌를 끄고 켬 (이미 맺은 연결도 끊기게 브라우저 쪽도 같이)."""
+        if on:
+            self.s.up()
+        else:
+            self.s.down()
+        self.c.set_offline(not on)
+
+    def go(self, s):
+        self.p.wait_for_timeout(s * 1000)
+
+    def hold(self):
+        """가운데 길게 (H) = 끝내기."""
+        self.p.keyboard.press("h")
+        self.t1 = time.time()
+
+    def shot(self, tag):
+        self.p.screenshot(path=str(self.out / ("%s_%s.png" % (self.name, tag))))
+
+    def need(self, ok, what):
+        print("  %s %s" % ("OK " if ok else "틀림", what), flush=True)
+        if not ok:
+            self.bad.append(what)
+
+    def done(self, lost=0.0, n=1, slack=1.2):
+        """카드가 n 장 생기고, 소리 길이 = 녹음한 시간 − lost (± slack)."""
+        for _ in range(60):
+            if len(self.s.cards()) >= n and not list((self.s.tmp / "data" / "meet_parts").iterdir()):
+                break
+            time.sleep(0.25)
+        cs = self.s.cards()
+        size = sum(f.stat().st_size - 44 for f in (self.s.tmp / "data" / "recordings").glob("*.wav")) / 32000
+        want = self.t1 - self.t0 - lost
+        self.need(len(cs) == n and abs(size - want) <= slack,
+                  "소리 %.1f 초 (있어야 할 %.1f) · 카드 %d · 빠진 곳 %s" % (size, want, len(cs), [c["miss"] for c in cs]))
+        return cs
+
+
+def plain(c):
+    c.rec()
+    c.go(5)
+    c.need(c.p.evaluate("cur().v") == "meet" and c.p.evaluate("meet.node instanceof AudioWorkletNode"), "녹음 화면 · 소리 전용 줄")
+    c.p.keyboard.press("Enter")
+    c.go(0.5)
+    c.need(c.p.evaluate("!!meet"), "짧게 눌러도 안 끝남")
+    c.shot("rec")
+    c.hold()
+    c.need(not c.done()[0]["miss"], "빠진 곳 없음")
+    c.need(c.p.evaluate("Object.keys(JSON.parse(localStorage.hermesMeets)).length") == 0, "폰에 남은 것 없음")
+
+
+def offline(c):                                      # 뇌가 꺼졌다 켜짐 (업데이트) → 폰에 쌓았다가 올림
+    c.rec()
+    c.go(3)
+    c.net(False)
+    c.go(12)
+    c.need("쌓아 둠" in c.p.evaluate("document.getElementById('meetNote').textContent"), "못 붙는다고 알림")
+    c.shot("off")
+    c.net(True)
+    c.go(5)
+    c.hold()
+    c.need(not c.done()[0]["miss"], "빠진 곳 없음")
+
+
+def offstart(c):                                     # 뇌가 꺼진 채로 시작
+    c.net(False)
+    c.rec()
+    c.go(5)
+    c.net(True)
+    c.go(4)
+    c.hold()
+    c.done()
+
+
+def offstop(c):                                      # 못 붙은 채 끝내고 화면까지 닫음 → 다시 열면 올라감
+    c.rec()
+    c.go(3)
+    c.net(False)
+    c.go(5)
+    c.hold()
+    c.go(1)
+    c.p.close()
+    c.net(True)
+    c.open()
+    c.done()
+
+
+def reload(c):                                       # 화면이 새로 열림 → 이어서 녹음
+    c.rec()
+    c.go(5)
+    c.p.close(run_before_unload=False)
+    a = time.time()
+    time.sleep(6)
+    c.open()
+    c.p.evaluate("0")
+    c.p.reload()
+    c.wait("cur().v === 'lst' && cur().k === 'meetcut'", timeout=8000)
+    c.p.evaluate("document.getElementById('start').click()")
+    c.p.evaluate("stack = [stack[0], {v: 'lst', k: 'meetcut', sel: 0}]; draw()")
+    c.shot("cut")
+    c.p.click("[data-meet=cut] button:has-text('이어서')")          # 맨 위 띠의 단추로
+    c.wait("!!meet && meet.n > 0", timeout=8000)
+    gap = time.time() - a
+    c.go(4)
+    c.hold()
+    m = c.done(lost=gap, slack=2.6)[0]["miss"]       # 닫히는 순간의 마지막 조각 (2 초) 까지는 빠질 수 있음
+    c.need(len(m) == 1 and abs(m[0]["s"] - gap) < 2.6, "빠진 곳이 적힘 (%.1f 초)" % gap)
+
+
+def cutend(c):                                       # 화면이 새로 열림 → 여기까지로 끝내기
+    c.rec()
+    c.go(5)
+    c.t1 = time.time()
+    c.p.close(run_before_unload=False)
+    c.open()
+    c.p.reload()
+    c.wait("cur().v === 'lst' && cur().k === 'meetcut'", timeout=8000)
+    c.p.evaluate("meetCutGo(false)")
+    c.done(slack=2.3)
+
+
+def mic(c):                                          # 마이크가 뽑힘 → 저절로 다시 잡음
+    c.rec()
+    c.go(4)
+    c.p.evaluate("meet.stream.getTracks().forEach(t => t.stop())")
+    c.go(5)
+    c.need(c.p.evaluate("!!meet && !meet.bad && meet.stream.getAudioTracks()[0].readyState === 'live'"), "마이크 다시 잡음")
+    c.hold()
+    c.done(slack=2)
+
+
+def dead(c):                                         # 전화 등으로 소리 흐름이 멈춤 + 한동안 마이크를 못 엶
+    c.rec()
+    c.go(3)
+    c.p.evaluate("window.gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); "
+                 "navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('x', 'NotReadableError') }; audio.suspend(); 0")
+    a = time.time()
+    c.wait("meet.bad", timeout=6000)
+    c.go(6)
+    c.need(c.p.evaluate("!!document.querySelector('[data-meet=bad]')"), "맨 위 띠도 빨갛게")
+    c.need("다시 잇는 중" in c.p.evaluate("document.getElementById('meetNote').textContent"), "멈췄다고 알림")
+    c.shot("bad")
+    c.p.evaluate("navigator.mediaDevices.getUserMedia = window.gum; 0")
+    c.wait("!meet.bad", timeout=9000)
+    gap = time.time() - a
+    c.go(3)
+    c.hold()
+    m = c.done(lost=gap, slack=1.6)[0]["miss"]
+    c.need(len(m) == 1 and abs(m[0]["s"] - gap) < 1.6, "빠진 곳이 적힘 (%.1f 초)" % gap)
+
+
+def late(c):                                         # 뇌가 먼저 마무리해 버림 → 같은 녹음에 이어 붙임
+    c.rec()
+    c.go(5)
+    c.s.apps.meet_finish(c.p.evaluate("meet.id"))
+    c.go(4)
+    c.hold()
+    c.done()
+
+
+def gone(c):                                         # 뇌에서 녹음이 없어짐 → 새 녹음으로 이어 감
+    c.rec()
+    c.go(4)
+    c.s.apps.meet_finish(c.p.evaluate("meet.id"))
+    for f in (c.s.tmp / "data" / "recordings").iterdir():
+        f.rename(c.s.tmp / f.name)
+    c.go(5)
+    c.hold()
+    c.done(lost=4, slack=2.3)
+
+
+def tabs(c):                                         # 다른 탭을 열어도 도는 녹음을 안 건드림
+    c.rec()
+    c.go(3)
+    p = c.c.new_page()
+    p.goto(c.base + "/device")
+    p.wait_for_timeout(4000)
+    c.need(p.evaluate("!MEETS.cut && !MEETS.up.length"), "다른 탭은 손 안 댐")
+    p.close()
+    c.hold()
+    c.done()
+
+
+CASES = {f.__name__: f for f in (plain, offline, offstart, offstop, reload, cutend, mic, dead, late, gone, tabs)}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--only", default=",".join(CASES))
+    a = ap.parse_args()
+    from playwright.sync_api import sync_playwright
+    out, bad = Path(a.out), 0
+    out.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True, args=ARGS)
+        for n in a.only.split(","):
+            print("== " + n, flush=True)
+            c = None
+            try:
+                c = Case(b, n, out)
+                CASES[n](c)
+            except Exception as e:
+                (c.bad if c else []).append(str(e))
+                print("  멈춤 %s" % str(e)[:400], flush=True)
+                bad += not c
+            if c:
+                bad += len(c.bad)
+                [print("  !! " + x[:300]) for x in c.bad]
+                c.c.close()
+        b.close()
+    print("합계: 문제 %d 건" % bad)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

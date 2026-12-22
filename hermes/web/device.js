@@ -1097,10 +1097,9 @@ function draw() {
       if (!L.length) cap.appendChild(el("div", "cl wait", "듣는 중…"));
       L.forEach((x, k) => cap.appendChild(el("div", "cl" + (k === L.length - 1 ? " new" : ""), x.x)));
       mv.appendChild(cap);
-      const note = [meet.live.err, meet.q.length > 1 ? "못 올린 조각 " + meet.q.length : ""].filter(Boolean).join(" · ");
-      mv.appendChild(el("div", "s", note || "회의 녹음 중 · 누르면 끝내고 정리")) }
+      const nt = el("div", "s" + (meet.bad ? " bad" : ""), meetSay(meet)); nt.id = "meetNote"; mv.appendChild(nt) }
     else mv.appendChild(el("div", "s", "녹음 끝"));
-    view.appendChild(mv); hint(["가운데", "끝내기"], ["Esc", "계속"]);
+    view.appendChild(mv); hint(["길게", "끝내기"], ["Esc", "계속"]);
   } else if (c.v === "rec") {
     const det = recDetail[c.id], card = findRec(c.id);
     if (!card) { const calm = el("div", "calm"); calm.appendChild(el("b", null, "녹음 카드가 치워짐")); view.appendChild(calm); hint(["Esc", "뒤로"]) }
@@ -1126,6 +1125,7 @@ function draw() {
       const list = (h, xs) => { if (!xs || !xs.length) return; inn.appendChild(el("div", "rec-h", h)); xs.forEach(x => inn.appendChild(el("div", "rec-l", x))) };
       if (card.inbox && det && det.err) inn.appendChild(el("div", "warn", det.err));
       if (!card.inbox && card.status === "ready") inn.appendChild(el("div", "rec-s", "소리 파일 · 넘기면 받아쓰기는 그 세션이"));
+      if ((card.miss || []).length) inn.appendChild(el("div", "warn", "빠진 곳 " + card.miss.length + " · " + card.miss.slice(0, 5).map(x => mmss(x.at) + " 뒤 " + mmDur(x.s)).join(", ")));
       else if (!card.new && card.sent_to) inn.appendChild(el("div", "rec-s", recLine(card)));
       if (c.rstat !== card.status) { c.rstat = card.status; c.zone = "top"; c.opt = -1 }
       const feed = () => { if (!card.inbox) return; if (det && det.lines && det.lines.length) {
@@ -1537,7 +1537,7 @@ function memoRow(s, sel) {
 }
 function recBtn(sel) {
   const g = el("div", "it recb" + (meet ? " on" : "") + (sel ? " sel" : "")), b = el("span", "rb"); b.appendChild(el("i")); g.appendChild(b);
-  g.appendChild(el("div", "rl", meet ? "녹음 중 · " + meetClock() : "회의 녹음"));
+  g.appendChild(el("div", "rl", meet ? "녹음 중 · " + meetClock() : MEETS.cut ? "끊긴 녹음 잇기" : MEETS.up.some(m => m.q.length) ? "앞 녹음 올리는 중" : "회의 녹음"));
   return g;
 }
 function miniRow(t, sel, cls, right) { const g = el("div", "it mini " + cls + (sel ? " sel" : "")); g.appendChild(el("div", "tt", t)); if (right) g.appendChild(el("div", "tm", right)); return g }
@@ -2160,7 +2160,7 @@ function click() {
     if (it.galItem) { galView(); return }
     if (it.musItem) { musOpen(); return }
     if (it.game) { if (it.game.startsWith("rom:")) { stack.push({ v: "saves", rom: it.game.slice(4), sel: 0 }); loadGames(); tick(); draw() } else gameStart(it.game); return }
-    if (it.settings) stack.push({ v: "settings", sel: 0 }); else if (it.newSess) { hdTalk(); return } else if (it.inboxGroup) stack.push({ v: "inbox", sel: 0 }); else if (it.group) stack.push({ v: "done", sel: 0 }); else if (it.rec) openRec(it.card.id); else if (it.meetItem) { if (meet) stack.push({ v: "meet" }); else { meetStart(); return } } else { hvGo(it.id); tick(); return } tick(); draw();
+    if (it.settings) stack.push({ v: "settings", sel: 0 }); else if (it.newSess) { hdTalk(); return } else if (it.inboxGroup) stack.push({ v: "inbox", sel: 0 }); else if (it.group) stack.push({ v: "done", sel: 0 }); else if (it.rec) openRec(it.card.id); else if (it.meetItem) { if (meet) stack.push({ v: "meet" }); else if (MEETS.cut) stack.push({ v: "lst", k: "meetcut", sel: 0 }); else { meetStart(); return } } else { hvGo(it.id); tick(); return } tick(); draw();
   } else if (c.v === "saves") {
     const it = saveItems(c)[c.sel || 0]; if (it) gameStart("rom:" + c.rom, it.slot, it.x);
   } else if (c.v === "music") {
@@ -2202,7 +2202,7 @@ function click() {
     if ((c.scroll || 0) >= (c.max || 0)) { edge(); return }
     c.scroll = Math.min(c.max, (c.scroll || 0) + Math.round((c.viewH || 500) * 0.8)); c.mode = s && s.state === "working" && c.scroll >= c.max - 2 ? "follow" : "free"; tick(); draw();
   } else if (c.v === "meet") {
-    stack.pop(); meetStop(); return;
+    edge(); if (meet) toast("끝내려면 길게 누르세요"); else { stack.pop(); draw() } return;
   } else if (c.v === "rec") {
     const card = findRec(c.id), its = card ? recItems(card) : [];
     if (c.zone === "opts" && its[c.opt]) { recAct(card, its[c.opt]); return }
@@ -2217,6 +2217,7 @@ function hold() {
   if (input()) return;
   const c = cur();
   if (msgHere()) { msgHold(); return }
+  if (c.v === "meet") { stack.pop(); if (meet) meetStop(); else draw(); return }   // 1.6.3 끝내기 = 길게 (스치듯 눌러 끝나지 않게)
   if (c.v === "msg") { const m = msgFind(c.k, c.id); if (m) { msgPick(m); return } edge(); return }
   if (c.v === "home" && tabNow().k === "rec") {                        // 1.6 녹음 카드 길게 = 같이 넘기기에 넣기 · 빼기
     const its = homeItems(); anchor(c, its); const it = its[c.sel];
@@ -2636,67 +2637,217 @@ function toPcm16(chunks, rate) {
   for (let i = 0; i < out.length; i++) { const a = Math.floor(i * ratio), b = Math.min(n, Math.floor((i + 1) * ratio)); let s = 0; for (let j = a; j < b; j++) s += flat[j]; out[i] = Math.max(-1, Math.min(1, s / Math.max(1, b - a))) * 32767 }
   return out;
 }
+// 회의 녹음 (1.6.3 안 잃기):
+//   소리 → 2 초 조각 → 폰 저장소 (IndexedDB) 에 먼저 → 뇌에 올라간 것만 지움. 뇌가 없어도 녹음은 시작 · 계속됨.
+//   마이크가 끊기거나 소리가 안 오면 저절로 다시 잡고 (meetFix) 그동안 진동 · 빨간 글, 빠진 만큼은 조각의 t= 로 뇌가 적음.
+//   화면이 새로 열리면 (meetBoot) 남은 조각을 올리고 「이어서 / 끝내기」 를 물음. 끝내기 = 길게.
 let meet = null;
-const MEET_SLICE_S = 5;                             // 1.4.23: 자막이 빨리 오게 10 → 5 초
+const MEET_SLICE_S = 2, MEET_DEAD_MS = 2500, MEET_ZERO_S = 20, MEET_CUT_MS = 600000;
+const MEETS = { up: [], cut: null, db: null, ready: null };
 let rangAt = null;
+const mmDur = s => s >= 60 ? Math.floor(s / 60) + "분 " + Math.round(s % 60) + "초" : Math.max(1, Math.round(s)) + "초";
 function meetClock() { if (!meet) return ""; const s = Math.floor((Date.now() - meet.t0) / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + String(Math.floor(s % 3600 / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0") }
-async function meetStart() {
+// 폰 저장소: 조각 {k: [녹음, 번호], t, data}. 안 되는 브라우저 (비공개 창) 면 이 화면이 들고만 있음.
+function meetDb() {
+  if (MEETS.ready) return MEETS.ready;
+  MEETS.ready = new Promise(res => {
+    try {
+      const rq = indexedDB.open("hermesMeet", 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore("p", { keyPath: "k" });
+      rq.onerror = () => res(false); rq.onsuccess = () => { MEETS.db = rq.result; res(true) };
+    } catch (e) { res(false) }
+  });
+  return MEETS.ready;
+}
+function meetPut(m, c) {
+  if (DEMO || !MEETS.db) return;
+  try { const tx = MEETS.db.transaction("p", "readwrite"); tx.objectStore("p").put({ k: [m.key, c.n], t: c.t, data: c.data.buffer }); tx.onabort = () => { m.noStore = true }; if (tx.commit) tx.commit() } catch (e) { m.noStore = true }
+}
+function meetDel(m, c) { if (MEETS.db) try { MEETS.db.transaction("p", "readwrite").objectStore("p").delete([m.key, c.n]) } catch (e) {} }
+function meetParts(key) {
+  return meetDb().then(ok => !ok ? [] : new Promise(res => {
+    const g = MEETS.db.transaction("p").objectStore("p").getAll(IDBKeyRange.bound([key, 0], [key, Infinity]));
+    g.onsuccess = () => res((g.result || []).map(r => ({ n: r.k[1], t: r.t, data: new Int16Array(r.data) }))); g.onerror = () => res([]);
+  }));
+}
+function meetBook(f) { try { const b = JSON.parse(localStorage.getItem("hermesMeets") || "{}"); f(b); localStorage.setItem("hermesMeets", JSON.stringify(b)) } catch (e) {} }
+function meetNote(m) { if (!DEMO) meetBook(b => { b[m.key] = { id: m.id, base: m.base, tb: m.tb, next: m.next, t0: m.t0, at: Date.now(), stop: !!m.stop } }) }
+function meetHold(m) {                               // 다른 탭이 「끊긴 녹음」 으로 잘못 알지 않게 녹음 · 올리기 동안 자물쇠
+  if (navigator.locks) navigator.locks.request("meet-" + m.key, () => new Promise(r => { m.unlock = r })).catch(() => {});
+}
+async function meetStart(old) {
+  if (meet || meetStart.busy) return;
   if (!audio) { toast("먼저 화면을 한 번 눌러 시작하세요"); return }
-  let id = "demo";
-  if (!DEMO) try { const j = await (await fetch("/api/meet/start", { method: "POST" })).json(); if (!j.ok) throw 0; id = j.id } catch (e) { edge(); toast("뇌에 못 붙었어요"); return }
+  meetStart.busy = true;
+  const m = old || { key: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), id: DEMO ? "demo" : null, base: 0, tb: 0, next: 0, t0: Date.now(), q: [] };
+  Object.assign(m, { buf: [], n: 0, lv: 0, zero: 0, bad: "", badAt: 0, last: Date.now(), acked: 0, sending: false, live: { n: 0, lines: [], err: "", at: 0, busy: false } });
+  try { await meetDb(); await meetMic(m) }
+  catch (e) { meetStart.busy = false; edge(); toast("마이크를 못 열었어요 (" + e.name + ")"); if (old) { MEETS.cut = old; draw() } return }
+  if (!old) m.t0 = Date.now();
+  meet = m; meetStart.busy = false; if (!m.unlock) meetHold(m); meetNote(m); keepAwake();
+  m.timer = setInterval(meetTick, 500);
+  if (cur().v !== "meet") stack.push({ v: "meet" });
+  beep([660, 880], 0.08, 0.16); hap("rampUp"); toast(old ? "이어서 녹음해요" : "회의 녹음 시작"); draw();
+  meetSend(m);
+}
+async function meetMic(m) {                          // 마이크 열기 · 다시 열기. 앞 마이크는 먼저 놓음 (아이폰은 하나만 됨)
+  meetUnmic(m); const gen = m.gen = (m.gen || 0) + 1, off = () => m.gone || m.gen !== gen;
+  if (audio.state === "closed") audio = new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state !== "running") try { await Promise.race([audio.resume(), new Promise(r => setTimeout(r, 800))]) } catch (e) {}
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  if (off()) { stream.getTracks().forEach(t => t.stop()); return }
+  let node = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    const src = audio.createMediaStreamSource(stream), proc = audio.createScriptProcessor(4096, 1, 1), mute = audio.createGain(); mute.gain.value = 0;
-    meet = { id, t0: Date.now(), stream, src, proc, rate: audio.sampleRate, buf: [], n: 0, seq: 0, q: [], sending: false, lv: 0, live: { n: 0, lines: [], err: "", at: 0, busy: false } };
-    proc.onaudioprocess = ev => {
-      if (!meet) return; const x = new Float32Array(ev.inputBuffer.getChannelData(0)); meet.buf.push(x); meet.n += x.length;
-      if (rec && rec.shared) rec.chunks.push(x);
-      let m = 0; for (let i = 0; i < x.length; i += 64) m = Math.max(m, Math.abs(x[i])); meet.lv = m;
-      if (meet.n >= meet.rate * MEET_SLICE_S) meetFlush();
-    };
-    src.connect(proc); proc.connect(mute).connect(audio.destination);
-    meet.timer = setInterval(meetTick, 500);
-    beep([660, 880], 0.08, 0.16); hap("rampUp"); toast("회의 녹음 시작"); draw();
-  } catch (e) { edge(); toast("마이크를 못 열었어요 (" + e.name + ")"); if (!DEMO) fetch("/api/meet/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }) }
+    if (!audio.meetMod) { await audio.audioWorklet.addModule("/web/meet-mic.js"); audio.meetMod = true }
+    node = new AudioWorkletNode(audio, "meet-mic", { numberOfOutputs: 1 }); node.port.onmessage = ev => { if (m.node === node) meetHear(m, ev.data) };
+  } catch (e) {                                      // 옛 브라우저
+    node = audio.createScriptProcessor(4096, 1, 1); node.onaudioprocess = ev => { if (m.node === node) meetHear(m, new Float32Array(ev.inputBuffer.getChannelData(0))) };
+  }
+  if (off()) { stream.getTracks().forEach(t => t.stop()); return }
+  if (m.n) meetFlush(m);                             // 앞 마이크 소리는 앞 조각으로 (빈 시간이 가운데 묻히지 않게)
+  const src = audio.createMediaStreamSource(stream), mute = audio.createGain(); mute.gain.value = 0;
+  Object.assign(m, { stream, src, node, rate: audio.sampleRate, last: Date.now(), zero: 0 });
+  src.connect(node); node.connect(mute).connect(audio.destination);
+}
+function meetUnmic(m) { try { if (m.node) m.node.disconnect(); if (m.src) m.src.disconnect(); if (m.stream) m.stream.getTracks().forEach(t => t.stop()) } catch (e) {} m.node = m.src = m.stream = null }
+function meetHear(m, x) {
+  if (meet !== m) return;
+  const now = Date.now(); if (now - m.last > 1500 && m.n) meetFlush(m);
+  if (!m.n) m.bt = Math.max(0, (now - m.t0) / 1000 - x.length / m.rate);
+  m.last = now; m.buf.push(x); m.n += x.length;
+  if (rec && rec.shared) rec.chunks.push(x);
+  let v = 0; for (let i = 0; i < x.length; i += 16) v = Math.max(v, Math.abs(x[i])); m.lv = v;
+  m.zero = v === 0 ? m.zero + x.length / m.rate : 0;
+  if (m.n >= m.rate * MEET_SLICE_S) meetFlush(m);
+}
+function meetWhy(m) {                                // 지금 소리가 안 담기는 까닭 ("" = 잘 담김)
+  const tr = m.stream && m.stream.getAudioTracks()[0];
+  if (!tr || tr.readyState === "ended" || Date.now() - m.last > MEET_DEAD_MS) return "마이크가 끊겼어요";
+  if (tr.muted) return "다른 앱이 마이크를 쓰고 있어요";
+  return m.zero > MEET_ZERO_S ? "소리가 하나도 안 들려요" : "";
 }
 function meetTick() {
-  if (!meet) return; const t = meetClock();
+  const m = meet; if (!m) return; const t = meetClock(), now = Date.now();
   [$("meetT"), $("meetBig")].forEach(e => { if (e) e.textContent = (e.id === "meetT" ? "● " : "") + t });
-  const lv = $("meetLv"); if (lv) lv.style.width = Math.min(100, meet.lv * 260) + "%";
+  const lv = $("meetLv"); if (lv) lv.style.width = Math.min(100, m.lv * 260) + "%";
   const ag = document.querySelector(".it.meet.on .ag"); if (ag) ag.textContent = t;
-  if (meet.stream.getAudioTracks().every(tr => tr.readyState === "ended")) { toast("마이크가 끊겨 녹음을 끝냈어요"); meetStop(); return }
-  const c = cur(); if (!DEMO && c && c.v === "meet" && !meet.live.busy && Date.now() - meet.live.at > 1800) meetLive(meet);
+  if (now - m.last > 1000) m.lv = 0;
+  const why = meetWhy(m);
+  if (why && !m.bad) { m.badAt = m.last; m.badN = 0; m.rung = 0 }
+  if (why) {
+    m.bad = why;
+    if (now - m.rung > 5000) { m.rung = now; m.badN++; if (sleeping) wakeScreen(); beep([880, 440, 880], 0.12, 0.3); hap("long"); toast("‼ 녹음 멈춤 · " + why) }
+    if (now - (m.fixAt || 0) > 4000 && (m.zero <= MEET_ZERO_S || !m.zeroTry)) { if (m.zero > MEET_ZERO_S) m.zeroTry = true; meetFix(m) }
+  } else if (m.bad) {
+    const gap = (now - m.badAt) / 1000; m.bad = ""; m.zeroTry = false;
+    hap("double"); toast("녹음 다시 이어졌어요 · " + mmDur(gap) + " 빠짐"); draw();
+  }
+  if (document.visibilityState === "visible" && (!wl || wl.released) && now - (m.wlAt || 0) > 5000) { m.wlAt = now; keepAwake() }
+  if (m.q.length && now - (m.triedAt || 0) > 2000) meetSend(m);
+  const nt = $("meetNote"); if (nt) { const s = meetSay(m); if (nt.textContent !== s) nt.textContent = s; nt.classList.toggle("bad", !!m.bad) }
+  hdNotify();
+  const c = cur(); if (!DEMO && m.id && c && c.v === "meet" && !m.live.busy && now - m.live.at > 1800) meetLive(m);
+}
+function meetSay(m) {                                // 녹음 화면 맨 아래 한 줄
+  if (m.bad) return "‼ " + m.bad + " · 다시 잇는 중";
+  if (m.q.length > 3) return "뇌에 못 붙음 · 폰에 " + mmDur(m.q.length * MEET_SLICE_S) + " 쌓아 둠" + (m.noStore ? " (화면 닫지 마세요)" : "");
+  return m.live.err || (wl && !wl.released || DEMO ? "저장되는 중 · 길게 누르면 끝" : "화면을 켜 두세요 · 길게 누르면 끝");
+}
+async function meetFix(m) {                          // 마이크 다시 잡기
+  if (m.fixing) return;
+  m.fixing = true; m.fixAt = Date.now();
+  try { await Promise.race([meetMic(m), new Promise((_, no) => setTimeout(() => no(new Error("늦음")), 8000))]) } catch (e) { console.warn("meetFix", e.name) }
+  m.fixing = false; m.fixAt = Date.now();
 }
 async function meetLive(m) {                         // 실시간 자막 (1.4.23): 회의 화면이 보이는 동안 1.8 초마다 새 줄
-  const L = m.live; L.busy = true; L.at = Date.now();
+  const L = m.live, id = m.id; L.busy = true; L.at = Date.now();
   try {
-    const j = await (await fetch("/api/meet/live?id=" + m.id + "&n=" + L.n, { cache: "no-store" })).json();
-    if (j.ok) { const was = L.lines.length + "|" + L.err;
+    const j = await (await fetch("/api/meet/live?id=" + id + "&n=" + L.n, { cache: "no-store", signal: meetCut(8000) })).json();
+    if (j.ok && id === m.id) { const was = L.lines.length + "|" + L.n + "|" + L.err;
       (j.lines || []).forEach(x => { if (x.n > L.n) { L.lines.push(x); L.n = x.n } }); L.lines = L.lines.slice(-40); L.err = j.err || "";
-      const c = cur(); if (meet === m && c && c.v === "meet" && was !== L.lines.length + "|" + L.err) draw() }
+      const c = cur(); if (meet === m && c && c.v === "meet" && was !== L.lines.length + "|" + L.n + "|" + L.err) draw() }
   } catch (e) {}
   L.busy = false;
 }
-function meetFlush() { if (!meet || !meet.n) return; meet.q.push({ seq: meet.seq++, data: toPcm16(meet.buf, meet.rate) }); meet.buf = []; meet.n = 0; meetSend(meet) }
-async function meetSend(m) {
-  if (m.sending) return; m.sending = true;
-  while (m.q.length) {
-    const c = m.q[0];
-    if (DEMO) { m.q.shift(); continue }
-    try { const r = await fetch("/api/meet/chunk?id=" + m.id + "&seq=" + c.seq, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: c.data.buffer }); if (!r.ok) throw 0; m.q.shift() }
-    catch (e) { break }
-  }
+function meetCut(ms) { const a = new AbortController(); setTimeout(() => a.abort(), ms); return a.signal }
+function meetFlush(m) {
+  if (!m || !m.n) return;
+  const c = { n: m.next++, t: m.bt || 0, data: toPcm16(m.buf, m.rate) }; m.buf = []; m.n = 0;
+  if (DEMO) return;
+  m.q.push(c); meetPut(m, c); meetNote(m); meetSend(m);
+}
+function meetPost(path, body) { return fetch(path, { method: "POST", headers: { "Content-Type": body ? "application/json" : "application/octet-stream" }, body: body ? JSON.stringify(body) : undefined, signal: meetCut(10000) }) }
+const meetUrl = (m, c) => "/api/meet/chunk?id=" + m.id + "&seq=" + (c.n - m.base) + "&t=" + Math.max(0, c.t - m.tb).toFixed(2);
+async function meetSend(m) {                         // 앞에서부터 차례로. 못 올리면 그대로 두고 다음 박자에 다시
+  if (m.sending || DEMO) return; m.sending = true;
+  try {
+    while (m.q.length || (m === meet && !m.id)) {
+      m.triedAt = Date.now();
+      if (!m.id) {                                   // 뇌 쪽 녹음 열기 (처음 · 뇌에서 없어졌을 때는 남은 것부터 새 녹음으로)
+        const j = await (await meetPost("/api/meet/start")).json(); if (!j.ok) break;
+        m.base = m.q.length ? m.q[0].n : m.next; m.tb = m.q.length && m.base ? m.q[0].t : 0; m.id = j.id; m.live.n = 0; meetNote(m); continue;
+      }
+      const c = m.q[0];
+      const r = await fetch(meetUrl(m, c), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: c.data.buffer, signal: meetCut(15000) });
+      if (r.status === 409) { m.id = null; continue }
+      if (!r.ok) break;
+      m.q.shift(); m.acked = Date.now(); meetDel(m, c);
+    }
+  } catch (e) {}
   m.sending = false;
 }
-async function meetStop() {
+function meetStop() {
   const m = meet; if (!m) return;
-  meetFlush(); meet = null; clearInterval(m.timer);
-  try { m.proc.disconnect(); m.src.disconnect(); m.stream.getTracks().forEach(t => t.stop()) } catch (e) {}
-  beep([880, 660], 0.08, 0.16); hap("rampDown"); toast("회의 녹음 끝 · 정리 중"); quietShow(); draw();
-  for (let i = 0; i < 20 && m.q.length; i++) { m.sending = false; await meetSend(m); if (m.q.length) await new Promise(r => setTimeout(r, 3000)) }
-  if (!DEMO) try { await fetch("/api/meet/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: m.id }) }) } catch (e) { toast("끝 신호 못 보냄 · 10 분 뒤 자동 정리") }
-  setTimeout(poll, 1500);
+  meetFlush(m); meet = null; m.gone = true; m.stop = true; clearInterval(m.timer); meetUnmic(m); meetNote(m);
+  beep([880, 660], 0.08, 0.16); hap("rampDown"); toast(m.next ? "회의 녹음 끝 · 정리 중" : "녹음 끝 · 담긴 소리 없음"); quietShow(); draw();
+  meetUp(m);
 }
+async function meetUp(m) {                           // 끝난 녹음: 남은 조각을 다 올릴 때까지 → 끝 신호. 화면을 닫아도 다음에 열 때 이어 올림
+  if (DEMO) return;
+  MEETS.up.push(m); m.live = m.live || { n: 0 };
+  for (let k = 0; ; k++) {
+    if (m.q.length) await meetSend(m);
+    if (!m.q.length && !m.sending) {
+      if (!m.id) break;
+      try { if ((await meetPost("/api/meet/stop", { id: m.id })).ok) break } catch (e) {}
+    }
+    if (k === 2) { toast("뇌에 못 붙음 · 붙으면 올려요"); draw() }
+    await new Promise(r => setTimeout(r, m.sending ? 300 : 3000));
+  }
+  meetBook(b => { delete b[m.key] }); MEETS.up = MEETS.up.filter(x => x !== m); if (m.unlock) m.unlock();
+  draw(); setTimeout(poll, 1500);
+}
+async function meetBoot() {                          // 화면을 새로 열었을 때: 지난번에 끊긴 녹음
+  if (DEMO) return;
+  let book = {}; meetBook(b => { book = b });
+  for (const key of Object.keys(book)) {
+    const o = book[key], m = { key, id: o.id || null, base: o.base || 0, tb: o.tb || 0, t0: o.t0, stop: !!o.stop, at: o.at, live: { n: 0 }, sending: false };
+    let mine = !navigator.locks;
+    for (let i = 0; i < 4 && !mine; i++) {           // 다른 탭이 녹음 중이면 손 안 댐
+      mine = await new Promise(res => navigator.locks.request("meet-" + key, { ifAvailable: true }, l => { if (!l) { res(false); return } res(true); return new Promise(r => { m.unlock = r }) }));
+      if (!mine) await new Promise(r => setTimeout(r, 700));
+    }
+    if (!mine) continue;
+    m.q = await meetParts(key); m.next = Math.max(o.next || 0, ...m.q.map(c => c.n + 1));
+    if (!m.stop && Date.now() - o.at < MEET_CUT_MS && !MEETS.cut && !meet) {
+      MEETS.cut = m; if (m.q.length) meetSend(m);
+      stack.push({ v: "lst", k: "meetcut", sel: 0 }); hap("long"); draw();
+    } else { m.stop = true; meetUp(m) }
+  }
+}
+function meetCutGo(go) {                             // 끊긴 녹음: 이어서 / 여기까지
+  const m = MEETS.cut; if (!m) { stack.pop(); draw(); return }
+  if (go && !audio) { toast("먼저 화면을 한 번 눌러 시작하세요"); return }
+  MEETS.cut = null; if (cur().v === "lst" && cur().k === "meetcut") stack.pop();
+  if (go) meetStart(m); else { m.stop = true; meetNote(m); toast("여기까지 저장해요"); draw(); meetUp(m) }
+}
+addEventListener("pagehide", () => {                 // 닫히는 순간 남은 조각: 폰 저장소 + (앞이 다 올라갔으면) 바로 보냄
+  const m = meet; if (!m || DEMO) return; const busy = m.sending; m.sending = true; meetFlush(m); m.sending = busy;
+  if (!busy && m.id && m.q.length === 1 && m.q[0].data.byteLength < 64000) fetch(meetUrl(m, m.q[0]), { method: "POST", keepalive: true, headers: { "Content-Type": "application/octet-stream" }, body: m.q[0].data.buffer }).catch(() => {});
+});
+addEventListener("beforeunload", e => { if (!DEMO && (meet || MEETS.up.some(m => m.q.length))) { e.preventDefault(); e.returnValue = "" } });
+addEventListener("pointerdown", () => { if (meet && audio && audio.state !== "running") audio.resume().catch(() => {}) }, true);
+meetBoot();
 let rec = null, voiceHeld = false, voiceCancel = false;
 async function recStart() {
   voiceHeld = true; voiceCancel = false; input();
@@ -2799,7 +2950,7 @@ async function keepAwake() { try { if ("wakeLock" in navigator && document.visib
 setInterval(() => { jit = [Math.round(Math.random() * 4 - 2), Math.round(Math.random() * 4 - 2)]; devXf() }, 60000);
 document.addEventListener("visibilitychange", () => {
   const g = game, emuOn = g && g.emu && EMU && !g.status;
-  if (document.visibilityState === "visible") { keepAwake(); poll(); if (emuOn && !g.menu) try { EMU.resumeGame() } catch (e) {} }
+  if (document.visibilityState === "visible") { keepAwake(); poll(); meetTick(); if (emuOn && !g.menu) try { EMU.resumeGame() } catch (e) {} }
   else if (emuOn) { emuAll(true); g.keys = {}; try { EMU.pauseGame() } catch (e) {} emuSave(g, true) }
 });
 $("start").addEventListener("click", () => {
@@ -2982,6 +3133,7 @@ function hdSnap() {
     pending: p ? { sid: hdStr(p.sid), label: hdStr(p.label), until: p.at || 0, stop: !!p.stop } : null,
     talk: HD.talk,
     view: hdView(),
+    meet: hdMeet(),
     accts: ((data && data.accts) || []).map(a => ({ key: hdStr(a.key), kind: hdStr(a.kind), label: hdStr(a.label), def: !!a.def })),
   };
 }
@@ -2994,6 +3146,11 @@ function hdOpen(sid, path) {
   const s = find(hdStr(sid)), p = hdStr(path), f = docFiles(p)[0];
   if (!s || game || !f || f.path !== p) { edge(); return false }
   input(); if (tabNow().sid !== s.id) hvGo(s.id); stack = [stack[0]]; docOpen(s.id, f); return true;
+}
+function hdMeet() {
+  if (meet) return { state: meet.bad ? "bad" : "on", clock: meetClock(), say: meetSay(meet) };
+  if (MEETS.cut) return { state: "cut", clock: "", say: new Date(MEETS.cut.t0).toTimeString().slice(0, 5) + " 에 시작한 녹음" };
+  return null;
 }
 function hdNotify() {
   const s = hdSnap(), k = JSON.stringify(s);
@@ -3027,6 +3184,11 @@ window.HermesDevice = Object.freeze({
   logo(kind) { return HV_LOGO[kind] || "" },
   files(text) { return docFiles(text).map(f => Object.assign({}, f)) },
   open: hdOpen,
+  meet(act) {
+    if (act !== "show") { meetCutGo(act === "go"); if (act !== "go") return }
+    else if (meet && cur().v !== "meet") { input(); stack.push({ v: "meet" }); draw() }
+    $("p2-devbox").scrollIntoView({ behavior: "smooth", block: "center" });
+  },
 });
 (() => {
   const scr = $("scr"); let g = null, tap = { t: 0, x: 0, y: 0 }, raf = 0;
@@ -3104,6 +3266,11 @@ function lstSpec(c) {
     if (PHR.last && !L.some(x => x.t === PHR.last)) rows.push({ l: "＋ 방금 보낸 말 넣기", v: "", act: () => phrEdit({ add: PHR.last }, "넣었어요") });
     if (!rows.length) rows.push({ l: PHR.loading || PHR.busy ? "불러오는 중…" : "아직 없어요 · 웹 설정에서 더해요", v: "", act: none });
     return { sub: s ? s.title : "", title: "자주 쓰는 말", rows, hint: [["가운데", "보내기"], ["오른쪽", "빼기"], ["Esc", "뒤로"]] };
+  }
+  if (c.k === "meetcut") {                             // 1.6.3 화면이 닫혀 끊긴 녹음
+    const m = MEETS.cut;
+    return { sub: m ? new Date(m.t0).toTimeString().slice(0, 5) + " 시작 · " + mmDur((Date.now() - m.at) / 1000) + " 전에 끊김" : "", title: "녹음이 끊겼어요",
+             rows: [{ l: "이어서 녹음", v: "", act: () => meetCutGo(true) }, { l: "여기까지로 끝내기", v: "", act: () => meetCutGo(false) }] };
   }
   if (c.k === "quiet") {
     const L = c.items || [], hm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0") };

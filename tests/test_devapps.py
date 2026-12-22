@@ -178,7 +178,8 @@ def test_meet_flow_to_card_and_send(t, monkeypatch, caplog):
         assert (f.getnchannels(), f.getsampwidth(), f.getframerate()) == (1, 2, 16000)
         assert f.readframes(f.getnframes()) == pcm(1, 1) + pcm(1, 2)
     assert not (t.data / "meet_parts" / (mid + ".pcm")).exists() and not (t.data / "meet_parts" / (mid + ".json")).exists()
-    assert chunk(t, mid, 4, pcm(1)) == (409, {"ok": False, "error": "없는 녹음이에요"})   # 이미 마무리됨
+    assert chunk(t, mid, 3, pcm(1)) == (200, {"ok": True, "error": None})           # 이미 들어간 조각 = 그대로 (1.6.3)
+    assert not list((t.data / "meet_parts").glob(mid + "*"))
 
     card = {"id": mid, "kind": "회의", "who": "", "at": "2026-12-18T10:00:00", "dur": 2, "status": "ready", "step": "",
             "title": "", "gist": [], "todos": [], "decisions": [], "session": "", "sent_to": "", "err": ""}

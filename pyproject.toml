@@ -1,6 +1,6 @@
 [project]
 name = "hermes-brain"
-version = "1.6.2"
+version = "1.6.3"
 description = "Hermes handheld brain: runs the AI tools on your PC with your own subscription"
 requires-python = ">=3.11"
 license = {text = "MIT"}

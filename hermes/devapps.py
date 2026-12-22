@@ -10,6 +10,8 @@ POST /api/meet/start · chunk?id=&seq= · stop {"id"}   ·   GET /api/meet/live?
      메모리 줄 {"n", "t" (녹음 초), "x"}. 밀리면 (LIVE_MAX_S 넘게) 앞을 건너뜀 · 실패 = LIVE_WAIT_S 쉬고 다시 (소리는 안 버림).
      조각 = meet_parts/<id>.pcm 에 이어 붙임 (다시 온 조각 무시 · 빠진 칸은 gaps 로 세기만).
      끝 (또는 10 분 조각 없음) → 뒤 스레드: 1 초 미만 = 버림, 아니면 recordings/회의 녹음_<id>.wav + 카드 (ready).
+     1.6.3 안 잃기: 조각에 &t= (녹음 시작 뒤 초) 가 있으면 빠진 곳을 miss [{"at", "s"}] 로 적음 · 마무리된 뒤 늦게 온 조각 =
+     그 녹음을 다시 열어 이어 붙임 · 쓰다 만 조각은 적어 둔 크기까지 잘라 냄 · 소리가 STALL_S 안 오면 stalled() (폰 알림).
      1.6.0: 끝난 뒤 받아쓰기 · 요약은 안 함 (뇌는 전달만) → 소리 파일 경로를 세션에 넘기면 받아쓰기는 그 세션이.
 GET  /api/rec?id=  · POST /api/rec {"id", "act": send|done|retry, "sid"} (send = /api/recs/hand 한 개, retry = 파일 다시 보기)
      카드 = recordings/<id>.json (옛 판 전문 = recordings/<id>.txt 가 있으면 lines). /api/state 의 recs = 처리 중 · 볼 것 · 실패 · 보낼 대기 (7 일 · 최신 10)
@@ -50,7 +52,10 @@ MEET_ID = re.compile(r"^[0-9]{6}_[0-9]{6}$")
 SLOT = re.compile(r"^[0-9]{1,2}$")
 MEET_MIN = 16000 * 2                # 1 초 미만 녹음은 버림
 MEET_IDLE_S = 600                   # 조각이 10 분 안 오면 거기까지로 마무리
+EMPTY_S = 86400                     # 소리가 한 번도 안 온 녹음은 하루 기다림 (폰에 쌓여 있을 수 있음)
 WATCH_S = 30
+MISS_S = 3                          # 시계와 소리 길이가 이보다 벌어지면 빠진 곳
+STALL_S = 15                        # 소리가 이만큼 안 오면 폰 알림
 LIVE_MIN_S = 6                      # 자막: 새 소리가 이만큼 쌓이면 받아 적기 (제미나이 1 분 10 번 안쪽)
 LIVE_MAX_S = 30                     # 이보다 밀리면 앞을 건너뛰고
 LIVE_BACK_S = 12                    #   끝에서 이만큼만
@@ -251,7 +256,7 @@ class Apps:
                     break
                 t += datetime.timedelta(seconds=1)
             (d / ("%s.pcm" % mid)).write_bytes(b"")
-            write_atomic(d / ("%s.json" % mid), json.dumps({"seq": 0, "at": self.clock(), "gaps": 0}))
+            write_atomic(d / ("%s.json" % mid), json.dumps({"seq": 0, "at": self.clock(), "gaps": 0, "size": 0, "miss": []}))
         log.info("회의 녹음 시작 %s", mid)
         self._watch()
         return mid
@@ -262,6 +267,12 @@ class Apps:
             seq = int(q.get("seq", ""))
         except ValueError:
             raise ValueError("seq")
+        try:
+            t = float(q["t"]) if "t" in q else None    # 이 조각이 시작된 때 (녹음 시작 뒤 초)
+        except ValueError:
+            raise ValueError("t")
+        if t is not None and not 0 <= t < 10 ** 6:
+            raise ValueError("t")
         if not MEET_ID.match(mid) or not 0 <= seq < 10 ** 7:
             raise ValueError("조각 번호")             # 본문은 안 읽고 400
         data = read(PCM, CHUNK_MAX, empty=True)
@@ -269,16 +280,62 @@ class Apps:
         with self._mlk:
             m = self._meta(mid)
             if m is None:
+                c = self._load(mid)
+                if c and isinstance(c.get("seq"), int) and seq < c["seq"]:
+                    return 200, {"ok": True, "error": None}        # 마무리에 이미 들어간 조각
+                m = self._reopen(mid, c)
+            if m is None:
                 return 409, {"ok": False, "error": "없는 녹음이에요"}
             if seq < m["seq"]:                         # 다시 온 조각 = 이미 붙임
                 return 200, {"ok": True, "error": None}
             m["gaps"] = int(m.get("gaps") or 0) + seq - m["seq"]   # 빠진 칸은 세기만 (무음 채우기 없음)
-            with open(d / ("%s.pcm" % mid), "ab") as f:
+            p = d / ("%s.pcm" % mid)
+            real = p.stat().st_size if p.exists() else 0
+            size = min(int(m.get("size", real)), real)  # 쓰다 만 꼬리 (디스크 꽉 참 · 꺼짐) 는 잘라 내고 다시 온 조각을 붙임
+            data = data[:len(data) - len(data) % 2]
+            miss = m.get("miss") or []
+            lost = 0 if t is None else t - size / stt.BPS - sum(x["s"] for x in miss)
+            if lost > MISS_S and data:
+                miss.append({"at": round(size / stt.BPS, 1), "s": round(lost, 1)})
+            with open(p, "r+b" if real else "wb") as f:
+                f.truncate(size)
+                f.seek(size)
                 f.write(data)
-            m["seq"], m["at"] = seq + 1, self.clock()
+                f.flush()
+                os.fsync(f.fileno())
+            m.update(seq=seq + 1, at=self.clock(), size=size + len(data), miss=miss)
             write_atomic(d / ("%s.json" % mid), json.dumps(m))
         self.live_kick(mid)
         return 200, {"ok": True, "error": None}
+
+    def _reopen(self, mid, card):
+        """마무리된 녹음에 늦은 조각 (폰에 쌓였던 것) → wav 를 조각 파일로 되돌리고 다시 엶. _mlk 안에서."""
+        wav, d = self._wav(mid), self.dir("meet_parts")
+        if not card or not isinstance(card.get("seq"), int) or not wav.is_file():
+            return None
+        d.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(wav), "rb") as w, open(d / ("%s.pcm" % mid), "wb") as f:
+            while True:
+                b = w.readframes(1 << 19)
+                if not b:
+                    break
+                f.write(b)
+            size = f.tell()
+        m = {"seq": card["seq"], "at": self.clock(), "gaps": 0, "size": size, "miss": card.get("miss") or []}
+        write_atomic(d / ("%s.json" % mid), json.dumps(m))
+        self._card_path(mid).unlink(missing_ok=True)   # 다시 마무리되면 새 카드 (wav 는 그때까지 그대로 둠)
+        log.info("회의 녹음 다시 엶 %s (늦게 온 소리)", mid)
+        self._watch()
+        return m
+
+    def stalled(self):
+        """소리가 STALL_S 넘게 안 오는 열린 녹음 [(id, 멈춘 때)]. 10 분 넘은 것은 뺌."""
+        out, now = [], self.clock()
+        for f in self.dir("meet_parts").glob("*.json"):
+            m = self._meta(f.stem) if MEET_ID.match(f.stem) else None
+            if m and STALL_S < now - float(m.get("at") or 0) < MEET_IDLE_S:
+                out.append((f.stem, m["at"]))
+        return out
 
     # ---- 실시간 자막 (1.4.23) ----
 
@@ -359,7 +416,9 @@ class Apps:
             pcm, meta = d / ("%s.pcm" % mid), d / ("%s.json" % mid)
             if not meta.exists():
                 return None
+            m = self._meta(mid) or {}
             size = pcm.stat().st_size if pcm.exists() else 0
+            size = min(size, int(m.get("size", size)))
             size -= size % 2
             if size >= MEET_MIN:
                 r = self.dir("recordings")
@@ -378,29 +437,34 @@ class Apps:
                         w.writeframes(b)
                         left -= len(b)
                 _replace(tmp, out)
+                self._save(self._new_card(mid, size, m))   # 카드 먼저, 조각은 그다음 지움 (사이에 꺼져도 안 잃음)
             pcm.unlink(missing_ok=True)
             meta.unlink(missing_ok=True)
         with self._llk:
             self._live.pop(mid, None)
         log.info("회의 녹음 끝 %s %d 초%s", mid, size // MEET_MIN, "" if out else " (버림)")
-        if out:
-            at = datetime.datetime.strptime("20" + mid, "%Y%m%d_%H%M%S")
-            self._save({"id": mid, "kind": "회의", "who": "", "at": at.isoformat(timespec="seconds"),
-                        "dur": round(size / MEET_MIN), "status": "ready", "step": "", "title": "", "gist": [],
-                        "todos": [], "decisions": [], "session": "", "sent_to": "", "err": "",
-                        "added": self.now().isoformat(timespec="seconds")})
         return out
+
+    def _new_card(self, mid, size, m):
+        at = datetime.datetime.strptime("20" + mid, "%Y%m%d_%H%M%S")
+        return {"id": mid, "kind": "회의", "who": "", "at": at.isoformat(timespec="seconds"),
+                "dur": round(size / MEET_MIN), "status": "ready", "step": "", "title": "", "gist": [],
+                "todos": [], "decisions": [], "session": "", "sent_to": "", "err": "",
+                "seq": int(m.get("seq") or 0), "miss": m.get("miss") or [],
+                "added": self.now().isoformat(timespec="seconds")}
 
     def sweep(self):
         """끝 신호 없이 10 분 조각이 안 온 녹음 = 거기까지로 마무리. → 남은 녹음 수."""
         left = 0
         for f in sorted(self.dir("meet_parts").glob("*.json")):
             m = self._meta(f.stem)
-            if MEET_ID.match(f.stem) and (m is None or self.clock() - float(m.get("at") or 0) > MEET_IDLE_S):
+            idle = EMPTY_S if m and m.get("size", MEET_MIN) < MEET_MIN else MEET_IDLE_S
+            if MEET_ID.match(f.stem) and (m is None or self.clock() - float(m.get("at") or 0) > idle):
                 try:
                     self.meet_finish(f.stem)
                 except Exception:
                     log.exception("회의 녹음 마무리 실패 %s", f.stem)
+                    left += 1                          # 조각은 그대로 있음 → 감시가 다시 해 봄
             else:
                 left += 1
         return left
@@ -461,6 +525,14 @@ class Apps:
                 out.append(c)
         return sorted(out, key=lambda c: str(c.get("at") or ""), reverse=True)
 
+    @staticmethod
+    def _pub(c):
+        """밖에 주는 카드 (빠진 곳은 있을 때만)."""
+        out = {k: c.get(k) for k in REC_KEYS}
+        if c.get("miss"):
+            out["miss"] = c["miss"]
+        return out
+
     def _wav(self, cid):
         return self.dir("recordings") / ("회의 녹음_%s.wav" % cid)
 
@@ -481,7 +553,7 @@ class Apps:
             if c.get("status") == "queued" and c.get("sent_to") not in busy:
                 c = self._mark(c["id"], status="sent") or c
             if c.get("status") in REC_SHOW and str(c.get("added") or c.get("at") or "") >= cut:
-                out.append({k: c.get(k) for k in REC_KEYS})
+                out.append(self._pub(c))
         return out[:REC_N]
 
     def with_recs(self, st):
@@ -506,12 +578,14 @@ class Apps:
             lines = (self.dir("recordings") / ("%s.txt" % c["id"])).read_text(encoding="utf-8").splitlines()
         except OSError:
             lines = []
-        return 200, {"card": {k: c.get(k) for k in REC_KEYS}, "lines": lines[:LINES_N]}
+        return 200, {"card": self._pub(c), "lines": lines[:LINES_N]}
 
     def message(self, c):
         """세션에 보낼 녹음 줄: 「[녹음 · 시각 · 길이] 경로」 (받아쓰기는 그 세션이)."""
         at = str(c.get("at") or "")[5:16].replace("T", " ")
-        return "[녹음 · %s · %s] %s" % (at, stt.fmt_ts(c.get("dur") or 0), self._wav(c["id"]).resolve())
+        miss = ", ".join("%s 뒤 %d초" % (stt.fmt_ts(x["at"]), round(x["s"])) for x in (c.get("miss") or [])[:10])
+        return "[녹음 · %s · %s%s] %s" % (at, stt.fmt_ts(c.get("dur") or 0), " · 빠진 곳: " + miss if miss else "",
+                                        self._wav(c["id"]).resolve())
 
     def recs_hand(self, d):
         """녹음 여러 개 → 세션에 경로 줄들 (+ 한마디). 카드 = sent · queued."""
