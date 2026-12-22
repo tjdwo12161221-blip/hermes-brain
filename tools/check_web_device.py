@@ -148,7 +148,7 @@ def serve(fx, web_dir):
 
     for port in PORTS:
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+            srv = type("Srv", (ThreadingHTTPServer,), {"allow_reuse_address": False})(("127.0.0.1", port), H)   # 윈도우: 나란히 돌릴 때 같은 포트를 겹쳐 잡지 않게
             break
         except OSError:
             continue

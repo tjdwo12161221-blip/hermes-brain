@@ -21,7 +21,16 @@ type Which = "dev" | "allow" | "fw" | "ver" | "stt" | "games" | "tg" | "mail" | 
 /** 아래 작은 카드: 실물 기기 · 허락 · 펌웨어 · 판 · 확인 · 받아쓰기 · 게임 롬 · 웹앱 열쇠 (누르면 시트) */
 export function More() {
   const { S } = useBrain()
-  const [open, setOpen] = useState<Which>(null)
+  // 1.6.1 기기 화면의 「연결 화면 열기」 (/#tg · /#mail) 로 오면 그 시트부터. 닫으면 기기 화면으로 돌아감
+  const [open, setOpen] = useState<Which>(() => (location.hash === "#tg" ? "tg" : location.hash === "#mail" ? "mail" : null))
+  const back = useRef(open !== null)
+  function close() {
+    setOpen(null)
+    if (!back.current) return
+    back.current = false
+    if (history.length > 1) history.back()
+    else location.href = "/device"
+  }
   const side = useSheetSide()
   const n = S?.devices.length ?? 0
   const lines = S?.doctor?.lines
@@ -71,7 +80,7 @@ export function More() {
           </Card>
         ))}
       </div>
-      <Sheet open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
+      <Sheet open={open !== null} onOpenChange={(o) => !o && close()}>
         <SheetContent side={side} showCloseButton={false} className={SHEET_CLS} initialFocus={open === "stt" && side === "bottom" ? sheetFocus : undefined}>
           {open === "dev" && <DevicesPane />}
           {open === "allow" && <AllowPane />}

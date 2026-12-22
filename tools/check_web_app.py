@@ -530,7 +530,7 @@ def stt_games(r, scheme, size, case):
 
         card.click()
         sheet = p.get_by_role("dialog")
-        sheet.get_by_text("녹음 · 말하기를 제미나이로 받아 써요").wait_for()
+        sheet.get_by_text("말하기 · 녹음 중 자막을 제미나이로 받아 써요").wait_for()
         line = {"none": NO_KEY, "env": "PC 환경 변수 GEMINI_API_KEY 사용 중", "set": "직접 넣은 키 사용 중"}[case]
         sheet.get_by_text(line).wait_for()
         if size != "pc" and sheet.locator("#stt-key").evaluate("e => e === document.activeElement"):

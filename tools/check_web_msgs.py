@@ -4,7 +4,7 @@ tools/check_web_device.py 의 가짜 뇌 (47660~47669) 위에 msgs · drafts 를
   py tools/check_web_msgs.py --out <캡처 폴더> [--sizes phone390,pc]
   py tools/check_web_msgs.py --serve        # 보기용 예시: 가짜 뇌만 띄우고 주소를 찍음 (브라우저는 안 띄움, Ctrl+C = 끝)
 
-보는 것: 상태줄 (뇌 연결 · 와이파이 아이콘) · msgs.on 에 있는 칸만 (텔레 · 메일) · 새 수 배지 · 목록 → 가운데 = 전문 (POST /api/msgs/seen) ·
+보는 것: 상태줄 (뇌 연결 · 와이파이 아이콘) · 텔레 · 메일 칸 (1.6.1 연결 전에도 보임 → 연결 시트) · 새 수 배지 · 목록 → 가운데 = 전문 (POST /api/msgs/seen) ·
 길게 = 고르기 · 넘기기 화면 (세션 → L1 한마디 → 짧게 = 안 보냄 · 0.7 초 = POST /api/msgs/hand) · 새 받은 말 = 진동 msg 한 번 ·
 새 보낼 준비 = 그 세션 채널 진동 + 세션 칸 아래 줄 → 보내기 1.5 초 (짧게 = 안 보냄) · 실패 = 한 줄 · 버리기 0.7 초 ·
 녹음 두 개 고르기 → POST /api/recs/hand · 사진 두 장 → POST /api/photo (sid 없음) 두 번 → POST /api/gal/hand ·
@@ -111,7 +111,7 @@ def check_msgs(pg, fx, run, shot, phone):
     run.wait("!!document.querySelector('#scr .hvsb .nb[data-brain=on]')", "5 뇌 연결 아이콘 = 붙음")
     run.need(pg.evaluate("(() => { const e = document.querySelector('#scr .hvsb .lk.wf'); return !!e && e.offsetWidth > 0 })()"), "5 와이파이 아이콘 보임")
 
-    # 1 텔레 · 메일 칸: msgs.on 에 있는 것만 · 배지
+    # 1 텔레 · 메일 칸 · 배지
     run.need(pg.evaluate("TABS.filter(t => t.k === 'tg' || t.k === 'mail').length") == 2, "1 텔레 · 메일 칸 둘")
     go_tab(run, "tg")
     run.wait(cd.scr_has("내일 타설 7시로 당겨요") + " && " + cd.scr_has("현장 단톡"), "1 텔레 목록 (방 · 보낸 사람 · 첫 줄)")
@@ -294,6 +294,28 @@ def check_msgs(pg, fx, run, shot, phone):
     run.wait("!!document.querySelector('#scr .hvsb .nb[data-brain=on]')", "5 뇌 아이콘 = 붙음")
     run.offline = False
 
+    # 1.6.1 연결 전 (msgs 없음): 칸은 보이고 누르면 웹앱 그 연결 시트 → 닫으면 기기로
+    fx["GET /api/state"].pop("msgs", None)
+    fx["GET /api/state"].pop("drafts", None)
+    pg.goto(run.base + "/device")
+    run.wait(cd.scr_has("Hermes 디자인"), "연결 전: 다시 엶")
+    run.need(pg.evaluate("TABS.slice(-3).map(t => t.k).join()") == "tg,mail,set", "연결 전 칸 = 설정 바로 앞")
+    for k, word in (("mail", "메일"), ("tg", "텔레그램")):
+        go_tab(run, k)
+        run.wait(cd.scr_has("연결 화면 열기") + " && " + cd.scr_has("여기에 와요"), "연결 전 안내 " + k)
+        shot("m9_off_" + k)
+        run.key("Enter", 300)
+        try:
+            pg.wait_for_url("**/#" + k, timeout=5000)
+            pg.locator("[data-slot=sheet-title]", has_text=word).wait_for(timeout=5000)
+            pg.wait_for_timeout(500)
+            pg.screenshot(path=str(run.out / ("%s_m9_sheet_%s.png" % (run.size, k))))
+            pg.get_by_role("button", name="닫기").last.click()
+            pg.wait_for_url("**/device", timeout=5000)
+        except Exception as e:
+            run.need(False, "연결 시트 %s: %s" % (k, str(e).splitlines()[0][:120]))
+        run.wait(cd.scr_has("Hermes 디자인") + " || " + cd.scr_has("연결 화면 열기"), "기기로 돌아옴 " + k)
+
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
@@ -336,7 +358,7 @@ def main(argv=None):
                 pg = ctx.new_page()
                 errs = []
                 run = cd.Run(pg, size)
-                run.base, run.log, run.offline = base, srv.log, False
+                run.base, run.log, run.offline, run.out, run.size = base, srv.log, False, out, size
 
                 def con(m, e=errs, run=run):
                     if m.type not in ("error", "warning") or m.text.startswith(cd.KNOWN_WARN) or cd.known_fail(m):

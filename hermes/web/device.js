@@ -87,7 +87,7 @@ const TABS = [
 ];
 function hvPill(T) {
   try {
-    if (MSGT[T.k]) { const n = msgNew(T.k), d = draftsOf(T.k).length; return d ? "보낼 준비 " + d : n ? "새 " + n : (MSG.list[T.k] || []).length + "건" }
+    if (MSGT[T.k]) { if (!msgOn().includes(T.k)) return "연결 전"; const n = msgNew(T.k), d = draftsOf(T.k).length; return d ? "보낼 준비 " + d : n ? "새 " + n : (MSG.list[T.k] || []).length + "건" }
     if (T.k === "rec") return meet ? "녹음 중" : recs().filter(r => !r.card.inbox).length + "건";
     if (T.k === "game") return tabItems(T).filter(x => x.game).length + "개";
     if (T.k === "cam") return camStream ? "켜짐" : "꺼짐";
@@ -123,6 +123,7 @@ function hvAiSync() {
       t.n = String(find(id).title || "세션").slice(0, 16); t.t = t.n; return t;
     });
     TABS.length = 0; TABS.push(...mid, ...mon.map(x => MSGT[x]), ...apps);
+    TABS.splice(TABS.length - 1, 0, ...Object.keys(MSGT).filter(x => !mon.includes(x)).map(x => MSGT[x]));   // 1.6.1 연결 전 = 설정 바로 앞에 (누르면 연결 화면)
     const fix = T => { const i = T ? TABS.indexOf(T) : -1; return i < 0 ? null : i };
     let i = fix(cur0);
     if (first && stack.length === 1 && cur0 === apps[0]) i = 0;
@@ -3226,7 +3227,14 @@ function msgOpen(k, m) {
   }
   draw();
 }
+// 1.6.1 연결 전 칸: 웹앱의 그 연결 시트를 바로 엶 (/#tg · /#mail, 시트를 닫으면 이 화면으로 돌아옴)
+function msgLink(k) {
+  if (DEMO) { toast("보기용 화면이에요"); return }
+  if (meet) { edge(); toast("녹음을 끝내고 열어 주세요"); return }
+  tick(); location.href = "/#" + k;
+}
 function msgRows(k) {
+  if (!msgOn().includes(k)) return [{ l: "연결 화면 열기", l2: k === "tg" ? "로그인하면 받은 말이 여기에 와요" : "붙이면 새 메일이 여기에 와요", v: "›", act: () => msgLink(k) }];
   const L = MSG.list[k] || [], P = msgPicked(k), rows = [];
   draftsOf(k).forEach(d => rows.push({ l: "보낼 준비 · " + String(d.to_label || ""), l2: line1(d.text), v: atText(d.at), cls: "dr", act: () => dOpen(d.id) }));
   if (P.length) rows.push({ l: P.length + " 개 세션에 넘기기", v: "›", cls: "hand", act: () => handOpen("msgs", P, srcName(k) + " " + P.length + " 개"),
@@ -3239,6 +3247,10 @@ function msgRows(k) {
 }
 function msgSt(k) { return (MSG.st = MSG.st || {})[k] || (MSG.st[k] = { sel: 0 }) }
 function msgsView(k, c, view, hint) {
+  if (!msgOn().includes(k)) {
+    xDraw(msgSt(k), view, { title: srcName(k), sub: "연결 전", rows: msgRows(k) });
+    hint(["가운데", "연결 화면"], ["좌우", "앱"]); return;
+  }
   msgLoad(k);
   const st = msgSt(k), rows = msgRows(k), n = (MSG.list[k] || []).length;
   xDraw(st, view, { title: srcName(k), sub: msgNew(k) ? "새 " + msgNew(k) : n ? n + " 건" : "", rows });
