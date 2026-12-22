@@ -275,7 +275,8 @@ def test_state_shape(app):
     code, d = app.jcall("GET", "/api/web/state")
     assert code == 200
     assert set(d) == {"version", "gate", "agents", "devices", "devices_error", "allow_all", "auto_sessions", "gemini", "fw",
-                      "crash_count", "update", "doctor", "device", "new_agent", "stt", "rec_watch", "games", "tg", "mail"}
+                      "crash_count", "update", "doctor", "device", "new_agent", "stt", "net", "rec_watch", "games", "tg", "mail"}
+    assert d["net"] == {"public": False}
     assert d["rec_watch"] == {"on": False, "dir": "", "err": "", "last": None, "to": d["rec_watch"]["to"]}
     assert d["tg"] is None and d["mail"] is None                                  # 연결 없는 뇌 (1.6.0)
     assert d["stt"] == {"key": "", "model": "gemini-flash-latest"}                # 시험 = 키 없음

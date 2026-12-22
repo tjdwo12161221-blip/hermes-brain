@@ -117,7 +117,7 @@ def _thread(f):
 
 POSTS = ("pair", "unpair", "pick", "auto_sessions", "gemini", "allow_all", "recheck",
          "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
-         "stt_key", "stt_check", "games_open", "rec_watch", "recs_open", "key_new", "hide",
+         "stt_key", "stt_check", "games_open", "rec_watch", "recs_open", "net_open", "key_new", "hide",
          "tg_start", "tg_code", "tg_pw", "tg_off", "mail_set", "mail_off")
 HIDE_MAX = 500                     # 첫 화면 세션 목록에서 숨긴 것 (agent:id) 최대 수
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
@@ -173,11 +173,14 @@ class Web:
         self._pins, self._pin_bad = {}, 0              # 홈 화면 앱 로그인 숫자 → 마감 · 틀린 수 (메모리에만)
         self._login_at = -1e9                          # 마지막 「폰 알림으로 들어가기」
         self._doc, self._doc_busy = None, False        # (시각, 줄) · 지금 확인 중
+        self._net = None                               # 네트워크가 개인인가 (확인할 때 같이 읽음 · 모르면 None)
+        self.opener = getattr(os, "startfile", None)   # 윈도우 설정 열기 (시험은 바꿔 끼움)
         self._default = {
             "host": self._host, "port": lambda: int(cfg.get("gate_port")), "mdns": mdns.host_name,
             "fingerprint": lambda: gate.fingerprint(self.gdir), "seen": dict,
             "fw": lambda: {"v3": None, "v1": None}, "crash_count": lambda: 0,
             "update": lambda: {"current": __version__, "latest": None, "newer": False}, "doctor": list,
+            "net": lambda: None,
         }
 
     def _host(self):
@@ -218,6 +221,7 @@ class Web:
         lines = [[False, "확인 실패"]]
         try:
             lines = [[bool(ok), str(text)] for ok, text in self._c("doctor")]
+            self._net = self._c("net", None)
         except Exception as e:
             log.exception("doctor 실패")
             lines = [[False, "확인 실패: %s" % str(e)[:80]]]
@@ -292,6 +296,7 @@ class Web:
             "crash_count": self._c("crash_count", 0),
             "update": self._c("update", {"current": __version__, "latest": None, "newer": False}),
             "doctor": self.doctor(),
+            "net": {"public": self._net is False},              # 공용 네트워크 = 실물 기기가 못 붙음 (1.6.8)
             "device": (WEB_DIR / "device.html").is_file(),      # 가상 기기 화면이 든 판인가 (단추 보이기)
             "new_agent": self._new_agent(),
             "stt": stt.state(self.cfg),                         # 받아쓰기 키 (어디서만, 원문 없음) · 모델
@@ -614,6 +619,13 @@ class Web:
 
     def recs_open(self, d):
         return self.apps.recs_open()
+
+    def net_open(self, d):
+        """이 PC 의 윈도우 네트워크 설정을 엶 (공용 → 개인은 사람이 바꿈, 1.6.8)."""
+        if self.opener is None:
+            return 409, {"ok": False, "error": "윈도우 설정을 열 수 없어요 (윈도우만)"}
+        self.opener("ms-settings:network")
+        return 200, {"ok": True}
 
     def games_open(self, d):
         return self.apps.games_open()

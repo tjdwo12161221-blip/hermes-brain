@@ -303,6 +303,8 @@ class Server(http.server.ThreadingHTTPServer):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(str(gdir / "cert.pem"), str(gdir / "key.pem"))
+        self.tls = ctx                               # 주소가 바뀌면 새 듣는 소켓도 같은 인증서로 (rebind)
+        self.move_lk = threading.Lock()
         # 악수는 요청 스레드에서 (느린 상대가 받기 줄을 막지 않게) → Handler.setup
         self.socket = ctx.wrap_socket(self.socket, server_side=True, do_handshake_on_connect=False)
         self.fails = {}
@@ -315,6 +317,34 @@ class Server(http.server.ThreadingHTTPServer):
         # HTTPServer.server_bind 의 getfqdn 은 윈도우에서 몇 초씩 걸릴 수 있어 건너뜀
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    def start(self):
+        threading.Thread(target=self.serve_forever, name="hermes-gate", daemon=True).start()
+
+    def rebind(self, ip):
+        """듣는 주소만 ip 로 옮김 (1.6.8: PC 주소가 바뀌어도 뇌를 다시 안 켜게). 포트 · 인증서 · 짝 · 이어진 연결은 그대로.
+        새 주소를 먼저 잡고 나서 옛것을 닫음 → 못 잡으면 OSError, 옛 주소 그대로."""
+        with self.move_lk:
+            port = self.server_address[1]
+            if ip == self.server_address[0]:
+                return
+            raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                raw.bind((ip, port))
+                raw.listen(self.request_queue_size)
+                new = self.tls.wrap_socket(raw, server_side=True, do_handshake_on_connect=False)
+            except Exception:
+                raw.close()
+                raise
+            self.shutdown()                          # 받기만 멈춤 (요청 스레드는 제 연결로 계속)
+            old, self.socket = self.socket, new
+            self.server_address = new.getsockname()
+            self.server_name, self.server_port = self.server_address[:2]
+            try:
+                old.close()
+            except OSError:
+                pass
+            self.start()
 
     def handle_error(self, request, client_address):
         pass                                         # 끊긴 연결 · 틀린 악수는 조용히
@@ -578,5 +608,41 @@ def serve(brain, gdir, host, port, fw_dir=None, crash_dir=None):
     """기기 문을 뒤에서 켬 → Server (끌 때 shutdown() · server_close()). host "lan" = 사내망 주소.
     fw_dir · crash_dir = 펌웨어 새 판 · 고장 기록 폴더 (안 넘기면 자료 폴더의 fw · crash)."""
     s = Server((bind_host(host), port), brain, gdir, fw_dir, crash_dir)
-    threading.Thread(target=s.serve_forever, name="hermes-gate", daemon=True).start()
+    s.start()
     return s
+
+
+LAN_EVERY_S = 15
+
+
+def lan_step(srv, seen, ip, moved=None):
+    """사내망 주소를 한 번 봄 → 다음에 넘길 seen. 같은 새 주소가 두 번 이어 보이면 기기 문을 그리로 옮기고 moved(ip).
+    주소가 없을 때 (127.0.0.1 = 와이파이 끊김) 는 그대로 두고 기다림."""
+    if not ip or ip == "127.0.0.1" or ip == srv.server_address[0]:
+        return None
+    if ip != seen:
+        return ip
+    try:
+        srv.rebind(ip)
+    except OSError as e:
+        log.warning("기기 문을 새 주소로 못 옮김 (다시 해 봄): %s", e)
+        return ip
+    log.info("PC 주소가 바뀌어 기기 문을 옮김")
+    if moved:
+        try:
+            moved(ip)
+        except Exception:
+            log.exception("주소 바뀐 뒤 알리기 실패")
+    return None
+
+
+def watch_lan(srv, stop_ev, moved=None, every=LAN_EVERY_S, ip=lan_ip):
+    """뒤에서 사내망 주소를 지켜봄 (host "lan" 일 때만 cli 가 켬)."""
+    def loop():
+        seen = None
+        while not stop_ev.wait(every):
+            try:
+                seen = lan_step(srv, seen, ip(), moved)
+            except Exception:
+                log.exception("사내망 주소 확인 실패")
+    threading.Thread(target=loop, name="hermes-gate-lan", daemon=True).start()

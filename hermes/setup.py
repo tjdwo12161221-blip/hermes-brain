@@ -44,7 +44,7 @@ def pc_lines(cfg, ws):
     elif net:
         lines.append((True, "네트워크: 개인"))
     else:
-        lines.append((False, "와이파이가 공용 네트워크라 기기 문이 막혀요 → 윈도우 설정에서 개인 네트워크로"))
+        lines.append((False, "공용 네트워크라 기기 문이 막혀요 → 윈도우 설정 · 네트워크 · 연결된 네트워크 속성에서 「개인 네트워크」 로"))
     if ws.autostart_ok():
         lines.append((True, "로그온 때 자동 시작"))
     else:

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronRightIcon, ClockIcon, CpuIcon, FolderOpenIcon, Gamepad2Icon, KeyRoundIcon, MailIcon, MessageSquareTextIcon, MicIcon, SendIcon, PlusIcon, AudioLinesIcon, ListMusicIcon, ShieldAlertIcon, ShieldIcon, TabletSmartphoneIcon, Trash2Icon, XIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -42,7 +43,7 @@ export function More() {
   const ver = u.current || S?.version || ""
 
   const cards: { k: Exclude<Which, null>; icon: ReactNode; title: string; sub: ReactNode }[] = [
-    { k: "dev", icon: <TabletSmartphoneIcon />, title: "실물 기기", sub: !S ? "" : S.devices_error ? <Bad>gate.json 확인</Bad> : "짝 " + n + (n ? "" : " · 더하기") },
+    { k: "dev", icon: <TabletSmartphoneIcon />, title: "실물 기기", sub: !S ? "" : S.devices_error ? <Bad>gate.json 확인</Bad> : S.net?.public ? <Bad>공용 네트워크 · 못 붙음</Bad> : "짝 " + n + (n ? "" : " · 더하기") },
     { k: "allow", icon: <ShieldIcon />, title: "허락", sub: !S ? "" : S.allow_all ? <Bad>다 허용 켜짐</Bad> : "다 허용 꺼짐" },
     {
       k: "fw",
@@ -143,6 +144,34 @@ export function Row({ title, sub, right, className }: { title: ReactNode; sub?: 
   )
 }
 
+// 공용 네트워크 경고 (1.6.8): 윈도우가 기기 문을 막는 흔한 까닭. 바꾸는 건 사람이, 여기선 설정 창만 엶
+function NetWarn() {
+  const { S, flash } = useBrain()
+  const [busy, setBusy] = useState(false)
+  if (!S?.net?.public) return null
+  async function open() {
+    setBusy(true)
+    try {
+      await api("net_open", {})
+    } catch (e) {
+      flash(errText(e))
+    }
+    setBusy(false)
+  }
+  return (
+    <Alert id="netwarn" variant="destructive" className="mx-4 mb-4 w-auto">
+      <ShieldAlertIcon />
+      <AlertTitle>공용 네트워크라 실물 기기가 못 붙어요</AlertTitle>
+      <AlertDescription className="break-keep">
+        윈도우 설정 → 네트워크 및 인터넷 → 연결된 네트워크의 속성 → 「개인 네트워크」 로 바꾸면 돼요. 가상 기기는 그대로 됩니다.
+        <Button variant="outline" size="sm" className="mt-2 flex h-9 w-fit text-foreground" onClick={open} disabled={busy}>
+          PC에서 윈도우 설정 열기
+        </Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
 function Quiet({ children }: { children: ReactNode }) {
   return <div className="px-4 py-3 text-sm text-muted-foreground">{children}</div>
 }
@@ -239,6 +268,7 @@ function DevicesPane() {
   return (
     <>
       <Head title="실물 기기" desc="짝 맞춘 Hermes 기기" />
+      <NetWarn />
       <Group>
         {S.devices_error ? (
           <Quiet>{S.devices_error}</Quiet> // gate.json 이 깨짐 = 그 한 줄만 (더하기도 숨김)
@@ -388,6 +418,7 @@ function VerPane() {
   return (
     <>
       <Head title="판 · 확인" />
+      <NetWarn />
       <Group>
         <Row title="지금 판" right={u.current || S.version || ""} />
         {u.newer && u.latest && <Row title="새 판" right={<span className="text-info-foreground">{u.latest}</span>} />}

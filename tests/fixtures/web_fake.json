@@ -120,6 +120,9 @@
       "key": "set",
       "model": "gemini-flash-latest"
     },
+    "net": {
+      "public": true
+    },
     "rec_watch": {
       "on": false,
       "dir": "",
