@@ -792,6 +792,19 @@ def test_new_posts_need_cookie_and_origin(app):
     assert app.made == [] and app.web._codes == {}
 
 
+def test_state_logged_out_account(app, monkeypatch):
+    """로그인 파일은 있는데 클로드가 「안 됨」 이라는 계정 = auth none → 웹앱 「로그인 필요」 (1.6.13)."""
+    def st(args, cwd, env, timeout, cancel):
+        if Path(env["CLAUDE_CONFIG_DIR"]).name == ".claude-work":
+            return 1, json.dumps({"loggedIn": False, "authMethod": "none"}), ""
+        return fake_status(args, cwd, env, timeout, cancel)
+    assert add_work(app) == "claude2"
+    monkeypatch.setattr(app.web.accts, "run", st)
+    app.web.accts.found(again=True)
+    by = {a["key"]: a for a in app.jcall("GET", "/api/web/state")[1]["agents"]}
+    assert by["claude2"]["account"]["auth"] == "none" and by["claude"]["account"]["auth"] == "login"
+
+
 def test_accounts_without_manager(tmp_path):
     # 계정 관리가 없는 웹앱 (옛 조립) = 빈 목록 · 더하기 안 됨, 상태는 그대로
     w = webapp.Web(FakeBrain([FakeClaude()]), Config(tmp_path / "c.json"), tmp_path / "g", Ctx(), spawn=lambda f: f())

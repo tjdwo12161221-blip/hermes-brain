@@ -252,8 +252,9 @@ class Web:
         """클로드 계정 정보 (메일 · 요금제 · 끝나는 시각 = 계정 찾기 캐시, 토큰 값은 없음)."""
         d = a.claude_dir() if hasattr(a, "claude_dir") else None
         got = (self.accts.info(d) if self.accts and d else None) or {}
+        out = bool(self.accts and d and self.accts.out(d))   # 파일은 남고 로그인만 풀림 (1.6.13)
         return {"email": got.get("email"), "plan": got.get("plan"), "expires": got.get("expires"),
-                "auth": a.auth() if hasattr(a, "auth") else "none",
+                "auth": a.auth() if hasattr(a, "auth") and not out else "none",
                 "dir": MAIN_DIR if key == "claude" or not d else Path(d).name}
 
     def new_accts(self):
@@ -276,7 +277,7 @@ class Web:
 
     def state(self):
         if self.accts:
-            self.accts.peek()                          # 처음 한 번만 뒤에서 찾음
+            self.accts.peek()                          # 뒤에서 찾음 (가끔 다시: 로그인이 풀렸나)
         agents = []
         for key, a in self._agents():
             on = bool(self.cfg.agent(key).get("on"))

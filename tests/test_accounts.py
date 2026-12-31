@@ -50,7 +50,7 @@ def test_parse_status_json_and_text():
     d.update(loginExpiresAt=1798761600000)                            # 밀리초 숫자도
     assert accounts.parse_status(json.dumps(d))["expires"] == 1798761600
     assert accounts.parse_status(json.dumps({"loggedIn": False, "email": "x@example.com"})) == \
-        {"email": None, "plan": None, "expires": None}
+        {"email": None, "plan": None, "expires": None, "out": True}      # 로그인 파일은 있어도 클로드가 「안 됨」
     assert accounts.parse_status("경고\n" + json.dumps(d))["email"] == "work@example.com"
     assert accounts.parse_status("Login method: Claude account\nEmail: side@example.com\n") == \
         {"email": "side@example.com", "plan": None, "expires": None}
@@ -131,6 +131,36 @@ def test_found_cached_and_refreshed(tmp_path):
     assert a.info(str(tmp_path / ".claude-work"))["plan"] == "team"
     assert a.info(str(tmp_path / ".claude-work").upper() if os.name == "nt" else str(tmp_path / ".claude-work"))
     assert a.info(str(tmp_path / ".claude-none")) is None
+
+
+def test_logged_out_login_file_left_behind(tmp_path):
+    """로그인 파일은 남았는데 풀린 계정 (1.6.13): out() = 참 · 목록 모양은 그대로 · 다시 로그인하면 웹 상태만 봐도 풀림."""
+    main, work = login(tmp_path / ".claude"), login(tmp_path / ".claude-work")
+    bye = json.dumps({"loggedIn": False, "authMethod": "none", "loginExpiresAt": None})
+    run, clk = FakeRun({str(work): (1, bye, "")}), Clock()
+    a = make(tmp_path, run, clock=clk)
+    assert a.out(work) is False                                              # 아직 안 봄 = 모름
+    a.peek()
+    assert a.out(work) is True and a.out(main) is False
+    assert all(set(x) == {"dir", "label", "email", "plan", "expires"} for x in a.found()["found"])
+    n = len(run.calls)
+    a.peek()
+    assert len(run.calls) == n
+    run.outs.clear()                                                         # /login 함
+    clk.t += accounts.TTL_S
+    a.peek()                                                                 # 풀린 계정이 있는 동안 = 30 초마다 다시
+    assert a.out(work) is False
+    n = len(run.calls)
+    clk.t += accounts.TTL_S
+    a.peek()
+    assert len(run.calls) == n                                               # 다 괜찮으면 = 자주 안 봄
+    run.outs[str(work)] = (1, bye, "")
+    clk.t += accounts.PEEK_S
+    a.peek()                                                                 # 켜 둔 동안 풀린 것도 알아챔
+    assert a.out(work) is True
+    run.outs[str(work)] = (-1, "", "시간 초과")                              # 못 물어봄 = 풀렸다고 안 함
+    a.found(again=True)
+    assert a.out(work) is False
 
 
 def test_found_runs_in_background(tmp_path):

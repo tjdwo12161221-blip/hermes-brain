@@ -23,7 +23,8 @@ log = logging.getLogger("hermes.accounts")
 ACCT_RE = re.compile(r"^claude([2-9]|[1-9]\d+)$")      # 더한 계정 key (claude2 …)
 LOGIN_FILE = ".credentials.json"
 STATUS_S = 15                                          # claude auth status 하나 최대 초
-TTL_S = 30                                             # 계정 목록을 다시 보는 간격 (계정 더하기 창)
+TTL_S = 30                                             # 계정 목록을 다시 보는 간격 (계정 더하기 창 · 로그인 풀린 계정이 있을 때)
+PEEK_S = 600                                           # 웹앱을 켜 둔 동안 로그인이 풀렸는지 다시 보는 간격
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}$")
 PLAN_RE = re.compile(r"^[A-Za-z0-9_ .-]{1,40}$")
 EMAIL_LINE = re.compile(r"^\s*Email:\s*(\S+)\s*$", re.M)
@@ -97,7 +98,8 @@ def _epoch(v):
 
 
 def parse_status(out):
-    """claude auth status 출력 → {email, plan, expires} (그 밖의 칸은 버림). 모르는 모양이면 None."""
+    """claude auth status 출력 → {email, plan, expires} (그 밖의 칸은 버림). 모르는 모양이면 None.
+    로그인이 풀렸다고 하면 빈 값 + out=True (로그인 파일은 남아 있을 수 있음, 1.6.13)."""
     s = (out or "").strip()
     d = None
     for cand in (s, s.splitlines()[-1] if s else ""):
@@ -108,7 +110,7 @@ def parse_status(out):
             continue
     if isinstance(d, dict):
         if d.get("loggedIn") is False:
-            return dict(NONE)
+            return dict(NONE, out=True)
         return {"email": _email(d.get("email")), "plan": _plan(d.get("subscriptionType")),
                 "expires": _epoch(d.get("loginExpiresAt"))}
     m = EMAIL_LINE.search(s)
@@ -142,7 +144,8 @@ def check(d, exe, run=run_cmd, timeout=STATUS_S):
 
 
 class Accounts:
-    """계정 찾기 + 캐시. found() = 웹 계정 목록 (TTL_S 지나면 뒤에서 다시), peek() = 웹 상태 (처음 한 번만 봄)."""
+    """계정 찾기 + 캐시. found() = 웹 계정 목록 (TTL_S 지나면 뒤에서 다시),
+    peek() = 웹 상태 (처음 한 번 · 그 뒤 PEEK_S 마다, 로그인 풀린 계정이 있으면 TTL_S 마다)."""
 
     def __init__(self, home=None, exe=None, run=run_cmd, spawn=None, clock=time.time, extra=None,
                  make=None, used=None):
@@ -154,6 +157,7 @@ class Accounts:
         self.used = used or (lambda k: False)          # key 의 옛 자료 폴더가 있나
         self._lk = threading.Lock()
         self._at, self._list, self._busy = None, [], False
+        self._out = set()                              # 클로드가 「로그인 안 됨」 이라고 한 폴더
 
     def _go(self, again):
         with self._lk:
@@ -177,8 +181,13 @@ class Accounts:
 
     def peek(self):
         with self._lk:
-            first = self._at is None
-        return self._go(first)
+            old = self._at is None or self.clock() - self._at >= (TTL_S if self._out else PEEK_S)
+        return self._go(old)
+
+    def out(self, d):
+        """로그인 파일은 있어도 클로드가 로그인 안 됐다고 한 폴더인가 (아직 안 봤거나 못 물어봤으면 거짓)."""
+        with self._lk:
+            return _norm(d) in self._out
 
     def info(self, d):
         """폴더의 {email, plan, expires} (캐시, 못 봤으면 None)."""
@@ -197,12 +206,16 @@ class Accounts:
         return out
 
     def _scan(self):
-        got = []
+        got, bye = [], set()
         try:
             exe = self.exe()
-            got = [dict({"dir": str(d), "label": label(d)}, **check(d, exe, self.run)) for d in self._dirs()]
+            for d in self._dirs():
+                x = check(d, exe, self.run)
+                if x.pop("out", False):
+                    bye.add(_norm(d))
+                got.append(dict({"dir": str(d), "label": label(d)}, **x))
         except Exception:
             log.exception("계정 찾기 실패")
         finally:
             with self._lk:
-                self._at, self._list, self._busy = self.clock(), got, False
+                self._at, self._list, self._out, self._busy = self.clock(), got, bye, False
