@@ -2,7 +2,8 @@ import { useEffect, useState } from "react"
 import { TriangleAlertIcon } from "lucide-react"
 import { CSPProvider } from "@base-ui/react/csp-provider"
 import { Alert, AlertTitle } from "@/components/ui/alert"
-import { whenLocked } from "./api"
+import { CLI, LOCKED, whenLocked } from "./api"
+import { Cmd } from "./bits"
 import { BrainProvider, useBrain } from "./brain"
 import { Header, Hero } from "./Hero"
 import { Accounts } from "./Accounts"
@@ -16,10 +17,8 @@ export function App() {
   return (
     <CSPProvider disableStyleElements>
       {lockMsg !== null ? (
-        // 401: 화면 전체를 안내 한 줄로 (읽기 · QR 은 같이 내려감)
-        <p id="lock" className="mx-5 mt-[30vh] text-center text-muted-foreground">
-          {lockMsg}
-        </p>
+        // 401: 화면 전체를 안내로 (읽기 · QR 은 같이 내려감)
+        <Lock />
       ) : (
         <BrainProvider>
           <main className="mx-auto flex max-w-6xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-6 sm:pt-10">
@@ -35,6 +34,24 @@ export function App() {
         </BrainProvider>
       )}
     </CSPProvider>
+  )
+}
+
+/** 로그인 안 됨: 이 PC 면 명령 한 줄, 폰이면 폰 QR */
+function Lock() {
+  const pc = /^(127\.0\.0\.1|localhost)$/.test(location.hostname)
+  return (
+    <div id="lock" className="mx-auto mt-[24vh] flex max-w-sm flex-col items-center gap-3 px-5 text-center break-keep">
+      <h1 className="text-lg font-semibold">{LOCKED}</h1>
+      {pc ? (
+        <>
+          <p className="text-muted-foreground">PowerShell 을 열고 아래 한 줄을 붙여 넣어 주세요</p>
+          <Cmd text={CLI + " open"} />
+        </>
+      ) : (
+        <p className="text-muted-foreground">PC 웹앱에서 「폰에서 열기」 를 누르고 QR 을 찍어 주세요</p>
+      )}
+    </div>
   )
 }
 

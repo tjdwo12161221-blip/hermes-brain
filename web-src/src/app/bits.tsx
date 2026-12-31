@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { CheckIcon, CopyIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
@@ -30,6 +31,28 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
     <div className="mb-2 flex items-baseline justify-between gap-3 px-1">
       <h2 className="text-sm font-medium text-muted-foreground">{children}</h2>
       {right}
+    </div>
+  )
+}
+
+/** 터미널에 붙여 넣을 명령 한 줄 + 복사 */
+export function Cmd({ text, className }: { text: string; className?: string }) {
+  const [ok, setOk] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setOk(true)
+      window.setTimeout(() => setOk(false), 2000)
+    } catch {
+      /* 못 하면 글을 직접 골라 복사 (select-all) */
+    }
+  }
+  return (
+    <div className={cn("flex w-full items-center gap-1 rounded-md bg-muted pl-3 text-left", className)}>
+      <code className="min-w-0 flex-1 py-2 text-xs break-all select-all">{text}</code>
+      <Button variant="ghost" size="icon" className="size-11 shrink-0" onClick={copy} aria-label={ok ? "복사했어요" : "명령 복사"}>
+        {ok ? <CheckIcon /> : <CopyIcon />}
+      </Button>
     </div>
   )
 }

@@ -82,10 +82,10 @@ def test_webapp_accepts_only_that_host(app):  # noqa: F811
     assert app.jcall("POST", "/api/web/recheck", {}, host=host, origin="https://evil.example")[0] == 403
     assert app.jcall("GET", "/api/web/state")[0] == 200                    # 이 PC 길은 그대로
     code, d = app.jcall("POST", "/api/web/phone", {})
-    assert code == 200 and "테일스케일" in d["hint"]
+    assert code == 200 and "테일스케일" in d["hint"] and not d["setup"]
     for bad in ("evil.example:1", "a" + phone.TAILNET, "x y%s:1" % phone.TAILNET):             # 설정이 이상하면 안 받음
         app.cfg.set("phone_host", bad)
         assert app.web.phone_hosts() == ()
     app.cfg.set("phone_host", "")
     assert app.jcall("GET", "/api/web/state", host=host)[0] == 403
-    assert "hermes phone" in app.jcall("POST", "/api/web/phone", {})[1]["hint"]
+    assert app.jcall("POST", "/api/web/phone", {})[1]["setup"]             # 주소가 없으면 화면이 하는 법부터

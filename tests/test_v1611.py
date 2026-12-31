@@ -23,7 +23,7 @@ def test_app_gets_same_notes_without_push(tmp_path):
     assert p.tick() == 1 and not sent                    # 웹 푸시 구독이 없어도 됨
     d2 = p.notes(d["run"], d["next"])
     assert d2["next"] == 1 and d2["run"] == d["run"]
-    assert d2["items"] == [{"n": 1, "at": 1000, "t": "주문", "b": "질문 · 어느 쪽으로 할까요?", "sid": "claude:a", "u": "/device"}]
+    assert d2["items"] == [{"n": 1, "at": 1000, "t": "주문", "b": "질문 · 어느 쪽으로 할까요?", "sid": "claude:a", "u": "/device?sid=claude%3Aa"}]
     assert p.notes(d["run"], 0)["items"] == d2["items"]  # 답을 못 받았으면 같은 자리로 다시
     assert p.notes(d["run"], 1)["items"] == []
 

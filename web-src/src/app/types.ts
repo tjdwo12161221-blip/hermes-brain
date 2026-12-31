@@ -117,5 +117,6 @@ export interface QrData {
   svg: string
   expires_s?: number
   hint?: string
+  setup?: boolean // 폰용 주소가 아직 없음
   name?: string
 }

@@ -44,6 +44,7 @@ TTL = 6 * 3600                                          # 폰이 꺼져 있으�
 EVERY = 5                                               # 상태 보는 간격 (초)
 REPEAT_S = 600                                          # 같은 세션 · 같은 상태는 10 분 안에 다시 안 보냄
 AGAIN_S = 600                                           # 질문이 이만큼 열려 있으면 한 번 더
+LATE_GAP_S, LATE_S = 30, 3600                           # 못 간 알림 (인터넷 끊김 · 푸시 서버 사정) 다시 보내는 간격 · 이만큼 지나면 그만
 TITLE_N, BODY_N = 40, 110
 NOTE_MAX = 50                                           # 폰 앱이 가져갈 알림을 들고 있는 수
 APP_S = 7 * 86400                                       # 앱이 이만큼 안 오면 듣는 앱이 없는 것으로 봄 (글은 TTL 지난 것을 안 줌)
@@ -167,6 +168,7 @@ class Push:
         self._asked = {}                                # (id, 물음 id) -> 처음 본 시각 (다시 알림)
         self._stall = {}                                # 녹음 id -> 알린 멈춤 (마지막 소리 시각)
         self._again = set()                             # 다시 알린 (id, 물음 id)
+        self._late = {}                                 # (구독 주소, sid) -> [구독, 글, 상태, 처음, 다음 때] = 못 가서 들고 있는 것
         self.run = secrets.token_hex(4)                 # 뇌를 켤 때마다 바뀜 = 순번이 새로 시작했다는 표시
         self._cv = threading.Condition()
         self._notes, self._n, self._turn, self._waiting = [], 0, 0, 0   # 폰 앱 몫: 글 · 순번 · 기다림 차례 · 지금 기다리는 수
@@ -242,7 +244,9 @@ class Push:
             if not self.app_on():
                 return False
             self._n += 1
-            self._notes = (self._notes + [dict(obj, n=self._n, at=int(self.clock()), u="/device")])[-NOTE_MAX:]
+            sid = str(obj.get("sid") or "")             # 세션 알림 (어댑터:id) = 누르면 그 세션으로 (1.6.12)
+            u = "/device" + ("?sid=" + urllib.parse.quote(sid, safe="") if ":" in sid else "")
+            self._notes = (self._notes + [dict(obj, n=self._n, at=int(self.clock()), u=u)])[-NOTE_MAX:]
             self._cv.notify_all()
             return True
 
@@ -282,6 +286,30 @@ class Push:
             log.warning("폰 알림 푸시 서버 답 %d", code)
         return code
 
+    def post_all(self, subs, obj, state=None):
+        """구독 모두에. 못 붙음 (0) · 429 · 5xx = 들고 있다 다시 (같은 세션의 새 글이 옛것을 밀어냄)."""
+        now = self.clock()
+        for s in subs:
+            k, code = (s["endpoint"], obj.get("sid")), self.send(s, obj)
+            if code == 0 or code == 429 or code >= 500:
+                self._late[k] = [s, obj, state, now, now + LATE_GAP_S]
+            else:
+                self._late.pop(k, None)
+
+    def late(self, states):
+        """못 간 글 다시: 그 사이 상태가 바뀌었거나 (이미 답함) 너무 늦었으면 버림."""
+        now = self.clock()
+        for k, x in list(self._late.items()):
+            s, obj, state, at, due = x
+            if now - at > LATE_S or (state and states.get(obj.get("sid")) != state):
+                self._late.pop(k, None)
+            elif now >= due:
+                code = self.send(s, obj)
+                if code == 0 or code == 429 or code >= 500:
+                    x[4] = now + LATE_GAP_S
+                else:
+                    self._late.pop(k, None)
+
     def ring(self, r):
         """종 (1.4.23): 켠 세션이 끝남 → 알림 설정과 상관없이 보냄. 이 끝은 tick 이 다시 안 보냄."""
         self._sent[(r["id"], "done", None)] = self.clock()
@@ -289,7 +317,7 @@ class Push:
         self.note(obj)
         if not subs:
             return 0
-        threading.Thread(target=lambda: [self.send(s, obj) for s in subs], name="hermes-ring", daemon=True).start()
+        threading.Thread(target=lambda: self.post_all(subs, obj, "done"), name="hermes-ring", daemon=True).start()
         return len(subs)
 
     def test(self):
@@ -358,8 +386,7 @@ class Push:
             log.warning("회의 녹음 소리가 안 와요 %s", k)
             obj = {"t": "녹음이 멈춘 것 같아요", "b": "소리가 안 들어와요 · 눌러서 녹음 화면을 다시 켜 주세요", "sid": "meet"}
             self.note(obj)
-            for s in subs:
-                self.send(s, obj)
+            self.post_all(subs, obj)
         return len(new)
 
     def tick(self):
@@ -374,12 +401,12 @@ class Push:
         rows = self.brain.state().get("sessions") or []
         found = self.events(rows)
         mode = (self.brain.settings() or {}).get("alerts")
-        objs = [self.line(r) for r in found if not (mode == "off" or (mode == "important" and r.get("state") == "done"))]
-        for obj in objs:                                # 앱 몫 먼저 (푸시 서버가 느려도 안 늦게)
+        objs = [(self.line(r), r.get("state")) for r in found if not (mode == "off" or (mode == "important" and r.get("state") == "done"))]
+        for obj, _ in objs:                             # 앱 몫 먼저 (푸시 서버가 느려도 안 늦게)
             self.note(obj)
-        for obj in objs:
-            for s in subs:
-                self.send(s, obj)
+        self.late({r.get("id"): r.get("state") for r in rows})
+        for obj, st in objs:
+            self.post_all(subs, obj, st)
         return len(objs)
 
     def loop(self, stop_ev):

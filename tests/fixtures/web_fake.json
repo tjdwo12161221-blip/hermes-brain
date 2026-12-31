@@ -258,7 +258,8 @@
   "POST /api/web/phone": {
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 29 29\"><path d=\"M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4z\"/></svg>",
     "expires_s": 60,
-    "hint": "Termius 로 47621 길을 켠 폰 카메라로 찍기"
+    "hint": "테일스케일을 켠 내 폰 카메라로 찍기 (60 초 · 한 번만)",
+    "setup": false
   },
   "POST /api/web/pair": {
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 29 29\"><path d=\"M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4z\"/></svg>",

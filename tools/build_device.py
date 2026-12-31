@@ -44,7 +44,7 @@ BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/n
              "/api/outbox/cancel", "/api/cut",                                        # 1.5 보낼 말 취소 · 끼어들기
              "/api/msgs", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop",   # 1.6 텔레 · 메일 · 답장
              "/api/recs/hand", "/api/gal/hand")                                       # 1.6 녹음 · 사진 넘기기
-LOCKED = "터미널에서 hermes open 으로 여세요"
+LOCKED = "로그인이 필요해요"
 LOGOS = ("claude", "gemini")
 # 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패. 뇌와의 연결 = 「뇌」, 그 밖 = PC
 WORDS = (("회사컴 관제탑", "뇌"), ("회사컴이", "PC가"), ("관제탑", "뇌"), ("회사컴에 못", "뇌에 못"), ("회사컴 응답", "뇌 응답"),

@@ -26,11 +26,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_web as cw  # noqa: E402  (webapp 머리말 · 크기 · CSP 기록 스크립트)
 
 ROOT = cw.ROOT
-LOCKED = "터미널에서 hermes open 으로 여세요"
+LOCKED = "로그인이 필요해요"
 DOWN = "뇌에 연결이 안 돼요"
 KEY_RE = re.compile(r"[A-Za-z0-9_-]{20,200}")                  # 뇌 stt_key 규칙
 FAKE_KEY = "FAKE_test_key_0000000000000000"                    # 가짜 (진짜 키 아님)
-NO_KEY = "키 없음 — 가상 기기 말하기 · 녹음 받아쓰기가 안 돼요"
+NO_KEY = "키 없음 — 가상 기기 말하기 · 녹음 중 자막이 안 돼요"
 # 일부러 401 · 503 을 주는 장면에서만 넘기는 브라우저 기본 글
 RESOURCE = re.compile(r"Failed to load resource: the server responded with a status of (401|503)")
 
@@ -481,7 +481,7 @@ def phone(r, scheme, size):
         g.shot("devices_sheet")
         p.keyboard.press("Escape")
         sheet.wait_for(state="detached")
-        p.get_by_role("button", name="기기에 보일 이름: 설계 검토").click()
+        p.get_by_role("button", name="이름 · 숨기기: 설계 검토").click()
         g.no_overflow("세션 이름 대화창")
         g.shot("session_rename")
         p.keyboard.press("Escape")

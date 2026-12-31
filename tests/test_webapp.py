@@ -496,7 +496,7 @@ def test_api_needs_web_key_cookie(app):
                         ("POST", "/api/web/pair", {"name": "거실", "ssid": "Home-5G", "pw": PW}),
                         ("POST", "/api/web/unpair", {"name": "책상"})):
             code, d = app.jcall(m, p, b, cookie=c, host="127.0.0.1:%d" % app.port)
-            assert (code, d) == (401, {"error": "터미널에서 hermes open 으로 여세요"}), (c, p)
+            assert (code, d) == (401, {"error": webapp.LOCKED}), (c, p)
     assert app.mem.allow_all is False
     assert [x["name"] for x in pair.devices(app.gdir)] == ["책상"]
     assert app.claude.limit is None                                   # 세션 목록도 안 읽힘
@@ -556,7 +556,7 @@ def test_broken_gate_json_not_moved_by_state(app):
     (app.gdir / "gate.json").write_text("{깨짐", encoding="utf-8")
     code, d = app.jcall("GET", "/api/web/state")
     assert code == 200 and d["devices"] == []
-    assert d["devices_error"] == "gate.json 이 깨졌어요 → 터미널에서 hermes devices"
+    assert d["devices_error"] == webapp.GATE_BAD
     assert sorted(x.name for x in app.gdir.iterdir()) == ["gate.json"]              # .bad 로 안 옮김
     assert (app.gdir / "gate.json").read_text(encoding="utf-8") == "{깨짐"
 
@@ -721,7 +721,7 @@ def test_phone_qr_one_time_code(app, monkeypatch, caplog):
     code, h, raw = app.call("POST", "/api/web/phone", {})
     assert code == 200
     d = json.loads(raw)
-    assert set(d) == {"svg", "expires_s", "hint"} and d["expires_s"] == 60 and d["svg"].startswith("<svg")
+    assert set(d) == {"svg", "expires_s", "hint", "setup"} and d["setup"] and d["expires_s"] == 60 and d["svg"].startswith("<svg")
     assert d["hint"] and str(app.port) in d["hint"]
     prefix = "http://127.0.0.1:%d/open?k=" % app.port
     assert seen[0].startswith(prefix)

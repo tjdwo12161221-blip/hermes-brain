@@ -20,7 +20,7 @@ DEV_CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blo
            "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'none'")
 ISOLATE = {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp",
            "Cross-Origin-Resource-Policy": "same-origin"}
-LOCKED = {"error": "터미널에서 hermes open 으로 여세요"}
+LOCKED = {"error": webapp.LOCKED}
 GETS = ("/api/settings", "/api/state?dev=1&on=1&idle=3", "/api/session?id=echo:1&n=3")
 POSTS = (("/api/tell", {"sid": "echo:1", "text": "x"}), ("/api/new", {"text": "x"}), ("/api/stop", {"id": "echo:1"}),
          ("/api/answer", {"id": "echo:1:abc-1", "behavior": "allow"}), ("/api/settings", {"pins": []}))

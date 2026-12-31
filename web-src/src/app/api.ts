@@ -2,7 +2,9 @@
 // 401 (웹 키 쿠키 없음 · 틀림) = 화면 전체를 안내 한 줄로 바꾸고 읽기를 멈춤.
 
 export const DOWN = "뇌에 연결이 안 돼요"
-export const LOCKED = "터미널에서 hermes open 으로 여세요"
+export const LOCKED = "로그인이 필요해요"
+/** 안내에 적는 명령 (PATH 에 안 넣음 → 전체 경로, PowerShell 에 그대로 붙여 넣음) */
+export const CLI = "~\\hermes-brain\\bin\\hermes.exe"
 
 let locked: string | null = null
 let onLock: ((msg: string) => void) | null = null

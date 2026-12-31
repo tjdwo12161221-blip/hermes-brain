@@ -102,12 +102,21 @@ NAME_N, SSID_B, PW_N = 40, 32, 64  # 기기 이름 글자 · 와이파이 이름
 HIST_N = 40
 ACCT_N = 20                        # 계정 이름 글자
 PHONE_MAX = 5                      # 아직 안 쓴 폰 코드 최대 수
-PHONE_HINT = "Termius 등으로 %d 포트를 이 PC 로 전달한 폰 카메라로 찍기 (60 초 · 한 번만) · 더 쉬운 길 = PC 터미널에서 hermes phone"
+PHONE_HINT = "SSH 로 이 PC 의 %d 포트를 폰에 이어 둔 때만 열려요 (60 초 · 한 번만)"
 PHONE_HINT_TS = "테일스케일을 켠 내 폰 카메라로 찍기 (60 초 · 한 번만)"
 LOCAL_ID = re.compile(r"^[A-Za-z0-9_\-.]{1,80}$")   # 어댑터 안 세션 id (앞붙임 없음)
 MAIN_DIR = "기본"                   # 기본 계정 폴더 표시
-LOCKED = "터미널에서 hermes open 으로 여세요"
-GATE_BAD = "gate.json 이 깨졌어요 → 터미널에서 hermes devices"
+CLI = r"~\hermes-brain\bin\hermes.exe"                  # 안내에 적는 명령 (PATH 에 안 넣음 → 전체 경로, PowerShell 에 그대로 붙여 넣음)
+LOCKED = "로그인이 필요해요 · PC = PowerShell 에 %s open · 폰 = PC 웹앱의 「폰에서 열기」 QR" % CLI
+GATE_BAD = "gate.json 이 깨졌어요 → PowerShell 에서 %s devices" % CLI
+# 주소를 브라우저로 바로 열었다가 막힌 때의 안내 화면 (1.6.12). 늘 같은 글 = 요청에서 온 값은 안 넣음
+PAGE_HEADERS = tuple((k, "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" if k == "Content-Security-Policy" else v)
+                     for k, v in HEADERS)
+PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>%s</title><style>body{margin:0;padding:24vh 24px 24px;font:17px/1.6 system-ui,sans-serif;text-align:center;word-break:keep-all}h1{font-size:22px;margin:0 0 12px}p{margin:0 auto 10px;max-width:24em}</style></head>
+<body><h1>%s</h1>%s</body></html>"""
+PAGES = {"login": ("이 QR 은 이미 썼거나 지났어요", ("QR 은 60 초 동안 한 번만 돼요.", "PC 웹앱에서 「폰에서 열기」 를 다시 누르고 새 QR 을 찍어 주세요.")),
+         "host": ("이 주소로는 열 수 없어요", ("폰용 주소가 꺼졌거나 바뀌었어요.", "PC 웹앱에서 「폰에서 열기」 를 누르고 새 QR 을 찍어 주세요."))}
 _RAISE = object()
 
 
@@ -555,7 +564,7 @@ class Web:
         키 없이 부르지만 숫자는 알림을 켠 폰 (= 한 번 들어왔던 홈 화면 앱) 에만 감 → 남이 눌러도 내 폰만 울림."""
         subs = self.push.subs() if self.push else []
         if not subs:
-            return 409, {"ok": False, "error": "알림을 켠 폰이 없어요 · 사파리 Hermes 화면 → 알림 → 「앱 로그인 숫자 받기」"}
+            return 409, {"ok": False, "error": "알림을 켠 폰이 없어요 · PC 웹앱의 「폰에서 열기」 QR 로 들어와 주세요 (아이폰 홈 화면 앱 = 사파리에서 알림 → 「앱 로그인 숫자 받기」)"}
         now = self.clock()
         with self._lk:
             if now - self._login_at < LOGIN_GAP_S:
@@ -708,7 +717,7 @@ class Web:
                 self._codes.pop(code, None)            # 그림을 못 만들면 코드도 버림
             raise
         log.info("폰 QR 을 만들었어요")
-        return 200, {"svg": svg, "expires_s": QR_S, "hint": PHONE_HINT_TS if ph else PHONE_HINT % port}
+        return 200, {"svg": svg, "expires_s": QR_S, "hint": PHONE_HINT_TS if ph else PHONE_HINT % port, "setup": not ph}   # setup = 폰용 주소가 아직 없음 → 화면이 먼저 하는 법을 보여 줌 (1.6.12)
 
     def code_ok(self, k):
         """폰 코드가 맞고 60 초 안이면 참. 맞으면 (늦었어도) 바로 버림 = 한 번만."""
@@ -756,7 +765,7 @@ class Web:
         port = h.server.server_address[1]
         here = ("127.0.0.1:%d" % port, "localhost:%d" % port) + self.phone_hosts()
         if h.client_address[0] not in LOOPBACK or (h.headers.get("Host") or "").strip().lower() not in here:
-            return self.out(h, 403, {"error": "이 PC 에서 http://127.0.0.1:%d 로만 열려요" % port, "why": "host"})
+            return self.refuse(h, method, "host", "이 PC 에서 http://127.0.0.1:%d 로만 열려요" % port)
         url = urllib.parse.urlsplit(h.path)
         path = url.path
         if path == "/open":                            # 키 → 쿠키, 주소창 · 기록에 키가 안 남게 / 로 넘김
@@ -768,7 +777,7 @@ class Web:
             if not (self.key_ok(k) or self.code_ok(k) or self.pin_ok(k)):   # 웹 키 · 폰 QR 한 번용 코드 · 앱 로그인 숫자
                 if to == "/device":                    # 홈 화면 앱 잠금 화면에서 넣은 숫자 → 잠금 화면으로 (틀림 표시)
                     return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", "/device?pin=bad"),))
-                return self.out(h, 403, {"error": LOCKED, "why": "login"})   # why = 폰 앱이 까닭을 가름 (1.6.11)
+                return self.refuse(h, method, "login", LOCKED)
             cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d" % (port, self.key.decode(), COOKIE_S)
             return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", to), ("Set-Cookie", cookie)))
         if path == PUSH_LOGIN:                         # 잠금 화면 (웹 키 없음): 머리말 + 같은 주소 POST 만
@@ -993,6 +1002,14 @@ class Web:
             h.close_connection = True
         h.end_headers()
         h.wfile.write(body)
+
+    def refuse(self, h, method, why, error):
+        """403: 브라우저가 연 것이면 안내 화면, 그 밖 (폰 앱 · 화면 속 요청) 은 JSON. why = 폰 앱이 까닭을 가름 (1.6.11)."""
+        if method == "GET" and "text/html" in (h.headers.get("Accept") or ""):
+            head, lines = PAGES[why]
+            page = PAGE % (head, head, "".join("<p>%s</p>" % x for x in lines))
+            return self.send(h, 403, page.encode("utf-8"), "text/html; charset=utf-8", base=PAGE_HEADERS)
+        self.out(h, 403, {"error": error, "why": why})
 
     def out(self, h, code, obj):
         self.send(h, code, json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace"),

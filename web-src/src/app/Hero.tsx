@@ -8,8 +8,8 @@ import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigg
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import deviceImg from "./assets/device.webp"
-import { api, errText } from "./api"
-import { QrImage, QrTimer, useQr } from "./bits"
+import { api, CLI, errText } from "./api"
+import { Cmd, QrImage, QrTimer, useQr } from "./bits"
 import { useBrain } from "./brain"
 import { isOn } from "./format"
 import type { QrData } from "./types"
@@ -138,12 +138,14 @@ function PhoneOpen({ can }: { can: boolean }) {
   const [open, setOpen] = useState(false)
   const { qr, show, finish, busy, reset } = useQr(PHONE_GONE)
   const [hint, setHint] = useState("")
+  const [setup, setSetup] = useState(false) // 폰용 주소가 아직 없음 → QR 보다 먼저 하는 법
 
   async function make() {
     busy()
     try {
       const d = await api<QrData>("phone", {})
       setHint(d.hint || "")
+      setSetup(!!d.setup)
       show(d)
     } catch (e) {
       finish(errText(e))
@@ -163,6 +165,22 @@ function PhoneOpen({ can }: { can: boolean }) {
         폰에서 열기
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[min(22rem,calc(100vw-2rem))] p-3">
+        {setup && open ? (
+          <div className="flex flex-col gap-2 text-sm break-keep">
+            <PopoverTitle>처음 한 번만 준비해요</PopoverTitle>
+            <PopoverDescription className="sr-only">폰용 주소 만들기</PopoverDescription>
+            <ol className="flex list-decimal flex-col gap-1.5 pl-5">
+              <li>PC 와 폰에 테일스케일 (tailscale.com/download, 무료) 을 깔고 같은 계정으로 로그인</li>
+              <li>PC 의 PowerShell 에 아래 한 줄</li>
+            </ol>
+            <Cmd text={CLI + " phone"} />
+            <p>끝나면 「폰에서 열기」 를 다시 누르세요. 그때 뜨는 QR 을 폰으로 찍으면 돼요.</p>
+            <Button variant="ghost" className="h-11 self-start px-2 text-xs text-muted-foreground" onClick={() => setSetup(false)}>
+              SSH 포트 전달로 여는 QR 보기
+            </Button>
+          </div>
+        ) : (
+          <>
         <div className="flex items-center gap-3">
           <div className="flex size-32 shrink-0 items-center justify-center rounded-md bg-muted">
             {qr.data ? <QrImage svg={qr.data.svg} alt="폰에서 열기 QR" className="size-32" /> : qr.busy ? <Spinner className="size-5" /> : null}
@@ -181,6 +199,8 @@ function PhoneOpen({ can }: { can: boolean }) {
           </div>
         </div>
         <QrTimer qr={qr} />
+          </>
+        )}
       </PopoverContent>
     </Popover>
   )

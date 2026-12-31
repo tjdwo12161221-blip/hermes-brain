@@ -889,6 +889,8 @@ body.locked > :not(#locked) { display: none !important }
 /* 1.4.27: 잠금 화면 「폰 알림으로 들어가기」 */
 #locked .pinf button.pinp { flex-basis: 100%; background: transparent; color: #0a84ff; padding: 6px 10px }
 #locked .pinf button.pinp:disabled { color: #8e8e93 }
+#locked .pinh { max-width: 24em; margin: 10px auto 0; font-size: 15px; line-height: 1.5; word-break: keep-all }
+#locked .pinh code { display: block; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(120, 120, 128, .16); font-size: 13px; user-select: all; overflow-wrap: anywhere }
 /* 1.5 AI 무전기: 수신 ✓ · 보낼 말 줄 · 위험 허락 · 길게 눌러 확정 막대 · 되묻기 · 고른 답 · 잠금 안내 둘째 줄 */
 #scr .mu .mufeed .me .hvok { margin-left: 6px; font-size: 15px; font-weight: 800; color: rgba(255,255,255,.9) } #scr .mu .mufeed .me.sys .hvok { color: var(--green) }
 #scr .mu .hvobx { flex: none; display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0 12px 8px; padding: 7px 14px; border-radius: 13px; background: var(--cell); font-size: 15px; font-weight: 600; color: var(--tx2); cursor: pointer }

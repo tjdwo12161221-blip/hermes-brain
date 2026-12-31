@@ -190,7 +190,8 @@ def test_app_ask_state_answer():
         jobs.append(job)
         gate.wait(2)
         return "OK" if len(jobs) == 1 else "ERR opt1"
-    apps = appask.AppAsk(run=run, find=lambda cid: "local_x", on=True, alive=lambda: True, idle=lambda: 999)
+    apps = appask.AppAsk(run=run, find=lambda cid: "local_x", on=True, alive=lambda: True, idle=lambda: 999,
+                         locked=lambda: False)                    # PC 화면이 잠겨 있어도 시험은 됨
     b = Brain([a], Config({}), spawn=lambda f: f(), apps=apps)
     r = b.state()["sessions"][0]
     rid = r["req"]["id"]

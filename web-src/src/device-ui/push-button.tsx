@@ -10,20 +10,32 @@ import { Spinner } from "@/components/ui/spinner"
 type St = "load" | "no" | "home" | "off" | "on" | "denied"
 const H = { "X-Hermes-Web": "1", "Content-Type": "application/json" }
 
+const isIos = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+const PHONE = /Android|iP(hone|ad|od)/.test(navigator.userAgent)
 const TEXT: Record<St, string> = {
   load: "확인 중…",
-  no: "이 브라우저는 알림을 못 받아요.",
-  home: "아이폰은 사파리 탭에선 안 돼요. 공유 → 「홈 화면에 추가」 → 홈 화면의 Hermes 아이콘으로 열고 여기서 켜세요 (iOS 16.4 이상). 앱이 잠겨 있으면 아래 숫자를 받아 앱에 넣으세요.",
-  off: "AI 질문 · 일 끝을 이 폰 알림 (소리 · 진동) 으로 받아요. 기기 설정 「알림 소리」 를 따라요.",
-  on: "켜짐. AI 질문 · 일 끝이 오면 알림이 와요.",
-  denied: "알림을 막아 두었어요. 폰 설정 → 알림 → Hermes 에서 허용해 주세요.",
+  no: "이 브라우저는 알림을 못 받아요. 크롬에서 이 주소를 열어 주세요.",
+  home: "아이폰은 사파리 탭에선 안 돼요. 공유 → 「홈 화면에 추가」 → 홈 화면의 Hermes 아이콘으로 열고 여기서 켜세요 (iOS 16.4 이상). 앱이 잠겨 있으면 아래 숫자를 받아 넣으세요.",
+  off: "AI 가 물어볼 때와, 직접 켠 세션이 끝날 때 알려 줘요. 기기 설정 「알림 소리」 를 따라요.",
+  on: "켜짐. AI 가 물어볼 때와, 직접 켠 세션이 끝날 때 알려 줘요 (같은 세션의 끝은 10 분에 한 번).",
+  denied: isIos()
+    ? "알림을 막아 두었어요. 폰 설정 → 알림 → Hermes 에서 허용해 주세요."
+    : PHONE
+      ? "알림을 막아 두었어요. 크롬 주소창 왼쪽 아이콘 → 권한 → 알림을 허용해 주세요."
+      : "알림을 막아 두었어요. 브라우저 주소창 왼쪽 아이콘 → 알림을 허용해 주세요.",
 }
 
 function keyBytes(k: string) {
   const s = atob((k + "=".repeat((4 - (k.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"))
   return Uint8Array.from(s, (c) => c.charCodeAt(0))
 }
-const isIos = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+// 켤 때 쓴 키와 뇌의 지금 키가 같은가 (자료 폴더를 새로 만들면 달라짐 = 켜져 있어 보여도 안 옴)
+function sameKey(sub: PushSubscription, key: string) {
+  const old = sub.options?.applicationServerKey
+  if (!old) return true
+  const a = new Uint8Array(old), b = keyBytes(key)
+  return a.length === b.length && a.every((x, i) => x === b[i])
+}
 const isHomeApp = () =>
   matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
 const canPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window
@@ -59,7 +71,20 @@ export function PushButton() {
       .register("/sw.js")
       .then(async (reg) => {
         if (Notification.permission === "denied") return setSt("denied")
-        setSt((await reg.pushManager.getSubscription()) ? "on" : "off")
+        const sub = await reg.pushManager.getSubscription()
+        setSt(sub ? "on" : "off")
+        if (!sub) return
+        try {
+          const { key } = await call("")
+          if (key && !sameKey(sub, key)) {
+            await sub.unsubscribe()
+            setSt("off")
+            return setMsg("PC 쪽 알림 키가 바뀌어서 꺼졌어요. 다시 켜 주세요.")
+          }
+          await call("/sub", { sub: sub.toJSON() })   // 뇌에서 지워졌어도 다시 이어짐
+        } catch {
+          /* 뇌가 꺼짐 · 잠김 = 다음에 열 때 */
+        }
       })
       .catch(() => setSt("no"))
   }, [])
@@ -118,7 +143,7 @@ export function PushButton() {
 
   return (
     <Popover>
-      <PopoverTrigger render={<Button variant="outline" className="h-7 gap-1.5 px-2.5 text-[0.8rem]" />}>
+      <PopoverTrigger render={<Button variant="outline" className="h-11 gap-1.5 px-3 text-sm" />}>
         {st === "on" ? <BellRingIcon /> : <BellIcon />}
         알림
       </PopoverTrigger>
@@ -127,9 +152,9 @@ export function PushButton() {
           <PopoverTitle>폰 알림</PopoverTitle>
           <PopoverDescription className="text-xs">{TEXT[st]}</PopoverDescription>
           {msg && <p className="text-xs" role="status">{msg}</p>}
-          {st !== "on" && st !== "off" && (
+          {st === "no" && (
             <details className="text-[0.7rem] text-muted-foreground">
-              <summary className="cursor-pointer">안 될 때 원인 보기 (만드는 사람용)</summary>
+              <summary className="cursor-pointer">안 되는 까닭 보기</summary>
               {diag()}
             </details>
           )}
@@ -141,22 +166,22 @@ export function PushButton() {
           )}
           <div className="flex flex-wrap gap-2">
             {st === "home" && (
-              <Button className="h-10" onClick={getPin} disabled={busy}>
+              <Button className="h-11" onClick={getPin} disabled={busy}>
                 {busy && <Spinner />}
                 {pin ? "숫자 새로 받기" : "앱 로그인 숫자 받기"}
               </Button>
             )}
             {st === "off" && (
-              <Button className="h-10" onClick={enable} disabled={busy}>
+              <Button className="h-11" onClick={enable} disabled={busy}>
                 {busy && <Spinner />}알림 켜기
               </Button>
             )}
             {st === "on" && (
               <>
-                <Button className="h-10" onClick={test} disabled={busy}>
+                <Button className="h-11" onClick={test} disabled={busy}>
                   {busy && <Spinner />}시험 알림
                 </Button>
-                <Button variant="outline" className="h-10" onClick={disable} disabled={busy}>
+                <Button variant="outline" className="h-11" onClick={disable} disabled={busy}>
                   끄기
                 </Button>
               </>

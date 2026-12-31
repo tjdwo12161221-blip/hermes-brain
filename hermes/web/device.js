@@ -6,10 +6,14 @@ function lockLine(on) { document.body.classList.toggle("locked", on); const p = 
 // 1.4.12 홈 화면 앱 = 사파리 쿠키를 안 이어받음 → 로그인된 화면 「알림」 의 일회용 숫자 8 자리를 여기 넣고 들어감
 function pinForm(p) {
   const f = document.createElement("form"), i = document.createElement("input"), b = document.createElement("button"), t = document.createElement("small");
-  f.className = "pinf"; i.inputMode = "numeric"; i.autocomplete = "one-time-code"; i.maxLength = 9; i.placeholder = "로그인 숫자 8 자리";
+  f.className = "pinf"; f.noValidate = true; i.inputMode = "numeric"; i.autocomplete = "one-time-code"; i.maxLength = 9; i.placeholder = "로그인 숫자 8 자리"; i.setAttribute("aria-label", i.placeholder);
+  // 1.6.12: 어디서 열었나에 맞춘 안내 (이 PC = 명령 한 줄 · 폰 = 폰 QR)
+  const how = document.createElement("div"), pc = /^(127\.0\.0\.1|localhost)$/.test(location.hostname), ios = /iP(hone|ad|od)/.test(navigator.userAgent); how.className = "pinh";
+  how.append(pc ? "PowerShell 을 열고 아래 한 줄을 붙여 넣어 주세요" : "PC 웹앱에서 「폰에서 열기」 를 누르고 QR 을 찍어 주세요");
+  if (pc) { const c = document.createElement("code"); c.textContent = "~\\hermes-brain\\bin\\hermes.exe open"; how.append(c) }
   b.type = "submit"; b.textContent = "들어가기";
   const bad = /[?&]pin=bad/.test(location.search); if (bad) t.className = "bad";
-  t.textContent = bad ? "숫자가 틀렸거나 지났어요. 새로 받아 주세요" : "또는 로그인된 사파리 Hermes 화면 → 알림 → 「앱 로그인 숫자 받기」";
+  t.textContent = bad ? "숫자가 틀렸거나 지났어요. 새로 받아 주세요" : ios ? "숫자는 로그인된 사파리 화면 → 알림 → 「앱 로그인 숫자 받기」" : "알림을 켜 둔 폰이면 「폰 알림으로 들어가기」 를 눌러 숫자를 받아요";
   const pb = document.createElement("button"); pb.type = "button"; pb.className = "pinp"; pb.textContent = "폰 알림으로 들어가기";
   pb.addEventListener("click", async () => {        // 1.4.27: 알림을 켠 폰에 로그인 알림 → 누르면 바로 들어감
     pb.disabled = true; setTimeout(() => { pb.disabled = false }, 20000);
@@ -19,8 +23,8 @@ function pinForm(p) {
     } catch (e) { t.className = "bad"; t.textContent = "뇌에 못 붙었어요" }
   });
   f.append(i, b, pb, t);
-  f.addEventListener("submit", e => { e.preventDefault(); const k = i.value.replace(/\D/g, ""); if (k.length === 8) location.href = "/open?k=" + k + "&to=device" });
-  p.append(f);
+  f.addEventListener("submit", e => { e.preventDefault(); const k = i.value.replace(/\D/g, ""); if (k.length === 8) location.href = "/open?k=" + k + "&to=device"; else { t.className = "bad"; t.textContent = "숫자 8 자리를 다 넣어 주세요"; i.focus() } });
+  p.append(how, f);
 }
 window.fetch = function hermesFetch(url, opt) {
   const u = new URL(String(url), location.href);
@@ -2997,7 +3001,7 @@ async function poll() {
       if (pick && pick.id !== rung && S.alerts !== "off" && !(S.alerts === "important" && pick.state === "done")) { alertFor(pick); return }
     }
     if (!prev) lastChange = Date.now();
-    prev = d; data = d; usageAlert(); remindTick(); if (OUTQ.list.length && !DEMO) outqFlush(); if (cur().v !== "voice") draw(); else leds();
+    prev = d; data = d; usageAlert(); remindTick(); if (OUTQ.list.length && !DEMO) outqFlush(); if (cur().v !== "voice") draw(); else leds(); hvTry();
     if (cur().v === "read" && (poll.n = (poll.n || 0) + 1) % 2 === 0) fetchFeed(cur().id);
   } catch (e) { linkOk(false); if (data && cur().v !== "voice") draw() }
   document.body.classList.toggle("dim", S.dimMin > 0 && Date.now() - Math.max(lastInput, lastChange) > S.dimMin * 60 * 1000);
@@ -3112,6 +3116,15 @@ padSide = function (d) {
   }
   hvPadSide0(d);
 };
+// 1.6.12 폰 알림을 누름 → 그 세션 (/device?sid= · 서비스 워커 글). 목록을 아직 안 받았으면 받은 뒤, 20 초 안에 없으면 그만. 녹음 · 게임 중엔 안 옮김
+let hvWant = null;
+function hvOpen(sid) { hvWant = sid ? { sid: String(sid), t: Date.now() } : null; hvTry() }
+function hvTry() {
+  if (!hvWant) return; if (Date.now() - hvWant.t > 20000 || meet || game) { hvWant = null; return }
+  if (TABS.some(t => t.k === "muse" && t.sid === hvWant.sid)) { const s = hvWant.sid; hvWant = null; hvGo(s) }
+}
+if (QS.get("sid")) { hvWant = { sid: QS.get("sid"), t: Date.now() }; try { history.replaceState(null, "", location.pathname) } catch (e) {} }
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.open) hvOpen(e.data.open) });
 function hvGo(sid) {
   if (game) return; const i = TABS.findIndex(t => t.k === "muse" && t.sid === sid), h = stack[0]; if (i < 0) return;
   if (sleeping) input(); h.tab = i; h.key = null; h.sel = 0; stack = [h]; draw();
