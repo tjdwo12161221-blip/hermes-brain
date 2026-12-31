@@ -32,6 +32,13 @@ DEFAULTS = {
 }
 
 
+CLI = r"~\hermes-brain\bin\hermes.exe"     # 안내에 적는 명령 (PATH 에 안 넣음 → 전체 경로, PowerShell 에 그대로 붙여 넣음 · 1.6.12)
+
+
+def cmd(what) -> str:
+    return "%s %s" % (CLI, what)
+
+
 def data_dir() -> Path:
     d = Path(os.environ.get("HERMES_DATA") or (Path.home() / "hermes-brain"))
     d.mkdir(parents=True, exist_ok=True)

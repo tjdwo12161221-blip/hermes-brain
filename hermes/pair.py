@@ -92,6 +92,8 @@ def add(gdir, name, wait_s=None, now=None) -> str:
     now = time.time() if now is None else now
     with _lk:
         devs, _ = _prune(gdir, now)                        # 마감 지난 같은 이름은 다시 짝 맞출 수 있게
+        if wait_s is not None:                             # QR 만 띄우고 아직 못 붙은 같은 이름 = 새 QR 로 바꿈 (1.6.12)
+            devs = [d for d in devs if not (d["name"] == name and "until" in d)]
         if any(d["name"] == name for d in devs):
             raise ValueError("같은 이름의 기기가 있어요: %s" % name)
         token = secrets.token_urlsafe(32)

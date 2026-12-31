@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from hermes import __version__, update, winsetup
+from hermes import __version__, config, update, winsetup
 from tests.helpers import kill_pid, pid_alive, wait_until
 
 API = "https://api.example/repos/o/r/releases/latest"
@@ -365,7 +365,7 @@ def test_run_spawn_fails_restarts_stopped_brain(tmp_path, repo, receipt, monkeyp
     assert started == [1]
     monkeypatch.setattr(update, "start_brain", lambda: False)
     lines = update.run(FakeGet({API: release("v99.0.0")}), boom, uv="uv.exe", prefix=receipt, data=tmp_path)
-    assert lines[-1] == (False, "뇌를 다시 못 켰어요 · hermes run")
+    assert lines[-1] == (False, "뇌를 다시 못 켰어요 · PowerShell 에서 " + config.cmd("open"))
 
 
 def test_start_brain_uses_logon_shortcut(tmp_path, monkeypatch):
@@ -384,7 +384,7 @@ def test_run_refused_inside_brain(tmp_path, repo, receipt, monkeypatch):
     monkeypatch.setattr(update, "stop_brain", lambda data=None: pytest.fail("뇌를 끄면 안 됨"))
     g, spawned = FakeGet({API: release("v99.0.0")}), []
     assert update.run(g, spawned.append, uv="uv.exe", prefix=receipt, data=tmp_path) == \
-        [(False, "뇌 안의 AI 세션에서는 업데이트를 못 해요 · PC 터미널에서 hermes update")]
+        [(False, "뇌 안의 AI 세션에서는 업데이트를 못 해요 · PowerShell 에서 " + config.cmd("update"))]
     assert g.calls == [] and not spawned
     # fw-fetch 는 뇌를 안 끄니 됨
     b = os.urandom(1000)

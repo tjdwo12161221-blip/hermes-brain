@@ -3,7 +3,7 @@ from pathlib import Path
 
 from hermes import pair, setup
 from hermes.agents.base import Agent
-from hermes.config import Config
+from hermes.config import Config, cmd
 
 
 class A(Agent):
@@ -31,7 +31,7 @@ def test_report_lines(tmp_path):
     agents = [A("aa", ("ready", "")), A("bb", ("logged_out", "PC 터미널에서 agy login")), A("cc", ("ready", ""))]
     lines = setup.doctor(c, agents, gdir=tmp_path / "gate", data=tmp_path, port_check=lambda h, p: True)
     t = texts(lines)
-    assert any("짝 맞춘 기기가 없어요" in x and "hermes pair" in x for x in t)
+    assert any("짝 맞춘 기기 없음" in x and "실물 기기" in x for x in t)
     assert (True, "aa: 준비됨") in lines
     assert (False, "bb: PC 터미널에서 agy login") in lines
     assert not any(x.startswith("cc") for x in t)                     # 꺼 둔 AI 는 안 봄
@@ -88,9 +88,9 @@ class Ws:
         return self.sleep
 
 
-FW_BAD = "방화벽 규칙 없음 → hermes setup"
+FW_BAD = "방화벽 규칙 없음 → PowerShell 에서 " + cmd("setup")
 NET_BAD = "공용 네트워크라 기기 문이 막혀요 → 윈도우 설정 · 네트워크 · 연결된 네트워크 속성에서 「개인 네트워크」 로"
-AUTO_BAD = "로그온 때 자동으로 안 켜짐 → hermes setup"
+AUTO_BAD = "로그온 때 자동으로 안 켜짐 → PowerShell 에서 " + cmd("setup")
 SLEEP_BAD = "전원 연결 중 절전으로 들어감 → 전원 설정에서 절전 안 함"
 LAN_BAD = "같은 와이파이에서 기기 문이 안 열려요 (뇌가 켜져 있나요?)"
 FREE = lambda h, p: True                                              # 진짜 포트 안 잡음

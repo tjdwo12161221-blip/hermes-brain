@@ -417,7 +417,7 @@ def test_web_stt_key_and_check(t, monkeypatch, caplog):
     assert t.web("POST", "/api/web/stt_check", {}) == (200, {"ok": True, "error": None})
     assert fake.calls[0]["headers"]["x-goog-api-key"] == KEY
     monkeypatch.setattr(stt, "HTTP", Fake((400, json.dumps({"error": {"message": "API key not valid."}}).encode())))
-    assert t.web("POST", "/api/web/stt_check", {}) == (502, {"ok": False, "error": "제미나이 오류 (HTTP 400): API key not valid."})
+    assert t.web("POST", "/api/web/stt_check", {}) == (502, {"ok": False, "error": "제미나이 키가 안 맞아요 · PC 웹앱 「받아쓰기」 에서 다시 넣어 주세요 (HTTP 400: API key not valid.)"})
     assert t.web("POST", "/api/web/stt_key", {"key": "  "}) == (200, {"ok": True, "stt": {"key": "", "model": "gemini-flash-latest"}})
     monkeypatch.setenv("GEMINI_API_KEY", KEY + "env")
     assert t.web("GET", "/api/web/state")[1]["stt"]["key"] == "env"

@@ -17,6 +17,7 @@ hermes open --url         웹앱 키 든 주소만 찍기 (SSH 포트 전달로 
   hermes usb-done           굽기 끝: 토큰이 든 굽기 파일 지우기
 """
 import getpass
+import http.client
 import json
 import logging
 import secrets
@@ -39,6 +40,7 @@ from .titles import Titles
 REPO_PLUGINS = Path(__file__).resolve().parent.parent / "plugins"
 QR_S = 60
 LAN_WAIT_S = 60                         # 켤 때 사내망 주소가 아직 없으면 기다리는 시간
+OPEN_WAIT_S = 90                        # hermes open 이 뇌를 켜고 기다리는 시간 (사내망 주소를 60 초까지 기다릴 수 있음)
 UPDATE_EVERY_S = 6 * 3600               # 웹앱 「새 판 있음」 다시 보는 간격 (깃허브에 실제로 묻는 건 하루 한 번)
 log = logging.getLogger("hermes.cli")
 
@@ -126,7 +128,8 @@ def start(cfg, host=None, port=None):
         log.warning("local.key 를 못 썼어요")
     writer = permit_writer(url, key)
     agents = build_agents(cfg, writer)
-    brain = Brain(agents, cfg, permits=permits, titles=Titles(config.data_dir() / "titles.json"), apps=appask.AppAsk())
+    brain = Brain(agents, cfg, permits=permits, titles=Titles(config.data_dir() / "titles.json"), apps=appask.AppAsk(),
+                  outbox_file=config.data_dir() / "outbox.json")
     brain.viewer = viewer.Viewer(brain, config.data_dir() / "view")    # 답 속 PDF · HTML · 그림 → 쪽 그림 (1.4)
     plugins.load([REPO_PLUGINS, config.data_dir() / "plugins"], brain)
     box = msgs.Msgs(brain)                             # 받은 말 · 답장 준비 (1.6.0)
@@ -239,9 +242,53 @@ def show_qr(text, seconds=QR_S):
     root.mainloop()
 
 
+def brain_at(port):
+    """이 PC 의 그 포트에 누가 있나 → True 뇌 · False 다른 프로그램 · None 아무도 없음."""
+    if setup.port_free("127.0.0.1", port):
+        return None
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        c.request("GET", "/")
+        return (c.getresponse().getheader("Server") or "").strip() == local.Handler.server_version
+    except ConnectionRefusedError:                       # 윈도우가 막아 둔 포트 = 듣는 쪽 없음
+        return None
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        c.close()
+
+
+def wake(port):
+    """뇌가 꺼져 있으면 (setup 바로 뒤 등) 로그온 바로 가기로 켜고 기다림 → 안 되면 까닭 한 줄, 됐으면 ""."""
+    data = config.data_dir()
+    print("뇌를 켜는 중…", flush=True)
+    (data / setup.START_ERR).unlink(missing_ok=True)
+    if not update.start_brain():
+        return "뇌가 꺼져 있어요 → PowerShell 에서 %s 뒤에 다시 열어 주세요" % config.cmd("setup")
+    end = time.time() + OPEN_WAIT_S
+    while time.time() < end:
+        why = setup.start_error(data)
+        if why:
+            return "뇌가 안 켜졌어요: " + why
+        if brain_at(port) and (data / "web.key").exists():
+            return ""
+        time.sleep(0.3)
+    return "뇌가 아직 안 켜졌어요 · 1 분 뒤 다시 열어 보고, 그래도 안 되면 %s" % config.cmd("doctor")
+
+
+def start_why(cfg, e):
+    """뇌 켜기 실패 → 사람이 읽을 까닭 한 줄."""
+    for name, host in (("web_port", "127.0.0.1"), ("gate_port", gate.bind_host(cfg.get("gate_host")))):
+        port = int(cfg.get(name))
+        if not setup.port_free(host, port):
+            return ("포트 %d 를 다른 프로그램이 쓰거나 윈도우가 막고 있어요 · PC 를 다시 켜 보고, 그래도 안 되면 %s 의 %s 번호를 바꿔 주세요"
+                    % (port, config.data_dir() / "config.json", name))
+    return "%s (포트 · 자세한 기록 = %s)" % (str(e)[:150] or type(e).__name__, config.data_dir() / "brain.log")
+
+
 def cmd_pair(cfg, argv):
     if len(argv) < 2:
-        print("hermes pair 이름 [--usb]")
+        print("%s 이름 [--usb]" % config.cmd("pair"))
         return 2
     name, gdir, port = argv[1], config.gate_dir(), int(cfg.get("gate_port"))
     gate.ensure_keys(gdir)
@@ -249,17 +296,17 @@ def cmd_pair(cfg, argv):
     try:
         token = pair.add(gdir, name, wait_s=None if "--usb" in argv else pair.QR_WAIT_S)
     except ValueError as e:
-        print("%s (끊으려면 hermes unpair 이름)" % e)
+        print("%s (끊으려면 %s 이름)" % (e, config.cmd("unpair")))
         return 1
     if "--usb" in argv:
         p = pair.nvs_csv(gdir, token, ip, port)
         print("굽기 파일: %s (토큰이 들어 있어요. 남에게 보내지 마세요)" % p)
-        print("굽기: flash.ps1 -Nvs 를 HERMES_GATE_DIR=%s 로. 굽고 나면 hermes usb-done" % gdir)
+        print("굽기: flash.ps1 -Nvs 를 HERMES_GATE_DIR=%s 로. 굽고 나면 %s" % (gdir, config.cmd("usb-done")))
         return 0
     ssid = pair.current_ssid() or input("와이파이 이름 (기기가 이미 알면 Enter): ").strip()
     pw = getpass.getpass("와이파이 '%s' 비밀번호 (기기가 이미 알면 Enter): " % ssid) if ssid else ""
     show_qr(pair.qr_text(mdns.host_name(), ip, port, token, gate.fingerprint(gdir), ssid, pw))
-    print("짝 키를 만들었어요: %s (10 분 안에 기기가 연결 안 되면 키가 저절로 무효가 돼요 · 그때는 다시 hermes pair)" % name)
+    print("짝 키를 만들었어요: %s (10 분 안에 기기가 연결 안 되면 키가 저절로 무효가 돼요 · 그때는 다시)" % name)
     return 0
 
 
@@ -291,13 +338,18 @@ def main(argv=None):
         return 0 if all(ok for ok, _ in lines) else 1
     if cmd == "open":
         port = int(cfg.get("web_port"))
-        if setup.port_free("127.0.0.1", port):
-            print("뇌가 꺼져 있어요 → hermes run (또는 로그온하면 자동으로 켜짐)")
+        up = brain_at(port)
+        if up is False:                                               # 열쇠 든 주소를 남의 프로그램에 안 보냄
+            print("포트 %d 를 다른 프로그램이 쓰고 있어 웹앱을 못 열었어요 · PC 를 다시 켜면 대개 풀려요" % port)
+            return 1
+        why = "" if up else wake(port)
+        if why:
+            print(why)
             return 1
         try:
             k = (config.data_dir() / "web.key").read_text(encoding="utf-8").strip()
         except OSError:
-            print("웹 키가 없어요 → 뇌를 다시 켜세요 (hermes run)")
+            print("웹 키가 없어요 · PC 를 다시 켜 주세요")
             return 1
         url = "http://127.0.0.1:%d/open?k=%s" % (port, k)
         if "--url" in argv[1:]:                                       # 폰 (SSH 포트 전달) 용: 본인이 달라고 할 때만 찍음
@@ -312,7 +364,7 @@ def main(argv=None):
         for ok, text in lines:
             print(("  OK  " if ok else "  !!  ") + text)
         if all(ok for ok, _ in lines) and argv[1:2] != ["off"]:
-            print("폰에 테일스케일을 켜고, 웹앱 (hermes open) 의 폰 QR 을 폰 카메라로 찍으세요. 끄기 = hermes phone off")
+            print("폰에 테일스케일을 켜고, 웹앱의 「폰에서 열기」 QR 을 폰 카메라로 찍으세요.\n  웹앱 열기 = %s\n  끄기 = %s" % (config.cmd("open"), config.cmd("phone off")))
         return 0 if all(ok for ok, _ in lines) else 1
     if cmd == "pair":
         return cmd_pair(cfg, argv)
@@ -325,7 +377,7 @@ def main(argv=None):
         for d in ds:
             print("  %s  (%s)" % (d["name"], time.strftime("%Y-%m-%d %H:%M", time.localtime(d.get("added") or 0))))
         if not ds:
-            print("짝 맞춘 기기 없음 → hermes pair 이름")
+            print("짝 맞춘 기기 없음 → %s 이름" % config.cmd("pair"))
         return 0
     if cmd == "gemini" and len(argv) > 1 and argv[1] in ("on", "off"):
         if argv[1] == "off":
@@ -341,7 +393,7 @@ def main(argv=None):
         gate.init(config.gate_dir(), url_host, port)
         print("「기기」 토큰을 새로 만들었어요 (전에 구운 「기기」는 다시 구워야 함): %s" % config.gate_dir())
         print("기기 굽기용 파일: %s (토큰이 들어 있어요. 남에게 보내지 마세요)" % (config.gate_dir() / "device_nvs.csv"))
-        print("굽고 나면 hermes usb-done")
+        print("굽고 나면 %s" % config.cmd("usb-done"))
         return 0
     if cmd == "usb-done":
         print("굽기 파일을 지웠어요" if pair.nvs_cleanup(config.gate_dir()) else "지울 굽기 파일이 없어요")
@@ -350,7 +402,19 @@ def main(argv=None):
         logging.basicConfig(filename=str(config.data_dir() / "brain.log"), level=logging.INFO,
                             format="%(asctime)s %(name)s %(levelname)s %(message)s", encoding="utf-8")
         winjob.kill_children_on_exit()                  # 뇌가 꺼지면 claude · agy 와 그 자식도 같이 꺼짐
-        brain, srv = start(cfg)
+        err = config.data_dir() / setup.START_ERR
+        try:
+            brain, srv = start(cfg)
+        except OSError as e:                            # 로그온 자동 켜기는 창이 없음 → 까닭을 파일로 (open · doctor 가 보여 줌, 1.6.12)
+            log.exception("뇌 켜기 실패")
+            if brain_at(int(cfg.get("web_port"))):
+                print("뇌가 이미 켜져 있어요")
+                return 1
+            why = start_why(cfg, e)
+            config.write_atomic(err, why)
+            print(why)
+            return 1
+        err.unlink(missing_ok=True)
         update.write_pid()                              # hermes update 가 이 뇌를 끌 때 (번호 + 만든 시각으로 확인)
         print("뇌 켜짐: https://%s:%s (끄기 = Ctrl+C)" % srv.server_address[:2])
         try:

@@ -26,7 +26,7 @@ API_ID_RE = re.compile(r"^[0-9]{3,12}$")
 API_HASH_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 PHONE_RE = re.compile(r"^\+?[0-9 \-]{6,20}$")
 CODE_RE = re.compile(r"^[0-9]{3,8}$")
-NO_LIB = "telethon 이 없어요 (hermes update 로 다시 깔기)"
+NO_LIB = "텔레 부품 (telethon) 이 없어요 · 새 판으로 업데이트하면 다시 깔려요"
 
 
 def _make(session, api_id, api_hash, loop):

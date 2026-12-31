@@ -89,6 +89,7 @@ class RecWatch:
         self._lk = threading.Lock()
         self._wait = {}                                # 지난번에 본 것: 자리 → 크기-고친 때 (같으면 다 온 것)
         self._started = False
+        self.big = ""                                  # 너무 커서 못 가져온 마지막 것 (설정을 다시 저장할 때까지 보임)
         self.err, self.last = "", 0.0                  # 화면용: 마지막 문제 · 마지막으로 가져온 때
 
     # ---- 설정 ----
@@ -100,7 +101,7 @@ class RecWatch:
 
     def state(self):
         on, d = self.conf()
-        return {"on": on, "dir": d, "err": self.err if on else "", "last": self.last or None,
+        return {"on": on, "dir": d, "err": (self.err or self.big) if on else "", "last": self.last or None,
                 "to": str(self.apps.dir("recordings").resolve())}
 
     def check(self, d):
@@ -131,7 +132,7 @@ class RecWatch:
         with self._lk:
             if (on, path) != self.conf():
                 self._file().unlink(missing_ok=True)
-                self._wait, self.err = {}, ""
+                self._wait, self.err, self.big = {}, "", ""
                 self.apps.cfg.set("rec_watch", {"on": on, "dir": path or self.conf()[1]})
                 log.info("폰 녹음 저절로 받기 %s", "켬" if on else "끔")
         if on:
@@ -214,6 +215,9 @@ class RecWatch:
                         self._take(Path(d) / rel, rel, sig)
                         n += 1
                         self.last = time.time()
+                    else:                              # 1.6.12: 전엔 말없이 건너뜀
+                        self.big = "「%s」 는 너무 커서 못 가져왔어요 (한 개 %s MB 까지)" % (Path(rel).name[:60], format(self.size_max >> 20, ","))
+                        log.warning("폰 녹음이 너무 커서 건너뜀")
                     seen.add(sig)
                     self._keep(d, seen)
                 except OSError as e:

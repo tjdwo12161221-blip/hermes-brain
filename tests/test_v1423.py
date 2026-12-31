@@ -106,7 +106,7 @@ def test_live_captions(t, monkeypatch):
     chunk(t, mid, 3, pcm(7))
     t.run()
     got = t.web("GET", "/api/meet/live?id=%s&n=3" % mid)[1]
-    assert got["lines"] == [] and got["err"].startswith("제미나이 오류 (HTTP 429)") and got["lag"] == 7.0
+    assert got["lines"] == [] and got["err"].startswith("받아쓰기 한도를 다 썼어요") and got["lag"] == 7.0
     chunk(t, mid, 4, pcm(1))
     assert t.jobs == []                                                            # 쉬는 중
     assert t.web("GET", "/api/meet/live?id=bad")[0] == 400

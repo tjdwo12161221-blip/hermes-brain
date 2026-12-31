@@ -27,14 +27,16 @@ log = logging.getLogger("hermes.stt")
 API = "https://generativelanguage.googleapis.com/v1beta/models/"
 MODEL = "gemini-flash-latest"
 MODEL_RE = re.compile(r"^[A-Za-z0-9._\-]{1,64}$")
-KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+KEY_RE = re.compile(r"^[A-Za-z0-9._\-]{20,200}$")   # 새 키 (AQ. 로 시작) 엔 점이 있음
 RATE = 16000                        # 표본율 (PCM16 · 모노 → 1 초 = 32,000 바이트)
 BPS = RATE * 2
 SHORT_S = 0.3                       # 이보다 짧으면 실수로 누른 것 = 빈 글
 TIMEOUT_S = 180
 CHECK_S = 20
 RETRY = (429, 500, 502, 503, 504)
-NO_KEY = "받아쓰기 키가 없어요 (PC 웹앱 설정)"
+NO_KEY = "받아쓰기 키가 없어요 · PC 웹앱 「받아쓰기」 에서 넣어 주세요"
+NO_NET = "인터넷이 끊겨 받아쓰기를 못 했어요 · 다시 말해 주세요"
+QUICK_S = 20                        # 이 안에 끊긴 것만 한 번 더 (오래 기다린 끝이면 바로 알림)
 
 LIVE_TIMEOUT_S = 30
 LIVE_X_N = 200                      # 자막 한 줄 글자 수 상한
@@ -93,7 +95,7 @@ def key():
 
 
 def save_key(k):
-    """웹앱 설정: 키 저장 ("" = 지움). 모양 (영숫자 · - _ 20~200 자) 이 틀리면 ValueError."""
+    """웹앱 설정: 키 저장 ("" = 지움). 모양 (영숫자 · - _ . 20~200 자) 이 틀리면 ValueError."""
     if k == "":
         key_path().unlink(missing_ok=True)
         return
@@ -173,7 +175,18 @@ def _why(code, raw, k):
     except (ValueError, AttributeError):
         pass
     msg = " ".join(msg.replace(k, "***").split())[:120] if k else ""
-    return "제미나이 오류 (HTTP %d)%s" % (code, ": " + msg if msg else "")
+    low, tail = msg.lower(), "(HTTP %d%s)" % (code, ": " + msg if msg else "")
+    if code == 429:
+        if "credit" in low or "billing" in low:
+            return "제미나이 크레딧이 떨어졌어요 · AI Studio 에서 충전해 주세요 " + tail
+        return "받아쓰기 한도를 다 썼어요 · 잠시 뒤 다시 하거나 글로 적어 주세요 " + tail
+    if code in (401, 403) or "api key" in low:
+        return "제미나이 키가 안 맞아요 · PC 웹앱 「받아쓰기」 에서 다시 넣어 주세요 " + tail
+    if code == 404:
+        return "받아쓰기 모델을 못 찾았어요 " + tail
+    if code >= 500:
+        return "제미나이가 지금 바빠요 · 잠시 뒤 다시 해 주세요 " + tail
+    return "제미나이 오류 " + tail
 
 
 def _text(raw):
@@ -205,14 +218,17 @@ def _ask(parts, cfg, tries=1, timeout=TIMEOUT_S):
     body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": {"temperature": 0}}   # 0 = 지어내기 줄임
     url = API + model(cfg) + ":generateContent"
     data = json.dumps(body).encode("utf-8")
-    err = None
+    err, t0 = None, time.monotonic()
     for i in range(tries):
         if i:
+            if time.monotonic() - t0 > QUICK_S:
+                break
             SLEEP(2 * i)
         try:
             code, raw = HTTP("POST", url, {"Content-Type": "application/json", "x-goog-api-key": k}, data, timeout)
         except (OSError, http.client.HTTPException) as e:     # URLError · 시간 초과도 OSError
-            err = SttError("제미나이에 못 닿았어요 (%s)" % type(e).__name__)
+            log.warning("제미나이에 못 닿음 %s", type(e).__name__)
+            err = SttError(NO_NET)
             continue
         if code == 200:
             return _text(raw)
@@ -235,7 +251,7 @@ def voice(pcm, cfg):
         log.info("말하기 %.1f 초 = 말소리 없음 (안 보냄)", len(pcm) / BPS)
         return ""
     t0 = time.monotonic()
-    text = " ".join(_ask([{"text": VOICE_PROMPT}, _audio(pcm)], cfg).replace(NONE, " ").split())
+    text = " ".join(_ask([{"text": VOICE_PROMPT}, _audio(pcm)], cfg, tries=2).replace(NONE, " ").split())
     log.info("말하기 받아씀 %.1f 초 → %.1f 초 걸림", len(pcm) / BPS, time.monotonic() - t0)
     return text
 
@@ -264,6 +280,7 @@ def check(cfg):
     try:
         code, raw = HTTP("GET", API + model(cfg), {"x-goog-api-key": k}, None, CHECK_S)
     except (OSError, http.client.HTTPException) as e:
-        raise SttError("제미나이에 못 닿았어요 (%s)" % type(e).__name__)
+        log.warning("제미나이에 못 닿음 %s", type(e).__name__)
+        raise SttError("제미나이에 못 닿았어요 · 인터넷을 확인해 주세요")
     if code != 200:
         raise SttError(_why(code, raw, k))

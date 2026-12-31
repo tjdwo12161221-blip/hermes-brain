@@ -133,8 +133,8 @@ def test_errors_are_short_and_hide_key(keyed, cfg):
         stt.voice(pcm(1), cfg)
     assert "HTTP 400" in str(e.value) and "API key not valid" in str(e.value) and KEY not in str(e.value)
     assert e.value.code == 502
-    keyed.setattr(stt, "HTTP", Fake(OSError("down")))
-    with pytest.raises(stt.SttError, match="못 닿았어요"):
+    keyed.setattr(stt, "HTTP", Fake(OSError("down"), OSError("down")))
+    with pytest.raises(stt.SttError, match="인터넷이 끊겨"):
         stt.voice(pcm(1), cfg)
     keyed.setattr(stt, "HTTP", Fake((200, json.dumps({"promptFeedback": {"blockReason": "SAFETY"}}).encode())))
     with pytest.raises(stt.SttError, match="거부"):

@@ -53,7 +53,7 @@ import urllib.parse
 from pathlib import Path
 
 from . import __version__, accounts, consent, devapps, gate, mdns, pair, phone, stt, titles
-from .config import clean_text, data_dir, write_atomic
+from .config import CLI, clean_text, data_dir, write_atomic
 
 log = logging.getLogger("hermes.web")
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -106,7 +106,6 @@ PHONE_HINT = "SSH 로 이 PC 의 %d 포트를 폰에 이어 둔 때만 열려요
 PHONE_HINT_TS = "테일스케일을 켠 내 폰 카메라로 찍기 (60 초 · 한 번만)"
 LOCAL_ID = re.compile(r"^[A-Za-z0-9_\-.]{1,80}$")   # 어댑터 안 세션 id (앞붙임 없음)
 MAIN_DIR = "기본"                   # 기본 계정 폴더 표시
-CLI = r"~\hermes-brain\bin\hermes.exe"                  # 안내에 적는 명령 (PATH 에 안 넣음 → 전체 경로, PowerShell 에 그대로 붙여 넣음)
 LOCKED = "로그인이 필요해요 · PC = PowerShell 에 %s open · 폰 = PC 웹앱의 「폰에서 열기」 QR" % CLI
 GATE_BAD = "gate.json 이 깨졌어요 → PowerShell 에서 %s devices" % CLI
 # 주소를 브라우저로 바로 열었다가 막힌 때의 안내 화면 (1.6.12). 늘 같은 글 = 요청에서 온 값은 안 넣음
@@ -371,7 +370,7 @@ class Web:
             pair.remove(self.gdir, name)               # 그림을 못 만들면 키도 버림 (찍을 수 없는 키가 남지 않게)
             raise
         log.info("짝 키를 만들었어요: %s", name)
-        return 200, {"svg": svg, "expires_s": QR_S, "name": name}
+        return 200, {"svg": svg, "expires_s": QR_S, "name": name, "ssid": ssid}
 
     def unpair(self, d):
         name = d.get("name")
@@ -390,7 +389,8 @@ class Web:
         if a is None or not hasattr(a, "pick"):
             return 404, {"error": "세션을 고를 수 없어요"}
         if not a.pick(sid, on):                        # 참 = 됨, 거짓 = 기록 없음 · 뇌가 연 세션 · 이미 가득 (id 이상 = ValueError)
-            return 409, {"error": "이 세션은 고를 수 없어요 (기록 없음 · 뇌가 연 세션 · 이미 20 개)"}
+            f = getattr(a, "pick_why", None)
+            return 409, {"error": f(sid) if f else "이 세션은 고를 수 없어요"}
         return 200, {"ok": True}
 
     def auto_sessions(self, d):

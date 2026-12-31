@@ -44,6 +44,7 @@ from pathlib import Path
 
 from . import claude_history
 from .base import Agent
+from .errs import ko
 from .runner import ASK_N, NOTE_N, TEXT_N, TITLE_N, Runner, one_line, run_cmd, safe_arg
 from ..config import clean_text, write_atomic
 from ..update import IN_BRAIN
@@ -87,9 +88,9 @@ def parse_result(code, out, err, sid):
         text = str(d.get("result") or "")
         native = d.get("session_id") or sid
         if d.get("is_error"):
-            return None, native, one_line(text or d.get("subtype") or "오류", 200)
+            return None, native, one_line(ko(text or d.get("subtype") or "오류"), 200)
         return text, native, None
-    return None, None, one_line(err or out or ("claude 종료 코드 %s" % code), 200)
+    return None, None, one_line(ko(err or out or ("claude 종료 코드 %s" % code)), 200)
 
 
 class ClaudeCodeAgent(Agent):
@@ -357,10 +358,10 @@ class ClaudeCodeAgent(Agent):
             return False
         return time.time() - d["mtime"] < PC_BUSY_S or d["state"] == "working"
 
-    def _note(self, sid, mid, st, via=None):
+    def _note(self, sid, mid, st, via=None, why=None):
         if mid and self.on_msg:
             try:
-                self.on_msg(sid, mid, st, via)
+                self.on_msg(sid, mid, st, via, **({"why": why} if why else {}))
             except Exception:
                 log.exception("outbox 알림 실패")
 
@@ -449,8 +450,8 @@ class ClaudeCodeAgent(Agent):
                 self._appq[sid] = items + self._appq.get(sid, [])
         elif err:
             log.warning("PC 세션 대기열 말을 못 넣었어요 %s: %s", sid[:8], err)
-            for _, _, mid in items:
-                self._note(sid, mid, "drop")
+            for _, _, mid in items:                          # 세션 줄에 「못 넣은 말」 로 (1.6.12: 전엔 로그만)
+                self._note(sid, mid, "fail", why=err)
 
     def unqueue(self, sid, mid):
         """아직 안 들어간 말 빼기 → 뺐나."""
@@ -487,6 +488,31 @@ class ClaudeCodeAgent(Agent):
         if self.pc.busy(sid):
             return self.pc.stop(sid)
         return self.runner.stop(sid)
+
+    def pick_why(self, sid):
+        """pick 이 안 된 까닭 한 줄 (1.6.12)."""
+        with self._plk:
+            if len(self._picked()) >= PICK_MAX:
+                return "직접 켤 수 있는 건 %d 개까지예요 · 하나를 끄고 다시 켜 주세요" % PICK_MAX
+        if claude_history.find(self.claude_dir(), str(sid)) is None:
+            return "이 세션의 기록이 PC 에 없어요"
+        return "기기에서 연 세션이라 이미 떠 있어요"
+
+    def login(self):
+        """로그인 돼 있나 (claude auth status, 구독 안 씀) → 참 · 거짓 · None (모름). doctor 만 부름 (1.6.12)."""
+        exe = self.exe()
+        if not exe:
+            return None
+        try:
+            _, out, _ = self.run([exe, "auth", "status", "--json"], str(self.work), self.env(), 20, threading.Event())
+            d = json.loads((out or "").strip())
+        except Exception:
+            return None
+        return d.get("loggedIn") if isinstance(d, dict) and isinstance(d.get("loggedIn"), bool) else None
+
+    def login_fix(self):
+        return "로그인이 필요해요 → PowerShell 에서 %sclaude 를 켜고 /login" % (
+            "$env:CLAUDE_CONFIG_DIR = '%s'; " % self._cdir if self._cdir else "")
 
     def status(self):
         if not self.exe():

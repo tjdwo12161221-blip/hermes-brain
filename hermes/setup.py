@@ -7,7 +7,10 @@ ws = winsetup 모듈 (시험은 가짜). doctor 는 ws=None 이 기본 (PowerShe
 import socket
 from pathlib import Path
 
-from . import devfw, gate, pair, winsetup
+from . import __version__, devfw, gate, pair, winsetup
+from .config import cmd
+
+START_ERR = "start_error.txt"            # 뇌가 못 켜진 까닭 (자료 폴더, cli.run 이 적고 켜지면 지움)
 
 
 def port_free(host, port):
@@ -30,6 +33,14 @@ def lan_open(ip, port, timeout=3):
         return False
 
 
+def start_error(data):
+    """지난번 뇌 켜기가 실패한 까닭 한 줄 · 없으면 ""."""
+    try:
+        return (Path(data) / START_ERR).read_text(encoding="utf-8").strip()[:300]
+    except (OSError, TypeError):
+        return ""
+
+
 def pc_lines(cfg, ws):
     """윈도우 설정 네 줄 (방화벽 · 네트워크 · 자동 시작 · 절전)."""
     port = cfg.get("gate_port")
@@ -37,7 +48,7 @@ def pc_lines(cfg, ws):
     if ws.firewall_ok(port):
         lines.append((True, "방화벽 규칙 있음 (포트 %s)" % port))
     else:
-        lines.append((False, "방화벽 규칙 없음 → hermes setup"))
+        lines.append((False, "방화벽 규칙 없음 → PowerShell 에서 " + cmd("setup")))
     net = ws.network_private()
     if net is None:
         lines.append((False, "네트워크 종류를 못 읽었어요"))
@@ -48,7 +59,7 @@ def pc_lines(cfg, ws):
     if ws.autostart_ok():
         lines.append((True, "로그온 때 자동 시작"))
     else:
-        lines.append((False, "로그온 때 자동으로 안 켜짐 → hermes setup"))
+        lines.append((False, "로그온 때 자동으로 안 켜짐 → PowerShell 에서 " + cmd("setup")))
     slp = ws.sleep_ok()
     if slp is None:
         lines.append((False, "절전 설정을 못 읽었어요"))
@@ -60,7 +71,7 @@ def pc_lines(cfg, ws):
 
 
 def doctor(cfg, agents, hello=False, gdir=None, data=None, port_check=port_free, ws=None, lan=None):
-    lines = [(True, "자료 폴더 %s" % data)]
+    lines = [(True, "판 %s" % __version__), (True, "자료 폴더 %s" % data)]
     try:
         n = len(pair.load(gdir))                        # 확인만 (devices 는 깨진 파일을 옮김)
     except ValueError:
@@ -68,9 +79,9 @@ def doctor(cfg, agents, hello=False, gdir=None, data=None, port_check=port_free,
     if n > 0:
         lines.append((True, "짝 맞춘 기기 %d 대" % n))
     elif n == 0:
-        lines.append((False, "짝 맞춘 기기가 없어요 → hermes pair 이름"))
+        lines.append((True, "짝 맞춘 기기 없음 (실물 기기가 있으면 웹앱 「실물 기기」 → 더하기)"))   # 없어도 됨 (가상 기기)
     else:
-        lines.append((False, "gate.json 이 깨졌어요 (모든 기기가 막힘) → hermes pair 로 다시"))
+        lines.append((False, "gate.json 이 깨졌어요 (모든 기기가 막힘) → 웹앱 「실물 기기」 에서 다시 더하기"))
     host, port = gate.bind_host(cfg.get("gate_host")), cfg.get("gate_port")   # "lan" → 사내망 주소
     opened = lan_open(*lan) if lan else None
     if not port_check(host, port):
@@ -78,6 +89,9 @@ def doctor(cfg, agents, hello=False, gdir=None, data=None, port_check=port_free,
             lines.append((True, "뇌 켜져 있음 (포트 %s)" % port))
         else:
             lines.append((False, "포트 %s 를 쓰는 중 (뇌가 켜져 있으면 정상)" % port))
+    why = start_error(data)
+    if why and not opened:
+        lines.append((False, "뇌가 못 켜졌어요: " + why))
     if ws is not None:
         lines += pc_lines(cfg, ws)
     if lan:
@@ -88,7 +102,7 @@ def doctor(cfg, agents, hello=False, gdir=None, data=None, port_check=port_free,
     if data is not None:
         fw = devfw.fw_summary(Path(data) / "fw")
         got = ["%s %s" % (c, v["ver"]) for c, v in fw.items() if v]
-        lines.append((True, "기기 펌웨어 새 판: %s" % (" · ".join(got) if got else "없음 (hermes update 가 받음)")))
+        lines.append((True, "기기 펌웨어 새 판: %s" % (" · ".join(got) if got else "없음 (업데이트할 때 받음)")))
         n = devfw.crash_count(Path(data) / "crash")
         if n >= devfw.CRASH_MAX:
             lines.append((False, "고장 기록이 꽉 찼어요 (%d 개) → 자료 폴더 crash 정리" % n))
@@ -101,7 +115,9 @@ def doctor(cfg, agents, hello=False, gdir=None, data=None, port_check=port_free,
             st, fix = a.status()
         except Exception as e:
             st, fix = "missing", "상태 확인 실패: %s" % str(e)[:80]
-        if st == "ready":
+        if st == "ready" and getattr(a, "login", None) and a.login() is False:      # 확실할 때만 (모르면 준비됨)
+            lines.append((False, "%s: %s" % (a.key, a.login_fix())))
+        elif st == "ready":
             lines.append((True, "%s: 준비됨" % a.key))
             if hello:
                 ok, line = a.hello()

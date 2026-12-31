@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import clean_text
+from .errs import ko
 from .runner import next_opts, one_line
 
 ID_RE = re.compile(r"^[A-Za-z0-9-]{1,80}$")
@@ -290,7 +291,7 @@ def _scan(recs):
             if not turns:
                 turns.append({"me": "", "items": []})           # 앞 말이 읽은 범위 밖
             if r.get("isApiErrorMessage"):
-                turns[-1]["items"].append("[오류] " + _text(m.get("content"))[0].strip())
+                turns[-1]["items"].append("[오류] " + ko(_text(m.get("content"))[0].strip()))
                 opened = False
                 continue
             for b in m.get("content") if isinstance(m.get("content"), list) else ():

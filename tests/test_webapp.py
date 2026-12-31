@@ -346,7 +346,7 @@ def test_pair_gives_svg_without_secrets(app, monkeypatch, caplog):
     code, h, raw = app.call("POST", "/api/web/pair", {"name": "거실", "ssid": "Home-5G", "pw": PW})
     assert code == 200
     d = json.loads(raw)
-    assert set(d) == {"svg", "expires_s", "name"}
+    assert set(d) == {"svg", "expires_s", "name", "ssid"}
     assert d["svg"].startswith("<svg") and "</svg>" in d["svg"] and d["expires_s"] == 60 and d["name"] == "거실"
     assert got["qr"] == ("hermes-pc", "192.0.2.10", 47620, got["token"], "f" * 43, "Home-5G", PW)
     for secret in (PW, got["token"]):
@@ -370,6 +370,8 @@ def test_pair_default_ssid(app, monkeypatch):
 
 def test_pair_duplicate_409(app):
     assert app.call("POST", "/api/web/pair", {"name": "책상", "ssid": "Home-5G", "pw": ""})[0] == 200
+    assert app.call("POST", "/api/web/pair", {"name": "책상", "ssid": "Home-5G", "pw": ""})[0] == 200   # 아직 못 붙음 = QR 다시 (1.6.12)
+    pair.confirm(app.gdir, "책상")
     code, d = app.jcall("POST", "/api/web/pair", {"name": "책상", "ssid": "Home-5G", "pw": ""})
     assert code == 409 and "책상" in d["error"]
     assert app.jcall("POST", "/api/web/pair", {"name": " ", "ssid": "Home-5G", "pw": ""})[0] == 409

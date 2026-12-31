@@ -185,7 +185,7 @@ def test_add_same_name_after_deadline(tmp_path):
     g = tmp_path / "g"
     pair.add(g, "폰", wait_s=600, now=1000.0)
     with pytest.raises(ValueError):
-        pair.add(g, "폰", wait_s=600, now=1500.0)                # 아직 기다리는 중
+        pair.add(g, "폰", now=1500.0)                            # USB 굽기 = 기다리는 QR 을 안 밀어냄
     t2 = pair.add(g, "폰", wait_s=600, now=1700.0)               # 마감 지난 것은 지우고 다시 짝
     [d] = raw_devs(g)
     assert d["sha256"] == hashlib.sha256(t2.encode()).hexdigest() and d["until"] == 2300.0

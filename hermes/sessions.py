@@ -62,7 +62,8 @@ def _thread(f):
 
 
 class Brain:
-    def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None, titles=None, apps=None):
+    def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None, titles=None, apps=None,
+                 outbox_file=None):
         self.agents = {a.key: a for a in agents}
         self.cfg, self.clock, self.permits, self.titles, self.apps = cfg, clock, permits, titles, apps
         self.spawn = spawn or _thread                  # 상태 확인을 띄우는 법 (시험은 그 자리에서 부름)
@@ -78,7 +79,7 @@ class Brain:
         self._last_st = {}                             # 세션 id → 지난 목록의 상태 (종 울림 판단)
         self.rang = None                               # 마지막 울림 {"at", "id", "title", "text"}
         self.on_ring = None                            # 울릴 때 부름 (줄) → 폰 알림
-        self.outbox = Outbox(clock)                    # 보낸 말 · 수신 확인 · cid (1.5.0)
+        self.outbox = Outbox(clock, outbox_file)                    # 보낸 말 · 수신 확인 · cid (1.5.0)
         self.msgs = None                               # 받은 말 · 답장 준비 (1.6.0, msgs.Msgs)
         for a in agents:
             self._hook_msg(a)
@@ -88,7 +89,7 @@ class Brain:
             a.on_turn_end = lambda local, k=a.key, p=self.permits: p.cancel("%s:%s" % (k, local))
 
     def _hook_msg(self, a):
-        cb = lambda local, mid, st, via=None, k=a.key: self.outbox.mark("%s:%s" % (k, local), mid, st, via)
+        cb = lambda local, mid, st, via=None, why=None, k=a.key: self.outbox.mark("%s:%s" % (k, local), mid, st, via, why)
         if hasattr(a, "on_msg"):
             if a.on_msg is None:
                 a.on_msg = cb
@@ -380,6 +381,9 @@ class Brain:
         m = self.outbox.get(sid, mid) if a else None
         if not m:
             return 404, {"ok": False, "error": "없는 말이에요"}
+        if m["st"] == "fail":                            # 못 넣은 말 = 목록에서 치우기 (1.6.12)
+            self.outbox.mark(sid, mid, "drop")
+            return 200, {"ok": True, "error": None}
         if m["st"] != "queued":
             return 409, {"ok": False, "error": SENT_IN}
         runner = getattr(a, "runner", None)
@@ -397,7 +401,14 @@ class Brain:
         with self._lk:
             if now - self._new_t < 10:
                 return "새 세션은 10 초에 하나만 열어요"
-            self._new_t = now
+            prev, self._new_t = self._new_t, now
+        err = self._new(text, key)
+        if err:                                          # 못 열었으면 바로 다시 해 볼 수 있게 (1.6.12)
+            with self._lk:
+                self._new_t = prev
+        return err
+
+    def _new(self, text, key):
         if key is not None:                              # 골라서 보낸 계정 = 그 계정만 (다른 계정으로 몰래 안 엶)
             if key in self.agents and self._on(key) and self.status(key)[0] == "ready":
                 return self.agents[key].tell(None, text)[1]
@@ -407,7 +418,7 @@ class Brain:
             if k in self.agents and self._on(k) and self.status(k)[0] == "ready":
                 _, err = self.agents[k].tell(None, text)
                 return err
-        return "쓸 수 있는 AI 가 없어요 (PC 에서 hermes doctor)"
+        return "쓸 수 있는 AI 가 없어요 · PC 웹앱 「판 · 확인」 을 봐 주세요"
 
     def stop(self, sid):
         a, local = self._split(sid)
