@@ -84,7 +84,14 @@ body.dim #below { opacity: .2 }
 .ban .k { font-size: 16px; font-weight: 700; opacity: .75 } .ban .t { font-size: 24px; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .ban .h { font-size: 15px; margin-top: 4px; opacity: .7 }
 .ban.question { background: #ff8297 } .ban.stalled { background: #ffbb66 } .ban.done { background: #e4e4e2 } .ban.working { background: #9cc0ff }
-.toast { position: absolute; left: 24px; right: 24px; bottom: 54px; background: #f4f4f2; color: #000; font-size: 20px; font-weight: 700; border-radius: 12px; padding: 12px; text-align: center; z-index: 3 }
+/* 1.6.10 잠깐 뜨는 알림 = 위쪽 진한 띠 (밝은 화면에서도 같은 색): 상태줄 22 아래 10 */
+.toast { position: absolute; left: 8px; right: 8px; top: 32px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid #3a3a3c; border-radius: 16px; background: #1c1c1e; color: #fff; z-index: 3 }
+.toast .ti { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #30d158; color: #fff; font-size: 20px; font-weight: 700; line-height: 30px; text-align: center } .toast .ti.bad { background: #ff453a }
+.toast .tw { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere }
+.toast .tt { font-size: 21px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.toast.one .tt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical }
+.toast .ts { margin-top: 2px; font-size: 17px; line-height: 1.3; color: #c7c7cc; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.toast .tc { margin-top: 2px; font-size: 13px; color: #8e8e93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .ctx { padding: 4px 18px 10px; border-bottom: 1px solid #1c1c1f }
 .ctx .hd { font-size: 16px; font-weight: 700; color: #8f8f94; letter-spacing: .2px }
 .ctx .qq { font-size: 22px; line-height: 1.35; color: #f2f2f4; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; word-break: keep-all; overflow-wrap: anywhere }
@@ -380,7 +387,7 @@ body.dim #below { opacity: .2 }
 #scr.light .vc .sub, #scr.light .mempty span, #scr.light .sh .mtime, #scr.light .uv2 .stale { color: #8e8e93 }
 #scr.light .mv .s, #scr.light .tr, #scr.light .cinfo, #scr.light .uv2 .ring .rr { color: #3a3a3c } #scr.light .mv .lv, #scr.light .sh .mbar { background: #e5e5ea }
 #scr.light .uv2 .ring { background: #fff } #scr.light .uv2 .ring svg circle:first-child { stroke: #e5e5ea }
-#scr.light .toast, #scr.light .undo { background: #1c1c1e; color: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.25) } #scr.light .undo .uh { color: #aeaeb2 }
+#scr.light .undo { background: #1c1c1e; color: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.25) } #scr.light .undo .uh { color: #aeaeb2 }
 #scr.light .galgrid .gc { background: #e5e5ea } #scr.light .galgrid .gc.sel::after { border-color: #1c1c1e }
 #scr.light .camshot .qrbox { background: #fff; color: #000 }
 #scr { --me: #0a84ff; --bub: #262628; --bubtx: #f2f2f4; --cell2: #1c1c1e; --inbub: rgba(255,255,255,.07) }
@@ -775,7 +782,8 @@ html #scr.hvnone[data-app="vm"] .recb .rb i { width: 104px; height: 104px }
 html #scr.hvnone[data-app="vm"] .recb .rl { font-size: 20px; font-weight: 700 }
 #scrwrap > .hvghost { pointer-events: none; z-index: 5 }
 #scr, #scrwrap > .hvghost { will-change: transform, translate }
-#scr .lock .hvlock { position: absolute; left: 50%; top: 322px; transform: translateX(-50%); padding: 7px 16px; border-radius: 20px; background: #30c75e; font-size: 17px; font-weight: 700; color: #fff; white-space: nowrap; box-shadow: 0 4px 14px rgba(48,199,94,.35) }
+#scr .lock .hvlock { position: absolute; left: 14px; right: 14px; top: 318px; padding: 13px 16px; border-radius: 20px; background: #30c75e; font-weight: 700; color: #fff; text-align: center }   /* 1.6.10 큰 초록 칸 두 줄 */
+#scr .lock .hvlock .ln { font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } #scr .lock .hvlock .lc { margin-top: 2px; font-size: 17px }
 #scr .mu.v2.hvempty .muav { display: block; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: 150px; height: 150px }
 #scr .mu .mufeed .md.hvtyping { display: flex; gap: 6px; align-items: center; padding: 15px 16px }
 #scr .mu .mufeed .md.hvtyping i { width: 9px; height: 9px; border-radius: 50%; background: var(--tx3); animation: hvdot 1.2s ease-in-out infinite }
@@ -897,7 +905,7 @@ body.locked > :not(#locked) { display: none !important }
 #scr .mu .hvopt.again.sel { box-shadow: inset 0 0 0 2.5px var(--blue) }
 #scr .mu .hvopt.go span { font-weight: 800 }
 #scr .lock .lhint.sm { bottom: 62px; font-size: 14px }
-#scr .toast { pointer-events: none }                 /* 알림 글이 아래 선택지를 덮어도 손가락은 지나감 (짧게 누른 뒤 바로 길게) */
+#scr .toast { pointer-events: none }                 /* 알림 띠가 덮은 곳도 손가락은 지나감 */
 /* 1.6 텔레 · 메일 · 보낼 준비 · 넘기기 · 연결 */
 .xops .op.xr { display: block; position: relative; overflow: hidden }
 .xops .op.xr .xa { display: flex; align-items: center; gap: 8px }

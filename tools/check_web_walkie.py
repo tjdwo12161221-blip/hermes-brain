@@ -7,7 +7,7 @@ tools/check_web_device.py 의 가짜 뇌 (47660~47669) 위에 새 상태 (outbox
 보는 것: 2 수신 확인 (sent → got = 진동 got · 내 말 ✓) · 3 보낼 말 줄 → 목록 → 길게 = POST /api/outbox/cancel · 4 일하는 중 L1 →
 「대기열에 / 멈추고 먼저」 → POST /api/cut · 5 채널 진동 (ch 3 = ch3 두 번) · 11 위험 허락 (빨간 카드 · 짧게 · 0.9 초 = 안 보냄,
 1.7 초 = 보냄 · 옆 칸 허용 = 막힘) · 9 질문 둘 → 고른 답 → 고치기 → 길게 = answers 한 번 · 10 다시 쉽게 = {again: true} ·
-6 10 분 지난 물음 = 다시 진동 한 번 · 7 꺼진 화면 화면 키 = pocket (n 번) · 0 = pocket0, 화면 안 켬 · 길게 = 켬 ·
+6 10 분 지난 물음 = 다시 진동 한 번 · 7 꺼진 화면 화면 키 길게 = pocket (n 번) · 0 = pocket0, 화면 안 켬 · 짧게 = 켬 (1.6.10) ·
 8 손가락 누르고 있기 (짧게 = 안 보냄) · 12 연결 끊김 → 못 보낸 말 → 다시 붙으면 같은 cid 로 한 번. CSP 위반 · 페이지 오류 0.
 """
 import argparse
@@ -190,10 +190,10 @@ def check_walkie(pg, fx, run, shot):
     run.need(n == 1, "6 다시 진동은 한 번 (%d)" % n)
     run.need(pg.evaluate("HAPLOG.filter(h => h.why === 'remind')[0].name") == "ch3", "6 다시 진동 = 그 세션 채널")
 
-    # 7 주머니 확인: 화면 끔 → 화면 키 짧게 = pocket 1 번 (화면 안 켬) · 물음 없음 = pocket0 · 길게 = 켬
+    # 7 주머니 확인: 화면 끔 → 화면 키 1 초 = pocket 1 번 (화면 안 켬) · 물음 없음 = pocket0 · 짧게 = 켬 (1.6.10)
     run.key("Escape", 300)
     run.need(pg.evaluate("sleeping"), "7 화면 꺼짐")
-    run.key("Escape", 300)
+    run.hold("Escape", 1200)
     last = pg.evaluate("HAPLOG[HAPLOG.length - 1]")
     run.need(last["name"] == "pocket" and last["rep"] == 1 and pg.evaluate("sleeping"), "7 pocket × 1 · 화면 그대로 %r" % last)
     s = sess(fx, B)
@@ -203,17 +203,17 @@ def check_walkie(pg, fx, run, shot):
     pg.wait_for_timeout(2600)                          # 끝남 알림이 화면을 켬 → 다시 끔
     if not pg.evaluate("sleeping"):
         run.key("Escape", 300)
-    run.key("Escape", 300)
+    run.hold("Escape", 1200)
     last = pg.evaluate("HAPLOG[HAPLOG.length - 1]")
     run.need(last["name"] == "pocket0" and pg.evaluate("sleeping"), "7 pocket0 · 화면 그대로 %r" % last)
     shot("w6_lock")
     r = pg.locator("#kEsc").bounding_box()
     pg.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
     pg.mouse.down()
-    pg.wait_for_timeout(1250)
+    pg.wait_for_timeout(80)
     pg.mouse.up()
     pg.wait_for_timeout(300)
-    run.need(not pg.evaluate("sleeping"), "7 화면 키 길게 = 켬")
+    run.need(not pg.evaluate("sleeping"), "7 화면 키 짧게 = 켬")
 
     # 8 손가락: 다음 후보 줄 짧게 누름 = 안 보냄 · 누르고 있기 = 보냄 (/api/tell)
     nx = fx["next"]["req"]

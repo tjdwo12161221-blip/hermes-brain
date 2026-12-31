@@ -146,7 +146,7 @@ def serve(fx, web_dir):
                 return self._api("POST")
             self._json(404, {})
 
-    for port in PORTS:
+    for port in (*PORTS, 0):                             # 0 = 빈 번호 (WSL 거울 네트워크가 부팅 때 4096 개를 통째로 잡으면 정한 번호가 다 막힘)
         try:
             srv = type("Srv", (ThreadingHTTPServer,), {"allow_reuse_address": False})(("127.0.0.1", port), H)   # 윈도우: 나란히 돌릴 때 같은 포트를 겹쳐 잡지 않게
             break
@@ -156,7 +156,7 @@ def serve(fx, web_dir):
         raise SystemExit("47660~47669 포트가 다 쓰는 중")
     srv.log = log
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, "http://127.0.0.1:%d" % port
+    return srv, "http://127.0.0.1:%d" % srv.server_address[1]
 
 
 class Run:

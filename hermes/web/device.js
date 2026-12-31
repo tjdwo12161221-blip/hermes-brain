@@ -147,8 +147,8 @@ async function camShoot(c) {
   if (c.busy) return;
   const cv = camFrame(c, 1600);
   beep([1800, 1200], 0.03, 0.12); hap("click"); c.flash = Date.now() + 250; draw(); setTimeout(() => { if (cur() === c) draw() }, 300);
-  const ph = await galAdd(cv); if (!ph) { edge(); toast("못 찍었어요"); return }
-  c.shots = (c.shots || 0) + 1; toast("갤러리에 저장 · " + GAL.list.length + "장");
+  const ph = await galAdd(cv); if (!ph) { edge(); toast("못 찍었어요", 2); return }
+  c.shots = (c.shots || 0) + 1; toast("갤러리에 저장 · " + GAL.list.length + "장", 1);
 }
 function photoItems(c) {
   return [{ t: "세션으로 보내기", act: "sess" }, { t: c.armed ? "한 번 더 누르면 지움" : "지우기", act: "del", cls: "sub" + (c.armed ? " warn" : "") }];
@@ -689,7 +689,7 @@ function layout() {
 const ST = { question: "질문 대기", stalled: "멈춤", working: "작업 중", done: "다 됨" };
 let data = null, prev = null, lastInput = Date.now(), lastChange = Date.now();
 let stack = [{ v: "home", sel: 0 }];
-let banner = null, bannerT = null, toastT = null, sleeping = false, sleepAt = 0;
+let banner = null, bannerT = null, toastT = null, toastK = 0, sleeping = false, sleepAt = 0, offN = 0;   // offN = 화면이 꺼진 횟수 (누른 채 꺼진 키를 가려냄)
 const LOCK_DIM_MS = 60000;
 const QS = new URLSearchParams(location.search);
 const devStat = { battery: DEMO ? +(QS.get("bat") || 76) : null, charging: DEMO && QS.get("chg") === "1", demoLink: QS.get("link") || "wifi" };
@@ -1164,7 +1164,7 @@ function draw() {
     hint(...panelDraw(c, view, scr));
   } else if (c.v === "help") {
     const hp = el("div", "help");
-    [["위 · 아래", "선택지 · 답 속 파일 고르기 · 지난 대화 올려 보기"], ["가운데", "고른 것 보내기 · 파일 열기 · 긴 답 펼치기 · 글 입력칸"], ["파일 뷰어", "좌우 = 쪽 · 위아래 = 이동 · 가운데 = 2 배 · 화면 키 = 닫기"], ["가운데 길게", "일하는 세션 멈추기"], ["왼 · 오", "칸 넘기기 (세션 칸끼리 · 앱 칸끼리)"], ["화면 (위 키)", "화면 끄기 · 켜기"], ["전환 (아래 키)", "세션 칸 ↔ 앱 칸 (녹음 · 게임 · 카메라 · 갤러리 · 설정) · 보내기 취소"], ["L1 · 키보드 L", "누른 채 말하기: 세션 칸 = 그 세션에 · 녹음 카드 = 말한 세션으로 · 사진 = 메모 · 짧게 = 글 입력칸"], ["키보드", "↑ ↓ ← → · Enter · Esc = 화면 · Tab = 전환 · H = 길게"], ["불빛", "1 · 2 · 3 = 앞 세션 칸 셋"]]
+    [["위 · 아래", "선택지 · 답 속 파일 고르기 · 지난 대화 올려 보기"], ["가운데", "고른 것 보내기 · 파일 열기 · 긴 답 펼치기 · 글 입력칸"], ["파일 뷰어", "좌우 = 쪽 · 위아래 = 이동 · 가운데 = 2 배 · 화면 키 = 닫기"], ["가운데 길게", "일하는 세션 멈추기"], ["왼 · 오", "칸 넘기기 (세션 칸끼리 · 앱 칸끼리)"], ["화면 (위 키)", "끄기 · 꺼진 때 짧게 = 켜기, 길게 = 답 기다리는 수만큼 진동 (다른 키는 안 먹음)"], ["전환 (아래 키)", "세션 칸 ↔ 앱 칸 (녹음 · 게임 · 카메라 · 갤러리 · 설정) · 보내기 취소"], ["L1 · 키보드 L", "누른 채 말하기: 세션 칸 = 그 세션에 · 녹음 카드 = 말한 세션으로 · 사진 = 메모 · 짧게 = 글 입력칸"], ["키보드", "↑ ↓ ← → · Enter · Esc = 화면 · Tab = 전환 · H = 길게"], ["불빛", "1 · 2 · 3 = 앞 세션 칸 셋"]]
       .forEach(([k, v]) => { const r = el("div", "hr"); r.appendChild(el("b", null, k)); r.appendChild(el("span", null, v)); hp.appendChild(r) });
     view.appendChild(hp); hint(["아무 키", "닫기"]);
   } else if (c.v === "lst") {
@@ -1353,14 +1353,14 @@ function draw() {
     scr.appendChild(u);
   }
   if (banner) { const b = el("div", "ban " + banner.state); b.appendChild(el("div", "k", ST[banner.state])); b.appendChild(el("div", "t", banner.title)); b.appendChild(el("div", "h", "가운데 = 열기 · Esc = 닫기")); scr.appendChild(b) }
-  if (toastT && !pendingSend) scr.appendChild(el("div", "toast", toastT));
+  if (toastT && !pendingSend) scr.appendChild(toastEl());
   BOARD.shown = boardOn();
   if (BOARD.shown) scr.appendChild(boardEl());
   else if (sleeping) {
     const lk = el("div", "lock" + (Date.now() - sleepAt >= LOCK_DIM_MS ? " dim" : ""));
     lk.appendChild(el("div", "ldate", (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + "일월화수목금토"[d.getDay()] + "요일"));
     lk.appendChild(el("div", "lclock", String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")));
-    if (typeof hvLockLine === "function" && hvLockLine()) lk.appendChild(el("div", "hvlock", hvLockLine())); if (devStat.battery != null) { const bt = el("div", "hvbat"), ic = el("i"); ic.appendChild(el("u")); ic.firstChild.style.width = Math.max(8, devStat.battery) + "%"; bt.appendChild(document.createTextNode(devStat.battery + "%")); bt.appendChild(ic); lk.appendChild(bt) } lk.appendChild(el("div", "lhint", "화면 키 길게 · 아무 키 = 열기")); lk.appendChild(el("div", "lhint sm", "화면 키 짧게 = 답 기다리는 수만큼 진동")); lk.appendChild(el("div", "lbar")); scr.appendChild(lk);
+    const news = hvLockNews(); if (news.length) { const nb = el("div", "hvlock"); nb.appendChild(el("div", "ln", news.join(" · "))); nb.appendChild(el("div", "lc", "새 답 " + news.length)); lk.appendChild(nb) } if (devStat.battery != null) { const bt = el("div", "hvbat"), ic = el("i"); ic.appendChild(el("u")); ic.firstChild.style.width = Math.max(8, devStat.battery) + "%"; bt.appendChild(document.createTextNode(devStat.battery + "%")); bt.appendChild(ic); lk.appendChild(bt) } lk.appendChild(el("div", "lhint", "화면 키 = 열기")); lk.appendChild(el("div", "lhint sm", "화면 키 길게 = 답 기다리는 수만큼 진동")); lk.appendChild(el("div", "lbar")); scr.appendChild(lk);
   }
   leds();
 }
@@ -1806,7 +1806,15 @@ function togglePin(s) {
   setSetting("pins", p.slice(0, 5)); beep([on ? 880 : 523], 0.05, 0.12); hap("tick");
   toast(!on ? "고정 풀었어요" : drop.length ? "5개까지 · 「" + drop[0].slice(0, 8) + "」 고정 풀림" : "고정 · 맨 위에 둠");
 }
-function padSide(d) { const c = cur(); if (c.v === "pt" && !game) { if (input()) return; ptKey(c, d > 0 ? "next" : "prev"); return } if (c.v === "lst" && c.k === "phr" && !game) { if (input()) return; if (d < 0) esc(); else phrDel(c); return } if (c.v === "pdf" && !game) { if (input()) return; pdfMove(c, d, 0); return } if (c.v === "cam" && !game) { if (input()) return; camSide(c, d); return } if (c.v === "photo" && !game) { if (input()) return; photoStep(c, d); return } if (c.v === "gal" && !game) { if (input()) return; roll(d); return } if (c.v === "music" && !game) { if (input()) return; musPad(d); return } if (stack.length > 1 && !game) { if (input()) return; if (d < 0) esc(); else edge(); return } side(d) }
+function padSide(d) { const c = cur(); if (c.v === "pt" && !game) { if (input()) return; ptKey(c, d > 0 ? "next" : "prev"); return } if (c.v === "lst" && c.k === "phr" && !game) { if (input()) return; if (d < 0) esc(); else phrDel(c); return } if (c.v === "pdf" && !game) { if (input()) return; pdfMove(c, d, 0); return } if (c.v === "cam" && !game) { if (input()) return; camSide(c, d); return } if (c.v === "photo" && !game) { if (input()) return; photoStep(c, d); return } if (c.v === "gal" && !game) { if (input()) return; galMove(c, d); return } if (c.v === "music" && !game) { if (input()) return; musPad(d); return } if (stack.length > 1 && !game) { if (input()) return; if (d < 0) esc(); else edge(); return } side(d) }
+// 갤러리 (세 칸): 좌우 = 한 장씩 · 위아래 = 윗줄 · 아랫줄 (그 칸이 없으면 마지막 사진, 맨 위 · 맨 아래 줄에서 더 = 톡)
+const GCOLS = 3;
+function galMove(c, d, row) {
+  const n = GAL.list.length, s = c.sel || 0; let s2 = s + d * (row ? GCOLS : 1);
+  if (row) { const last = Math.floor((n - 1) / GCOLS) * GCOLS + s % GCOLS; if (s2 < 0) s2 = s % GCOLS; if (s2 > n - 1) s2 = Math.min(last, n - 1) }
+  if (!n || s2 === s || s2 < 0 || s2 > n - 1) { edge(); return }
+  c.sel = s2; c.armed = false; const r = inRoll; inRoll = true; try { tick() } finally { inRoll = r } draw();
+}
 function photoStep(c, d) {
   if (c.menu || c.sending) { edge(); return }
   const i = GAL.list.findIndex(x => x.id === c.id), j = i + d;
@@ -1822,7 +1830,19 @@ function gameSpeed() {
   if (g.emu && EMU && !g.status) try { EMU.setFastForwardMultiplier(g.speed) } catch (e) {}
   g.flash = { t: g.speed > 1 ? "빨리 감기 ×" + g.speed : "보통 속도", until: Date.now() + 1200 }; beep([g.speed > 1 ? 1320 : 880], 0.03, 0.06); hap("tick");
 }
-function toast(t) { toastT = t; draw(); clearTimeout(toast.t); toast.t = setTimeout(() => { toastT = null; draw() }, 1500) }
+// 잠깐 뜨는 알림 (1.6.10 위쪽 진한 띠): kind 0 보통 · 1 됨 ✓ · 2 못 함 !. 새 알림마다 표시를 새로 정해 앞 표시가 안 남음
+function toast(t, kind = 0, ms = 1500) { toastT = t; toastK = kind; draw(); clearTimeout(toast.t); toast.t = setTimeout(() => { toastT = null; toastK = 0; draw() }, ms) }
+// 첫 「 · 」 앞 = 제목 · 뒤 = 까닭. 앞이 한 글자 (UTF-8 6 바이트 미만, 「폰 · PC 에서 …」) 면 나열이라 안 나눔. 못 함 알림만 맨 끝 (…) = 점검 글
+function toastEl() {
+  let t = toastT, s = "", code = "";
+  const at = t.indexOf(" · ");
+  if (at >= 0 && new TextEncoder().encode(t.slice(0, at)).length >= 6) { s = t.slice(at + 3); t = t.slice(0, at) }
+  const m = toastK === 2 && /^(.+) \(([^(]+)\)$/.exec(s); if (m) { s = m[1]; code = m[2] }
+  const b = el("div", "toast" + (s ? "" : " one")), w = el("div", "tw");
+  if (toastK) b.appendChild(el("div", "ti" + (toastK === 2 ? " bad" : ""), toastK === 2 ? "!" : "✓"));
+  w.appendChild(el("div", "tt", t)); if (s) w.appendChild(el("div", "ts", s)); if (code) w.appendChild(el("div", "tc", code));
+  b.appendChild(w); return b;
+}
 function leds() {
   const A = data ? data.sessions : [], has = st => A.some(s => s.state === st);
   const set = (i, cls) => { const h = $("h" + i); if (h) h.className = "abs hole led" + (cls ? " " + cls : "") };
@@ -1997,18 +2017,18 @@ function remindTick() {
   });
   [...REMIND.keys()].forEach(k => { if (!open.has(k)) REMIND.delete(k) });
 }
-// 7 주머니 확인: 꺼진 화면에서 화면 키 짧게 = 화면 안 켜고 진동 횟수 = 답 기다리는 수
+// 7 주머니 확인: 꺼진 화면에서 화면 키 1 초 = 화면 안 켜고 진동 횟수 = 답 기다리는 수 (1.6.10, 그 전 = 짧게)
 function pocket() { const n = queue().length; if (n) hap("pocket", n, "pocket"); else hap("pocket0", 1, "pocket") }
 // 8 길게 눌러 확정: 보내는 줄에서 가운데 (또는 손가락) 를 누르고 있으면 막대가 차고 다 차면 보냄. 일찍 떼면 안 보냄
 const HC = { on: null }, HC_MS = 700, HC_RED_MS = 1500;
 function hcStart(touch) {
   if (!MUSE.here() && !HC.on) return xhStart(touch);                  // 1.6 넘기기 · 보낼 준비 화면
-  if (sleeping || game || HC.on || !MUSE.here()) return false;
+  if (sleeping || BOARD.shown || game || HC.on || !MUSE.here()) return false;
   const t = MUSE.target(); if (!t) return false;
-  const ms = t.red ? HC_RED_MS : HC_MS;
+  const ms = t.red ? HC_RED_MS : HC_MS; lastInput = Date.now();          // 막대가 차는 동안 충전 상태판이 위를 안 덮게
   HC.on = { sid: t.s.id, rid: t.s.req.id, i: t.i, act: t.it.act, t0: Date.now(), ms, red: t.red, tm: setTimeout(hcDone, ms) };
   if (touch) { const up = () => { removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); hcEnd() }; addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true) }
-  toastT = null; hap("tick"); draw(); return true;
+  toastT = null; toastK = 0; hap("tick"); draw(); return true;
 }
 function hcEnd() {
   const h = HC.on; if (!h) return xhEnd();
@@ -2031,6 +2051,14 @@ function alertFor(s) {
   else { beep(s.state === "stalled" ? [330, 262, 330] : [660, 880, 660], 0.2, 0.22); if (s.state === "stalled") hap("triple", 1, "alert"); else chHap(s, "ask", "alert") }
   wakeScreen(); draw();
 }
+// 화면 끄기. 막대가 차던 중이면 안 보냄
+function sleepNow() {
+  if (HC.on || XH.on) hcEnd();
+  sleeping = true; offN++; sleepAt = Date.now(); draw(); clearTimeout(sleepNow.t); sleepNow.t = setTimeout(draw, LOCK_DIM_MS + 50);
+}
+// 1.6.10 꺼진 화면 = 화면 키만. 키마다 누를 때 keyAt() 을 적어 두고 길게 · 반복 · 뗌은 keyLive() 일 때만 씀 → 꺼진 채 누른 키 (−1) · 누른 채 꺼진 키는 끝까지 버림
+function keyAt() { return sleeping ? -1 : offN }
+function keyLive(at) { return !sleeping && at === offN }
 function input() { lastInput = Date.now(); document.body.classList.remove("dim"); if (BOARD.shown) { BOARD.manual = false; BOARD.shown = false; sleeping = false; draw(); return true } if (sleeping) { sleeping = false; draw(); return true } return false }
 function roll(d) { inRoll = true; try { roll0(d) } finally { inRoll = false } }
 function roll0(d) {
@@ -2055,8 +2083,9 @@ function roll0(d) {
     if (s2 < 0) { c.menu = false; c.armed = false; tick(); draw(); return }
     if (s2 >= n) { edge(); return } c.sel = s2; c.armed = false; tick(); draw(); return;
   }
-  if (c.v === "gal" || c.v === "gsend" || c.v === "gmulti") {
-    const n = c.v === "gal" ? GAL.list.length : c.v === "gsend" ? sessItems().length : multiItems(c).length, s2 = Math.max(0, Math.min(n - 1, (c.sel || 0) + d));
+  if (c.v === "gal") { galMove(c, d, true); return }
+  if (c.v === "gsend" || c.v === "gmulti") {
+    const n = c.v === "gsend" ? sessItems().length : multiItems(c).length, s2 = Math.max(0, Math.min(n - 1, (c.sel || 0) + d));
     if (!n || s2 === c.sel) { edge(); return } c.sel = s2; c.armed = false; tick(); draw(); return;
   }
   if (c.v === "usage") { edge(); return }
@@ -2124,8 +2153,8 @@ function side(d) {
 const l1 = { down: false };
 function l1Down() {
   if (game) { $("kL1").dataset.down = "1"; leds(); gameSpeed(); return }
-  if (l1.down) return; l1.down = true; l1.t = Date.now(); $("kL1").dataset.down = "1"; leds();
-  if (!sleeping) hap("tick"); if (MUSE.talk(true)) return;
+  if (l1.down || sleeping) return; l1.down = true; l1.t = Date.now(); $("kL1").dataset.down = "1"; leds();
+  hap("tick"); if (MUSE.talk(true)) return;
   recStart();
 }
 function l1Up() {
@@ -2215,7 +2244,7 @@ function click() {
   }
 }
 function hold() {
-  if (!sleeping && MUSE.here() && MUSE.hold()) return;
+  if (!sleeping && !BOARD.shown && MUSE.here() && MUSE.hold()) return;   // 켜진 상태판 = 닫기만
   if (input()) return;
   const c = cur();
   if (msgHere()) { msgHold(); return }
@@ -2283,37 +2312,39 @@ function esc() {
   if (c.v === "cam" && c.qr) { c.qrLast = c.qr.text; c.qr = null; draw(); qrLoop(c); return }
   if (c.v === "rec") recLeave();
   if (stack.length > 1) { stack.pop(); draw(); return }
-  sleeping = true; sleepAt = Date.now(); draw(); clearTimeout(esc.dimT); esc.dimT = setTimeout(draw, LOCK_DIM_MS + 50);
+  sleepNow();
 }
 (function padInput() {
   const p = $("pad"), LOCAL = { R: "U", D: "R", L: "D", U: "L" };
-  let dir = null, t1 = null, t2 = null, rep = null, held = false, hc = false;
+  let dir = null, t1 = null, t2 = null, rep = null, held = false, hc = false, at = -1;
   p.addEventListener("contextmenu", e => e.preventDefault());
   const clear = () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(rep); t1 = t2 = rep = null };
   p.addEventListener("pointerdown", e => {
     e.preventDefault(); if (dir) return; try { p.setPointerCapture(e.pointerId) } catch (x) {}
     const r = p.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
     dir = Math.hypot(dx, dy) < Math.max(r.width / 2 * 0.4, 22) ? "C" : Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "R" : "L") : (dy > 0 ? "D" : "U");
-    p.dataset.dir = dir === "C" || !(game || land) ? dir : LOCAL[dir]; held = false; const woke = sleeping;
+    p.dataset.dir = dir === "C" || !(game || land) ? dir : LOCAL[dir]; held = false; at = keyAt();
+    if (sleeping && !game) return;                                  // 꺼진 화면 = 화면 키만
     beep([1600], 0.008, 0.04);
     if (game) { if (dir === "C") { game.exitAt = Date.now() + GAME_MENU_MS; t2 = setTimeout(() => { held = true; if (game) gameMenu() }, GAME_MENU_MS) } else gpad(dir, true); return }
-    if (dir === "C") { if (!woke && hcStart()) { hc = true; return } t1 = setTimeout(() => { held = true; hold() }, 600); return }   // 1.5 보내는 줄 = 길게 눌러 확정
+    if (BOARD.shown) { at = -1; input(); return }                   // 켜진 상태판 = 이 누름은 닫기만
+    if (dir === "C") { if (hcStart()) { hc = true; return } t1 = setTimeout(() => { if (!keyLive(at)) return; held = true; hold() }, 600); return }   // 1.5 보내는 줄 = 길게 눌러 확정
     if (dir === "L" || dir === "R") { padSide(dir === "R" ? 1 : -1); return }
     const d = dir === "D" ? 1 : -1; roll(d);
-    if (!woke) rep = setTimeout(function again() { if (!dir) return; roll(d); rep = setTimeout(again, S.repeatMs || 130) }, 400);
+    rep = setTimeout(function again() { if (!dir || !keyLive(at)) return; roll(d); rep = setTimeout(again, S.repeatMs || 130) }, 400);
   });
   const end = e => {
     if (!dir) return; const was = dir, cut = e && e.type === "pointercancel"; dir = null; delete p.dataset.dir; clear();
     if (game) { if (was === "C") { if (cut && game.exitAt && !held) game.flash = { t: "누름이 끊겼어요 (브라우저)", until: Date.now() + 2000 }; game.exitAt = 0; if (game.menu && !held && !cut) menuAct(game) } else gpad(was, false); return }
     if (hc) { hc = false; hcEnd(); return }
-    if (was === "C" && !held && !cut) click();
+    if (was === "C" && !held && !cut && keyLive(at)) click();
   };
   p.addEventListener("pointerup", end); p.addEventListener("pointercancel", end);
-  p.addEventListener("wheel", e => { e.preventDefault(); if (game || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; roll(e.deltaY > 0 ? 1 : -1) }, { passive: false });
+  p.addEventListener("wheel", e => { e.preventDefault(); if (game || sleeping || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; roll(e.deltaY > 0 ? 1 : -1) }, { passive: false });
 })();
 ["l1a", "l1b"].forEach(id => {
   const h = $(id);
-  h.addEventListener("pointerdown", e => { e.preventDefault(); try { h.setPointerCapture(e.pointerId) } catch (x) {} beep([1500], 0.012, 0.06); l1Down() });
+  h.addEventListener("pointerdown", e => { e.preventDefault(); try { h.setPointerCapture(e.pointerId) } catch (x) {} if (sleeping && !game) return; beep([1500], 0.012, 0.06); l1Down() });
   h.addEventListener("pointerup", l1Up); h.addEventListener("pointercancel", l1Up);
 });
 const GKEY = { ArrowUp: "U", ArrowDown: "D", ArrowLeft: "L", ArrowRight: "R", x: "A", X: "A", z: "B", Z: "B", Enter: "START", Shift: "SELECT" };
@@ -2321,22 +2352,26 @@ addEventListener("keydown", e => {
   if (game) { if ((e.key === "l" || e.key === "L") && !e.repeat) { gameSpeed(); return } const b = GKEY[e.key]; if (b) { e.preventDefault(); if (!e.repeat) gpad(b, true) } else if (e.key === "Escape" && !e.repeat) { if (!game.menu) gameMenu(); else if (!game.menu.busy) menuClose(game) } return }
   if (e.key === "l" || e.key === "L") { if (!e.repeat) l1Down(); return }
   if (e.repeat) return;
-  if (e.key === "ArrowDown") roll(1); else if (e.key === "ArrowUp") roll(-1); else if (e.key === "ArrowRight") padSide(1); else if (e.key === "ArrowLeft") padSide(-1); else if (e.key === "Enter") { if (!hcStart()) click() } else if (e.key === "Escape") { if (sleeping && !BOARD.shown && !game) pocket(); else hvScreen() } else if (e.key === "Tab") { e.preventDefault(); hvLayer() } else if (e.key === "h") hold(); else if (e.key === "Home") { input(); goHome() }
+  if (e.key === "Escape") { scrKey.down(); return }
+  if (sleeping) { if (e.key === "Tab") e.preventDefault(); return }   // 꺼진 화면 = 화면 키 (Esc) 만
+  if (e.key === "ArrowDown") roll(1); else if (e.key === "ArrowUp") roll(-1); else if (e.key === "ArrowRight") padSide(1); else if (e.key === "ArrowLeft") padSide(-1); else if (e.key === "Enter") { if (!hcStart()) click() } else if (e.key === "Tab") { e.preventDefault(); hvLayer() } else if (e.key === "h") hold(); else if (e.key === "Home") { if (!input()) goHome() }
 });
-addEventListener("keyup", e => { if (game) { const b = GKEY[e.key]; if (b) gpad(b, false); return } if (e.key === "l" || e.key === "L") l1Up(); if (e.key === "Enter") hcEnd() });
+addEventListener("keyup", e => { if (game) { const b = GKEY[e.key]; if (b) gpad(b, false); return } if (e.key === "l" || e.key === "L") l1Up(); if (e.key === "Enter") hcEnd(); if (e.key === "Escape") scrKey.up() });
 function keyInput(id, down, up, hd, hu) {
-  const k = $(id), gb = id === "kEsc" ? "A" : "B", gl = id === "kEsc" ? "START" : "SELECT"; let woke = false, g = false, gt = null;
+  const k = $(id), gb = id === "kEsc" ? "A" : "B", gl = id === "kEsc" ? "START" : "SELECT"; let woke = false, g = false, gt = null, at = -1;
   k.addEventListener("contextmenu", e => e.preventDefault());
   k.addEventListener("pointerdown", e => { e.preventDefault(); try { k.setPointerCapture(e.pointerId) } catch (x) {} k.classList.add("down");
     if (game) { g = true; gpad(gb, true); clearTimeout(gt); gt = setTimeout(() => { const G = game; if (!G || ["U", "D", "L", "R"].some(d => G.keys[d])) return; gpad(gb, false); beep([1200, 1500], 0.03, 0.06); hap("tick"); gtap(gl) }, GAME_LONG_MS); return }
-    g = false; beep([1800], 0.012, 0.06); woke = sleeping; if (!woke && hd) hap(hd); down && down() });
-  const u = () => { if (!k.classList.contains("down")) return; k.classList.remove("down"); clearTimeout(gt); if (g) { g = false; gpad(gb, false); return } if (!woke && hu) hap(hu); up && up() };
+    g = false; at = keyAt(); if (sleeping && id !== "kEsc") return;   // 꺼진 화면 = 화면 키만
+    beep([1800], 0.012, 0.06); woke = sleeping || BOARD.shown; if (woke && id !== "kEsc") { at = -1; input(); return }
+    if (!woke && hd) hap(hd); down && down() });
+  const u = () => { if (!k.classList.contains("down")) return; k.classList.remove("down"); clearTimeout(gt); if (g) { g = false; gpad(gb, false); return } if (id !== "kEsc" && !keyLive(at)) return; if (!woke && hu) hap(hu); up && up() };
   k.addEventListener("pointerup", u); k.addEventListener("pointercancel", u);
 }
 ["pad", "kEsc", "kVoice", "l1a", "l1b"].forEach(id => { const n = $(id); if (n) n.addEventListener("touchstart", e => e.preventDefault(), { passive: false }) });
 (function escKey() {
   let t = null, held = false;
-  keyInput("kVoice", () => { held = false; clearTimeout(t); t = setTimeout(() => { held = true; input(); goHome() }, 600) },
+  keyInput("kVoice", () => { held = false; clearTimeout(t); const at = keyAt(); t = setTimeout(() => { held = true; if (keyLive(at)) { input(); goHome() } }, 600) },
                    () => { clearTimeout(t); if (!held) hvLayer() }, "soft");
 })();
 const GAMES = [{ id: "stars", t: "별 받기 (조작 시험)", d: "가로로 돌려서 · 롬은 PC 의 games 폴더" }];
@@ -2899,11 +2934,13 @@ async function recStop() {
   }
   findSessions(text);
 }
-(function goKey() {
-  let t = null, held = false;
-  keyInput("kEsc", () => { held = false; clearTimeout(t); t = setTimeout(() => { held = true; if (sleeping) hvScreen(); else input() }, LAND_MS) },
-                   () => { clearTimeout(t); if (held) return; if (sleeping && !BOARD.shown && !game) pocket(); else hvScreen() }, "click");   // 1.5 꺼진 화면 짧게 = 주머니 확인 (안 켬) · 길게 = 켜기
-})();
+// 화면 키 (위 키 · PC Esc): 짧게 = 끄기 · 켜기 (상태판 · 파일 뷰어 = 닫기) · 꺼진 때 1 초 = 안 켜고 진동만 (1.6.10, 그 전 = 짧게 진동 · 길게 켜기)
+const scrKey = {
+  t: null, on: false, held: false,
+  down() { this.on = true; this.held = false; clearTimeout(this.t); this.t = setTimeout(() => { this.held = true; if (sleeping) pocket() }, LAND_MS) },
+  up() { if (!this.on) return; this.on = false; clearTimeout(this.t); if (!this.held) hvScreen() },
+};
+keyInput("kEsc", () => scrKey.down(), () => scrKey.up(), "click");
 function waitList() {
   const T = k => TABS.findIndex(t => t.k === k), out = [];
   queue().forEach(s => out.push({ key: s.id, tab: T("claude"), t: s.title, go: () => openSession(s.id) }));
@@ -3015,14 +3052,14 @@ function hvHead(scr, view) {
   if (p) hd.appendChild(el("div", "hvpill", p));
   scr.insertBefore(hd, view);
 }
-function hvLockLine() { const p = TABS.filter(t => t.k === "muse").map(t => [t.n, hvUnseen(t.sid)]).filter(x => x[1]); return p.length ? "새 답 · " + p.map(x => x[0] + " " + x[1]).join(" · ") : "" }
+function hvLockNews() { return TABS.filter(t => t.k === "muse" && hvUnseen(t.sid)).map(t => t.n) }   // 잠금 화면 = 새 답 온 세션 이름들
 function hvScreen(off) {
   if (sleeping && !off) {
     if (HV.jump != null && !game) { const i = TABS.findIndex(t => t.k === "muse" && t.sid === HV.jump), h = stack[0]; if (i >= 0) { h.tab = i; h.key = null; h.sel = 0; stack = [h] } }
     HV.jump = null; input(); return;
   }
-  if (sleeping) return;
-  sleeping = true; sleepAt = Date.now(); draw(); clearTimeout(esc.dimT); esc.dimT = setTimeout(draw, LOCK_DIM_MS + 50);
+  if (sleeping || input()) return;                                  // 켜진 상태판 = 닫기만
+  sleepNow();
 }
 const hvAutoK = { cam: "cam", gal: "gal" };
 const hvIsAuto = () => !game && stack.length === 2 && stack[0].v === "home" && hvAutoK[tabNow().k] === stack[1].v;
@@ -3099,7 +3136,7 @@ layout = function () {
   dev.style.left = ((W - CONTENT_W * k) / 2 - CONTENT_X0 * k) + "px"; dev.style.top = "52px";
 };
 const hvScreen1 = hvScreen;
-hvScreen = function (off) { if (!off && !sleeping && !game && cur().v === "pdf") { esc(); return } hvScreen1(off) };
+hvScreen = function (off) { if (!off && !sleeping && !BOARD.shown && !game && cur().v === "pdf") { esc(); return } hvScreen1(off) };
 const hvCancel0 = cancelSend;
 cancelSend = function () { const p = pendingSend; hvCancel0(); MUSE.unsent(p) };
 function hvSeenTick() {
@@ -3325,7 +3362,7 @@ function boardEl() {
     const r = el("div", "brow " + (s.state || "")); r.appendChild(el("i")); r.appendChild(el("span", null, s.title || "세션")); rows.appendChild(r) });
   if (!rows.firstChild) rows.appendChild(el("div", "brow none", "일하는 세션 없음"));
   b.appendChild(rows);
-  b.appendChild(el("div", "bhint", BOARD.manual ? "아무 키 = 닫기" : "충전 중 상태판 · 아무 키 = 닫기"));
+  b.appendChild(el("div", "bhint", sleeping ? "충전 중 상태판 · 화면 키 = 열기" : BOARD.manual ? "아무 키 = 닫기" : "충전 중 상태판 · 아무 키 = 닫기"));
   return b;
 }
 function ptOpen() { stack.push({ v: "pt", n: 0, app: "", err: "", flash: "" }); tick(); draw() }
@@ -3518,11 +3555,11 @@ function xClick(c) {
 }
 // 길게 눌러 확정 (세션 칸 밖): 0.7 초 · 빨강 1.5 초, 막대는 세션 칸과 같은 모양
 function xhStart(touch) {
-  const c = cur(); if (sleeping || game || XH.on || !xHere(c)) return false;
+  const c = cur(); if (sleeping || BOARD.shown || game || XH.on || !xHere(c)) return false;
   const r = (xSpec(c).rows || [])[c.sel || 0]; if (!r || !r.hc) return false;
-  XH.on = { c, i: c.sel || 0, l: r.l, t0: Date.now(), ms: r.hc.ms, red: !!r.hc.red, tm: setTimeout(xhDone, r.hc.ms) };
+  lastInput = Date.now(); XH.on = { c, i: c.sel || 0, l: r.l, t0: Date.now(), ms: r.hc.ms, red: !!r.hc.red, tm: setTimeout(xhDone, r.hc.ms) };
   if (touch) { const up = () => { removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); hcEnd() }; addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true) }
-  toastT = null; hap("tick"); draw(); return true;
+  toastT = null; toastK = 0; hap("tick"); draw(); return true;
 }
 function xhEnd() { const h = XH.on; if (!h) return false; clearTimeout(h.tm); XH.on = null; edge(); toast(h.red ? "1.5초 눌러야 해요" : "길게 눌러야 해요"); draw(); return true }
 function xhDone() {
