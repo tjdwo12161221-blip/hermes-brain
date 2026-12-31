@@ -27,6 +27,8 @@ POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 �
   POST tg_start {api_id, api_hash, phone} → 코드 보냄 · tg_code {code} · tg_pw {pw} (2 단계) · tg_off {} (로그아웃 · 파일 지움)
        mail_set {preset?, imap?, imap_port?, smtp?, smtp_port?, addr, pw} (로그인 시험 뒤 저장) · mail_off {}
   → {ok, error, tg | mail}. 비밀은 로그 · 응답에 안 남김.
+폰 앱 알림 (1.6.11): GET /api/web/notes?run=&after=&wait= = 웹 푸시와 같은 글을 앱이 가져가 직접 띄움 (길게 기다리는 읽기).
+  403 에는 why (host = 주소가 다름 · login = 코드 · 숫자가 틀렸거나 지남) 가 붙음 (화면 · /open).
 보안: Host 가 127.0.0.1:<포트> · localhost:<포트> 가 아니면 403 (DNS 리바인딩).
   /api/web/* · 가상 기기 /api/* 는 머리말 X-Hermes-Web: 1, POST 는 Origin 도 같은 주소만 (다른 사이트의 요청 위조).
   + 쿠키 hermes_web_<포트> = 웹 키 (자료 폴더 web.key → 이 윈도우 계정만 읽음). 1.3.1 부터 뇌를 다시 켜도 그대로,
@@ -87,6 +89,7 @@ DEV_FILES = frozenset(("/device", "/web/device.js", "/web/meet-mic.js", "/web/de
 VDEV = "가상 기기"
 PC_GET, PC_POST = "/api/pc/sessions", "/api/pc/pick"   # 가상 기기 옆 칸만: PC 세션 목록 · 기기에 보이기 (기기 문엔 없음)
 PUSH_GET, PUSH_POST = "/api/push", ("/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin")   # 가상 기기만: 폰 알림 (1.4.12)
+NOTE_WAIT = 300                                # 폰 앱 알림 읽기가 한 번에 기다리는 시간 상한 (초, 1.6.11)
 COOKIE_S = 400 * 86400                         # 로그인 쿠키 400 일 (1.4.25): 홈 화면 앱을 껐다 켜도 숫자 다시 안 물음
 PIN_S, PIN_MAX, PIN_BAD_MAX = 180, 3, 5   # 홈 화면 앱 로그인 숫자 (8 자리): 3 분 · 한 번에 3 개 · 5 번 틀리면 다 버림
 PUSH_LOGIN, LOGIN_GAP_S = "/api/push/login", 20   # 잠금 화면 「폰 알림으로 들어가기」 (1.4.27): 키 없이 · 20 초에 한 번
@@ -580,7 +583,7 @@ class Web:
 
     def push_test(self, d):
         """켠 폰 모두에 시험 알림 → 푸시 서버 답 코드 (201 = 받음, 0 = 못 붙음)."""
-        if not self.push or not self.push.subs():
+        if not self.push or not (self.push.subs() or self.push._waiting):
             return 409, {"ok": False, "error": "알림을 켠 폰이 없어요"}
         return 200, {"ok": True, "sent": self.push.test()}
 
@@ -753,7 +756,7 @@ class Web:
         port = h.server.server_address[1]
         here = ("127.0.0.1:%d" % port, "localhost:%d" % port) + self.phone_hosts()
         if h.client_address[0] not in LOOPBACK or (h.headers.get("Host") or "").strip().lower() not in here:
-            return self.out(h, 403, {"error": "이 PC 에서 http://127.0.0.1:%d 로만 열려요" % port})
+            return self.out(h, 403, {"error": "이 PC 에서 http://127.0.0.1:%d 로만 열려요" % port, "why": "host"})
         url = urllib.parse.urlsplit(h.path)
         path = url.path
         if path == "/open":                            # 키 → 쿠키, 주소창 · 기록에 키가 안 남게 / 로 넘김
@@ -765,7 +768,7 @@ class Web:
             if not (self.key_ok(k) or self.code_ok(k) or self.pin_ok(k)):   # 웹 키 · 폰 QR 한 번용 코드 · 앱 로그인 숫자
                 if to == "/device":                    # 홈 화면 앱 잠금 화면에서 넣은 숫자 → 잠금 화면으로 (틀림 표시)
                     return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", "/device?pin=bad"),))
-                return self.out(h, 403, {"error": LOCKED})
+                return self.out(h, 403, {"error": LOCKED, "why": "login"})   # why = 폰 앱이 까닭을 가름 (1.6.11)
             cookie = "hermes_web_%d=%s; HttpOnly; SameSite=Strict; Path=/; Max-Age=%d" % (port, self.key.decode(), COOKIE_S)
             return self.send(h, 303, b"", "text/plain; charset=utf-8", (("Location", to), ("Set-Cookie", cookie)))
         if path == PUSH_LOGIN:                         # 잠금 화면 (웹 키 없음): 머리말 + 같은 주소 POST 만
@@ -802,6 +805,8 @@ class Web:
                 return self.out(h, 200, {"sessions": self.sessions()})
             if what == "accounts":
                 return self.out(h, 200, self.accounts_list())
+            if what == "notes" and self.push:
+                return self.notes(h, url.query)
             return self.out(h, 404, {})
         if what not in POSTS:
             return self.out(h, 404, {})                # 본문은 안 씀 (작으면 send 가 읽어 버림) · 연결을 닫음
@@ -868,6 +873,18 @@ class Web:
         except ValueError:
             code, obj = gate.BAD
         self.out(h, code, obj)
+
+    def notes(self, h, query):
+        """폰 앱 (1.6.11): GET /api/web/notes?run=&after=&wait= → {ok, run, next, items: [{n, at, t, b, sid, u}]}.
+        알림이 없으면 wait 초 (NOTE_WAIT 까지) 기다렸다 빈 답. 첫 부름은 run 없이."""
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query, keep_blank_values=True).items()}
+        run, after, wait = q.get("run", ""), q.get("after", "0"), q.get("wait", "0")
+        if len(run) > 64 or not all(re.fullmatch(r"[0-9]{1,12}", x) for x in (after, wait)):
+            return self.out(h, 400, {"ok": False, "error": "요청 모양이 이상해요"})
+        d = self.push.notes(run, int(after), min(int(wait), NOTE_WAIT))
+        if not self.cookie_ok(h, h.server.server_address[1]):       # 기다리는 사이 웹 키가 바뀜 (잃어버린 폰 끊기)
+            return self.out(h, 401, {"error": LOCKED})
+        self.out(h, 200, dict(d, ok=True))
 
     def vpush(self, h, method, path, here):
         if (method == "GET") != (path == PUSH_GET) or method not in ("GET", "POST"):

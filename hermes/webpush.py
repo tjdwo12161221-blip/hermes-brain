@@ -8,6 +8,7 @@
 끝 본문 = 답의 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분.
 녹음 멈춤 (1.6.3): 열린 회의 녹음에 소리가 15 초 넘게 안 오면 멈출 때마다 한 번 (알림 설정과 상관없이).
 다시 알림 (1.5.0): 질문 · 허락이 10 분 넘게 열려 있으면 그 물음마다 한 번 더 (본문 앞 「다시 · 」).
+폰 앱 (1.6.11): 웹 푸시가 없는 앱 화면은 같은 글을 notes() 로 가져가 직접 띄움 (GET /api/web/notes, 메모리에 NOTE_MAX 개).
 """
 import base64
 import hashlib
@@ -16,6 +17,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import ssl
 import struct
 import threading
@@ -43,6 +45,10 @@ EVERY = 5                                               # 상태 보는 간격 (
 REPEAT_S = 600                                          # 같은 세션 · 같은 상태는 10 분 안에 다시 안 보냄
 AGAIN_S = 600                                           # 질문이 이만큼 열려 있으면 한 번 더
 TITLE_N, BODY_N = 40, 110
+NOTE_MAX = 50                                           # 폰 앱이 가져갈 알림을 들고 있는 수
+APP_S = 7 * 86400                                       # 앱이 이만큼 안 오면 듣는 앱이 없는 것으로 봄 (글은 TTL 지난 것을 안 줌)
+APP_SAVE_S = 300                                        # 앱이 온 때를 파일에 적는 간격 (뇌를 다시 켜도 앱이 붙기 전 알림을 모으게)
+WAITERS = 8                                             # 한꺼번에 기다리는 요청 (넘으면 오래된 것부터 빈 답)
 HEAD = {"question": "질문", "done": "끝"}                # 1.4.15: 질문 · 끝만 (멈춤 = 오류로 멈춤은 안 보냄)
 SUM_HEAD = ("▸ 요약:", "▸ 요약 :", "▸ 요약：")
 NEXT_HEAD = "▸ 다음"
@@ -161,6 +167,11 @@ class Push:
         self._asked = {}                                # (id, 물음 id) -> 처음 본 시각 (다시 알림)
         self._stall = {}                                # 녹음 id -> 알린 멈춤 (마지막 소리 시각)
         self._again = set()                             # 다시 알린 (id, 물음 id)
+        self.run = secrets.token_hex(4)                 # 뇌를 켤 때마다 바뀜 = 순번이 새로 시작했다는 표시
+        self._cv = threading.Condition()
+        self._notes, self._n, self._turn, self._waiting = [], 0, 0, 0   # 폰 앱 몫: 글 · 순번 · 기다림 차례 · 지금 기다리는 수
+        self.ap = data / "push_app.json"                # 앱이 마지막으로 온 때
+        self._app_at = self._app_saved = self._app_read()
 
     # ---- 키 · 구독 ----
     def key(self):
@@ -206,6 +217,52 @@ class Push:
                 self._save(left)
             return len(subs) - len(left)
 
+    # ---- 폰 앱 (1.6.11) ----
+    def _app_read(self):
+        try:
+            return float(json.loads(self.ap.read_text(encoding="utf-8"))["at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _app_seen(self):
+        now = self._app_at = self.clock()
+        if self._app_saved is None or abs(now - self._app_saved) >= APP_SAVE_S:
+            self._app_saved = now
+            try:
+                write_atomic(self.ap, json.dumps({"at": int(now)}))
+            except OSError:
+                log.warning("앱이 온 때를 못 적었어요")
+
+    def app_on(self):
+        return self._app_at is not None and self.clock() - self._app_at < APP_S
+
+    def note(self, obj):
+        """폰 앱 몫으로 글 하나 (듣는 앱이 없으면 안 모음) → 모았으면 참."""
+        with self._cv:
+            if not self.app_on():
+                return False
+            self._n += 1
+            self._notes = (self._notes + [dict(obj, n=self._n, at=int(self.clock()), u="/device")])[-NOTE_MAX:]
+            self._cv.notify_all()
+            return True
+
+    def notes(self, run=None, after=0, wait=0):
+        """after 다음 글들. 없으면 wait 초까지 기다림 → {run, next, items}. run 없음 = 처음 (지금 자리만).
+        run 이 다름 = 뇌를 다시 켬 → 들고 있는 것부터. 다음에 after = next 로 부르면 그 앞은 받은 것."""
+        with self._cv:
+            self._app_seen()
+            after = self._n if not run else min(after, self._n) if run == self.run else 0
+            self._turn += 1
+            me = self._turn
+            self._cv.notify_all()                       # 밀려난 기다림이 스스로 끝나게
+            self._waiting += 1
+            try:
+                self._cv.wait_for(lambda: self._n > after or self._turn - me >= WAITERS, timeout=wait if run else 0)
+            finally:
+                self._waiting -= 1
+            old = self.clock() - TTL
+            return {"run": self.run, "next": self._n, "items": [x for x in self._notes if x["n"] > after and x["at"] > old]}
+
     # ---- 보내기 ----
     def send(self, sub, obj):
         """구독 하나에 글 하나 → 푸시 서버 응답 코드 (0 = 못 붙음). 없어진 구독 (404 · 410) 은 버림."""
@@ -228,15 +285,18 @@ class Push:
     def ring(self, r):
         """종 (1.4.23): 켠 세션이 끝남 → 알림 설정과 상관없이 보냄. 이 끝은 tick 이 다시 안 보냄."""
         self._sent[(r["id"], "done", None)] = self.clock()
-        subs = self.subs()
+        obj, subs = self.line(r), self.subs()
+        self.note(obj)
         if not subs:
             return 0
-        obj = self.line(r)
         threading.Thread(target=lambda: [self.send(s, obj) for s in subs], name="hermes-ring", daemon=True).start()
         return len(subs)
 
     def test(self):
-        return [{"host": urllib.parse.urlsplit(s["endpoint"]).hostname, "code": self.send(s, TEST)} for s in self.subs()]
+        live = self._waiting > 0                        # 지금 붙어 있는 앱만 「받음」 으로 셈
+        self.note(TEST)
+        out = [{"host": urllib.parse.urlsplit(s["endpoint"]).hostname, "code": self.send(s, TEST)} for s in self.subs()]
+        return out + ([{"host": "폰 앱", "code": 201}] if live else [])
 
     # ---- 상태 보기 ----
     def events(self, rows):
@@ -296,8 +356,10 @@ class Push:
         self._stall = cur
         for k in new:
             log.warning("회의 녹음 소리가 안 와요 %s", k)
+            obj = {"t": "녹음이 멈춘 것 같아요", "b": "소리가 안 들어와요 · 눌러서 녹음 화면을 다시 켜 주세요", "sid": "meet"}
+            self.note(obj)
             for s in subs:
-                self.send(s, {"t": "녹음이 멈춘 것 같아요", "b": "소리가 안 들어와요 · 눌러서 녹음 화면을 다시 켜 주세요", "sid": "meet"})
+                self.send(s, obj)
         return len(new)
 
     def tick(self):
@@ -306,21 +368,19 @@ class Push:
             self.stall(subs)
         except Exception:
             log.exception("녹음 멈춤 보기 실패")
-        if not subs:
+        if not subs and not self.app_on():
             self._prev = None                           # 구독이 생기면 그때 상태부터 봄 (옛 변화를 몰아 보내지 않게)
             return 0
         rows = self.brain.state().get("sessions") or []
         found = self.events(rows)
         mode = (self.brain.settings() or {}).get("alerts")
-        n = 0
-        for r in found:
-            if mode == "off" or (mode == "important" and r.get("state") == "done"):
-                continue
-            obj = self.line(r)
+        objs = [self.line(r) for r in found if not (mode == "off" or (mode == "important" and r.get("state") == "done"))]
+        for obj in objs:                                # 앱 몫 먼저 (푸시 서버가 느려도 안 늦게)
+            self.note(obj)
+        for obj in objs:
             for s in subs:
                 self.send(s, obj)
-            n += 1
-        return n
+        return len(objs)
 
     def loop(self, stop_ev):
         while not stop_ev.wait(EVERY):
