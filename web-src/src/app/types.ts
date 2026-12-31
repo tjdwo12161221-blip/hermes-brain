@@ -114,6 +114,7 @@ export interface Found {
 }
 
 export interface QrData {
+  ssid?: string // 짝 QR 에 넣은 와이파이 ("" = PC 도 이름을 못 읽음)
   svg: string
   expires_s?: number
   hint?: string

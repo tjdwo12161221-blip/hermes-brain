@@ -23,7 +23,7 @@ export function Header() {
       <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Hermes</h1>
       <Badge variant="outline" className="h-7 gap-1.5 px-2.5 text-sm">
         <span className={cn("size-2 rounded-full", !S && !down ? "bg-muted-foreground/50" : down ? "bg-destructive" : "bg-success")} aria-hidden="true" />
-        {down ? "연결 안 됨" : S ? "뇌 켜짐" : "확인 중"}
+        {down ? "PC 와 끊김" : S ? "PC 연결됨" : "확인 중"}
       </Badge>
       {ver && (
         <span className="ml-auto truncate text-sm text-muted-foreground">

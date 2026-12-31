@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
 import { TriangleAlertIcon } from "lucide-react"
 import { CSPProvider } from "@base-ui/react/csp-provider"
-import { Alert, AlertTitle } from "@/components/ui/alert"
-import { CLI, LOCKED, whenLocked } from "./api"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { CLI, DOWN, LOCKED, whenLocked } from "./api"
 import { Cmd } from "./bits"
 import { BrainProvider, useBrain } from "./brain"
 import { Header, Hero } from "./Hero"
@@ -23,6 +23,7 @@ export function App() {
         <BrainProvider>
           <main className="mx-auto flex max-w-6xl flex-col gap-6 px-4 pt-6 pb-16 sm:px-6 sm:pt-10">
             <Header />
+            <Down />
             <Hero />
             <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
               <Accounts />
@@ -55,7 +56,23 @@ function Lock() {
   )
 }
 
-/** 오류 글 (5 초) · 뇌 연결 끊김 */
+/** 뇌와 끊긴 동안: 무엇을 보면 되는지 (다시 붙으면 저절로 사라짐) */
+function Down() {
+  const { down } = useBrain()
+  if (!down) return null
+  return (
+    <Alert id="down" variant="destructive">
+      <TriangleAlertIcon />
+      <AlertTitle>{DOWN}</AlertTitle>
+      <AlertDescription className="break-keep">
+        <p>PC 가 켜져 있는지 봐 주세요. 다시 붙으면 이 화면도 저절로 돌아와요. PC 가 켜져 있는데도 이러면 PC 의 PowerShell 에 아래 한 줄을 붙여 넣으세요.</p>
+        <Cmd text={CLI + " open"} className="mt-2 text-foreground" />
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+/** 오류 글 (5 초) */
 function Flash() {
   const { msg } = useBrain()
   return (

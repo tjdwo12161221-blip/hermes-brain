@@ -80,7 +80,7 @@ export function Sessions() {
 
   let quiet = ""
   if (ses === null) quiet = sesErr ? "세션 목록을 못 읽어요" : "읽는 중…"
-  else if (!list.length) quiet = "PC 클로드 세션이 없어요"
+  else if (!list.length) quiet = "아직 세션이 없어요 · 이 PC 에서 클로드로 대화를 한 번 하면 여기 떠요"
   else if (!hits.length) quiet = words ? "맞는 세션이 없어요" : "이 계정 세션이 없어요"
 
   return (
@@ -89,7 +89,7 @@ export function Sessions() {
       <Card className="gap-0 py-0">
         <div className="flex flex-col gap-2 p-3">
           <Tabs value={cur} onValueChange={(v) => setTab(String(v))}>
-            <TabsList className="h-11! w-full overflow-x-auto">
+            <TabsList className="h-11! w-full justify-start overflow-x-auto">
               <TabsTrigger value={ALL} className={"min-w-16 " + TAB_HIT}>
                 전체
               </TabsTrigger>
@@ -147,7 +147,7 @@ export function Sessions() {
                     )}
                   </div>
                   <p className="truncate text-xs text-muted-foreground">
-                    {w && <span className={cn("sm:hidden", s.state === "question" ? "text-warning-foreground" : "text-info-foreground")}>{w[0]} · </span>}
+                    {w && <span className={cn("sm:hidden", s.state === "question" ? "text-warning-foreground" : s.state === "stalled" ? "text-destructive" : "text-info-foreground")}>{w[0]} · </span>}
                     {sub.join(" · ")}
                   </p>
                 </div>

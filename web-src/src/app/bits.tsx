@@ -202,7 +202,7 @@ export function Confirm(props: {
         <ItemTitle>{props.title}</ItemTitle>
         {props.desc && <ItemDescription className="line-clamp-none">{props.desc}</ItemDescription>}
       </ItemContent>
-      <ItemActions className="ms-auto">
+      <ItemActions className="ms-auto max-sm:w-full max-sm:justify-end">
         <Button size="sm" variant="outline" className="h-11 px-3" onClick={props.onNo}>
           취소
         </Button>

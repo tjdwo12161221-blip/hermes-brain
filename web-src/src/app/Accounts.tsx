@@ -13,12 +13,12 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { api, errText } from "./api"
-import { Confirm, Logo, SectionTitle, StatusBadge, SWITCH_HIT } from "./bits"
+import { Cmd, Confirm, Logo, SectionTitle, StatusBadge, SWITCH_HIT } from "./bits"
 import { useBrain } from "./brain"
 import { accountLine, agentTitle, isGemini, kindOf, planName, shownAgents } from "./format"
 import type { Agent, Found } from "./types"
 
-const WORD: Record<string, string> = { ready: "준비됨", missing: "없음", logged_out: "로그인 풀림", limit: "한도", off: "꺼짐" }
+const WORD: Record<string, string> = { ready: "준비됨", missing: "설치 안 됨", nologin: "로그인 필요", logged_out: "로그인 풀림", limit: "한도", off: "꺼짐" }
 const MAIN = "claude" // 기본 로그인 계정 (뺄 수 없음)
 const NAME_N = 20
 
@@ -80,6 +80,12 @@ function AgentRow({
     st = "" // 동의 직후: 뇌가 다음 확인 때 바꿈 (표 = 확인 중)
     fix = ""
   }
+  if (st === "ready" && a.account?.auth === "none") {
+    // 1.6.12 켜 뒀지만 이 계정 로그인이 없음 = 시키면 실패함
+    const dir = a.account.dir && a.account.dir !== "기본" ? `$env:CLAUDE_CONFIG_DIR="$HOME\\${a.account.dir}"; ` : ""
+    st = "nologin"
+    fix = dir ? `PC 의 PowerShell 에서 ${dir}claude 를 켜고 /login` : "PC 의 PowerShell 에서 claude 를 켜고 /login"
+  }
   const needConsent = gem && !consent
   const tone = needConsent ? "warn" : st === "ready" ? "ok" : st === "off" || !st ? "muted" : "bad"
   const word = needConsent ? "동의 필요" : WORD[st] || st || "확인 중"
@@ -104,16 +110,16 @@ function AgentRow({
     <div className="flex min-h-16 items-center gap-3 px-4 py-2.5">
       <Logo kind={kindOf(a)} label={a.label} />
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-medium">{a.label}</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="font-medium">{a.label}</span>
           {a.name && (
-            <Badge variant="secondary" className="max-w-28 truncate">
+            <Badge variant="secondary" className="h-auto min-h-5 max-w-full shrink whitespace-normal [overflow-wrap:anywhere]">
               {a.name}
             </Badge>
           )}
         </div>
         {line && <p className="truncate text-xs text-muted-foreground">{line}</p>}
-        {fix && <p className="text-xs text-destructive">{fix}</p>}
+        {fix && <p className="text-xs break-keep text-destructive [overflow-wrap:anywhere]">{fix}</p>}
         <div className="mt-1 sm:hidden">{badge}</div>
       </div>
       <div className="hidden sm:block">{badge}</div>
@@ -313,6 +319,12 @@ function AddAccount() {
           ) : (
             <>
               <p className="text-xs text-muted-foreground">{fresh.length ? "찾음 · 새 클로드 로그인 " + fresh.length : "새로 찾은 클로드 로그인이 없어요"}</p>
+              {!fresh.length && (
+                <div className="flex flex-col gap-1.5 text-xs break-keep text-muted-foreground">
+                  <p>다른 계정을 쓰려면 PC 의 PowerShell 에 아래 한 줄을 붙여 넣고 그 계정으로 로그인한 다음, 이 칸을 닫았다 다시 여세요.</p>
+                  <Cmd text={`$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-${nClaude + 1}"; claude`} className="text-foreground" />
+                </div>
+              )}
               {found.map((f) => (
                 <div key={f.dir} className="flex items-center gap-3 rounded-lg bg-muted/60 px-3 py-2">
                   <div className="min-w-0 flex-1">

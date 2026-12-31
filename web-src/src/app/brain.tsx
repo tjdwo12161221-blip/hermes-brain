@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
-import { api, call, errText, DOWN } from "./api"
+import { api, call, errText } from "./api"
 import type { DevState, Session, WebState } from "./types"
 
 // 1.1 과 같은 빠르기: 상태 5 초 · 세션 목록 30 초 · 오류 글 5 초
@@ -99,6 +99,6 @@ export function BrainProvider({ children }: { children: ReactNode }) {
     }
   }, [load, loadSes])
 
-  const msg = flashMsg || (down ? DOWN : "")
+  const msg = flashMsg // 끊김은 머리 아래 안내 칸 (App 의 Down) 이 늘 보여 줌
   return <Ctx.Provider value={{ S, down, ses, sesErr, dev, msg, load, loadSes, flash, act }}>{children}</Ctx.Provider>
 }

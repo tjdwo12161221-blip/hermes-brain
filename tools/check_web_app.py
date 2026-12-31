@@ -27,8 +27,9 @@ import check_web as cw  # noqa: E402  (webapp 머리말 · 크기 · CSP 기록 
 
 ROOT = cw.ROOT
 LOCKED = "로그인이 필요해요"
-DOWN = "뇌에 연결이 안 돼요"
-KEY_RE = re.compile(r"[A-Za-z0-9_-]{20,200}")                  # 뇌 stt_key 규칙
+DOWN = "PC 와 끊겼어요"
+CLI = "~\\hermes-brain\\bin\\hermes.exe"
+KEY_RE = re.compile(r"[A-Za-z0-9._-]{20,200}")                 # 뇌 stt_key 규칙
 FAKE_KEY = "FAKE_test_key_0000000000000000"                    # 가짜 (진짜 키 아님)
 NO_KEY = "키 없음 — 가상 기기 말하기 · 녹음 중 자막이 안 돼요"
 # 일부러 401 · 503 을 주는 장면에서만 넘기는 브라우저 기본 글
@@ -72,6 +73,8 @@ class Fake:
             stt = fx.get("GET /api/web/state", {}).get("stt") or {}
             self.env_key = stt.get("key") == "env"             # PC 환경 변수 키가 있는 PC 흉내 (지우면 env 로 돌아감)
             self.check = {"ok": True, "error": ""}             # stt_check 답 (장면에서 바꿈)
+            self.refuse = {}                                   # {POST 이름: 오류 글} = 400
+            self.rec_code, self.rec_n = 0, 0                   # 녹음 올리기 답 (0 = 보통) · 온 횟수
 
     @property
     def state(self):
@@ -167,6 +170,8 @@ def serve(fake, web_dir):
                 if method == "POST" and u.path.startswith("/api/web/"):
                     name = u.path[len("/api/web/"):]
                     fake.posts.append((name, body))
+                    if name in fake.refuse:                    # 장면에서 정한 실패
+                        return self._json(400, {"error": fake.refuse[name]})
                     return self._json(200, fake.post(name, body))
                 v = fake.fx.get("%s %s" % (method, u.path))
                 if u.path == "/api/session" and isinstance(v, dict):
@@ -187,6 +192,10 @@ def serve(fake, web_dir):
             self._json(404, {})
 
         def do_POST(self):
+            if urllib.parse.urlsplit(self.path).path == "/api/rec/file" and fake.rec_code:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                fake.rec_n += 1
+                return self._json(fake.rec_code, {})
             if urllib.parse.urlsplit(self.path).path.startswith("/api/"):
                 return self._api("POST")
             self._json(404, {})
@@ -505,7 +514,7 @@ def more(r, scheme, size):
         p.get_by_role("button", name="접기").wait_for()
         p.get_by_text("터미널에서 claude 로 다시 로그인").wait_for()
         p.get_by_role("button", name=re.compile("^판 · 확인")).click()
-        p.get_by_role("dialog").get_by_text("PC 터미널에서 hermes update").wait_for()
+        p.get_by_role("dialog").get_by_text(CLI + " update", exact=True).wait_for()
         g.shot("version")
         p.keyboard.press("Escape")
 
@@ -531,7 +540,7 @@ def stt_games(r, scheme, size, case):
         card.click()
         sheet = p.get_by_role("dialog")
         sheet.get_by_text("말하기 · 녹음 중 자막을 제미나이로 받아 써요").wait_for()
-        line = {"none": NO_KEY, "env": "PC 환경 변수 GEMINI_API_KEY 사용 중", "set": "직접 넣은 키 사용 중"}[case]
+        line = {"none": NO_KEY, "env": "PC 환경 변수 GEMINI_API_KEY 를 써요", "set": "직접 넣은 키를 써요"}[case]
         sheet.get_by_text(line).wait_for()
         if size != "pc" and sheet.locator("#stt-key").evaluate("e => e === document.activeElement"):
             r.fail(g.name, "폰에서 시트를 열자마자 키 입력칸에 포커스 (자판이 뜸)")
@@ -558,7 +567,7 @@ def stt_games(r, scheme, size, case):
             g.shot("stt_typing")
             sheet.get_by_role("button", name="저장").click()
             g.post("stt_key", {"key": FAKE_KEY})
-            sheet.get_by_text("직접 넣은 키 사용 중").wait_for()
+            sheet.get_by_text("되는지는 「확인」 으로 봐요").wait_for()
             if sheet.locator("#stt-key").input_value():
                 r.fail(g.name, "저장한 뒤에도 키 입력칸이 남음")
             if FAKE_KEY in p.content():
@@ -602,7 +611,7 @@ def stt_games(r, scheme, size, case):
 
         # 웹앱 열쇠 (1.3.1): 다시 켜도 그대로 · 새로 만들기 = 한 번 더 묻고 key_new
         p.get_by_role("button", name=re.compile("^웹앱 열쇠")).click()
-        sheet.get_by_text("뇌를 다시 켜도 그대로").wait_for()
+        sheet.get_by_text("PC 를 다시 켜도 그대로").wait_for()
         g.no_overflow("웹앱 열쇠 시트")
         g.shot("key")
         if case == "none":
@@ -614,6 +623,156 @@ def stt_games(r, scheme, size, case):
             sheet.get_by_text("새 키로 바꿨어요", exact=False).wait_for()
         p.keyboard.press("Escape")
         sheet.wait_for(state="detached")
+
+
+def top_in(p, sel, box):
+    """sel 의 왼쪽이 box 안에 보이나."""
+    return p.evaluate("([a, b]) => { const x = document.querySelector(a).getBoundingClientRect(), y = document.querySelector(b).getBoundingClientRect(); return x.left >= y.left - 1 && x.right <= y.right + 1 }", [sel, box])
+
+
+ROUGH = {"GET /api/web/state": {"devices": [], "net": {"public": True}, "stt": {"key": ""},
+                                "mail": {"on": False, "addr": "", "imap": "", "smtp": "", "error": "", "presets": {"daum": {"label": "다음", "imap": "i", "imap_port": 993, "smtp": "s", "smtp_port": 465}}},
+                                "update": {"current": "1.0.0", "latest": "9.9.9", "newer": True}},
+         "GET /api/web/sessions": {"sessions": []}}
+
+
+def rough(r, scheme, size):
+    """안 되는 때 · 빈 곳 (1.6.12): 로그인 안 된 계정 · 긴 계정 이름 여럿 · 뒤로 가기 · 지워진 QR · 메일 실패 · 빈 목록 · 5xx 녹음 · 첫 화면부터 끊김."""
+    fk = r.fake
+    for key, over in (("claude", {"account": {"email": None, "plan": None, "expires": None, "auth": "none", "dir": "기본"}}),
+                      ("claude2", {"name": "이름이 아주 긴 회사 계정 하나"})):
+        fk.agent(key).update(over)
+    for i in (3, 4):
+        fk.state["agents"].insert(2, dict(copy.deepcopy(fk.agent("claude2")), key="claude%d" % i, name="계정 이름 %d 번째" % i))
+    fk.state["agents"].append({"key": "gone", "kind": "gone", "label": "없는 AI", "on": True, "status": "missing", "fix": "agy 가 없어요", "account": None})
+    with r.page(scheme, size, "rough", allow=re.compile("Failed to load resource")) as g:
+        p = g.p
+
+        def check(ok, what):
+            if not ok:
+                r.fail(g.name, what)
+
+        def see(text, what, root=None):
+            try:
+                (root or p).get_by_text(text).locator("visible=true").first.wait_for(timeout=2500)
+            except Exception:
+                r.fail(g.name, what)
+        g.go("기기에 보일 세션")
+        p.get_by_text("없는 AI").wait_for()
+        see("로그인 필요", "로그인 안 된 계정 표시")
+        see("PowerShell 에서 claude 를 켜고 /login", "로그인하는 법")
+        see("설치 안 됨", "없는 AI = 설치 안 됨")
+        see("이 PC 에서 클로드로 대화를 한 번 하면", "빈 세션 목록 = 다음 할 일")
+        check(top_in(p, "[role=tab]", "[role=tablist]"), "「전체」 탭이 보임")
+        g.no_overflow("첫 화면")
+        g.shot("main", full=True)
+        g.touch("첫 화면")
+        if size == "pc":                                       # 폰용 주소가 아직 없는 PC = QR 보다 준비 순서 먼저
+            fk.fx["POST /api/web/phone"] = dict(fk.fx.get("POST /api/web/phone") or {}, setup=True)
+            p.get_by_role("button", name="폰에서 열기").click()
+            see("처음 한 번만 준비해요", "폰 준비 순서")
+            see(CLI + " phone", "폰 준비 명령")
+            g.shot("phone_setup")
+            p.get_by_role("button", name="SSH 포트 전달로 여는 QR 보기").click()
+            p.get_by_alt_text("폰에서 열기 QR").wait_for()
+            p.keyboard.press("Escape")
+        dlg = p.get_by_role("dialog")
+        phone_ = size != "pc"
+
+        def pane(name):
+            p.get_by_role("button", name=re.compile("^" + name)).click()
+            dlg.wait_for()
+            p.wait_for_timeout(300)
+
+        def shut():
+            p.keyboard.press("Escape")
+            dlg.wait_for(state="detached")
+        # 시트 = 뒤로 가기로 닫힘 (앱이 안 나가짐) · X 로 닫아도 뒤로 갈 자리가 안 쌓임
+        n0 = p.evaluate("history.length")
+        pane("판 · 확인")
+        see(CLI + " update", "새 판 = 그대로 붙여 넣을 명령", dlg)
+        g.shot("version")
+        p.evaluate("history.back()")
+        try:
+            dlg.wait_for(state="detached", timeout=2500)
+            check(p.get_by_text("기기에 보일 세션").count() == 1, "뒤로 = 시트만 닫힘")
+        except Exception:
+            r.fail(g.name, "뒤로 = 시트 닫힘")
+            g.go("기기에 보일 세션")
+        for _ in range(2):
+            pane("판 · 확인")
+            shut()
+            p.wait_for_timeout(150)
+        check(p.evaluate("history.length") <= n0 + 1 and p.evaluate("!(history.state && history.state.sheet)"), "닫으면 뒤로 갈 자리도 치움")
+        # 실물 기기: 공용 네트워크 단추 · 와이파이 이름 못 읽음 · 지워진 QR
+        fk.expires = 2
+        fk.fx["POST /api/web/pair"]["ssid"] = ""
+        pane("실물 기기")
+        dlg.get_by_role("button", name="PC에서 윈도우 설정 열기").click()
+        see("PC 화면에 설정 창을 열었어요", "단추 누른 뒤 글", dlg)
+        dlg.get_by_role("button", name="기기 더하기").click()
+        dlg.locator("#a-name").fill("책상")
+        dlg.locator("#a-pw").fill("test-pass-1")
+        dlg.get_by_role("button", name="QR 만들기").click()
+        see("이 PC 의 와이파이 이름을 못 읽었어요", "와이파이 이름 없음 안내", dlg)
+        g.shot("pair_nossid")
+        again = dlg.get_by_role("button", name="QR 다시 만들기")
+        try:
+            again.wait_for(timeout=5000)
+            g.shot("pair_gone")
+            again.click()
+            check(dlg.locator("#a-name").input_value() == "책상" and dlg.locator("#a-pw").input_value() == "", "다시 = 이름 그대로 · 비밀번호만 새로")
+        except Exception:
+            r.fail(g.name, "지워진 QR = 다시 만들기")
+        if phone_:
+            g.touch("실물 기기", "[data-slot=sheet-content]")
+        shut()
+        # 메일: 실패 까닭이 폼에 남음 (전엔 5 초 뒤 사라짐)
+        fk.refuse["mail_set"] = "로그인이 안 됐어요 (가짜)"
+        pane("메일")
+        check(not phone_ or p.evaluate("document.activeElement.tagName") != "INPUT", "폰에서 열자마자 자판 안 뜸 (메일)")
+        dlg.locator("#mail-addr").fill("a@example.com")
+        dlg.locator("#mail-pw").fill("xxxx")
+        dlg.get_by_role("button", name="연결", exact=True).click()
+        g.post("mail_set")
+        p.wait_for_timeout(5600)
+        see("로그인이 안 됐어요 (가짜)", "메일 실패 까닭이 남음", dlg)
+        g.shot("mail_fail")
+        shut()
+        pane("자주 쓰는 말")
+        check(not phone_ or p.evaluate("document.activeElement.tagName") != "INPUT", "폰에서 열자마자 자판 안 뜸 (자주 쓰는 말)")
+        if phone_:
+            g.touch("자주 쓰는 말", "[data-slot=sheet-content]")
+        shut()
+        pane("받아쓰기")
+        see("aistudio.google.com/apikey", "키 받는 곳 주소", dlg)
+        dlg.locator("#stt-key").fill("AQ.Ab8_fake-key-0123456789")
+        dlg.get_by_role("button", name="저장").click()
+        g.post("stt_key", {"key": "AQ.Ab8_fake-key-0123456789"})
+        shut()
+        pane("웹앱 열쇠")
+        dlg.get_by_role("button", name="키 새로 만들기").click()
+        see("폰과 다른 브라우저는 로그아웃돼요", "열쇠 바꾸기 = 폰 로그아웃 알림", dlg)
+        g.shot("key_ask")
+        shut()
+        # 녹음 올리기: PC 쪽 오류 (5xx) 는 끝없이 되풀이하지 않고 멈추고 알림
+        fk.rec_code = 507
+        pane("폰 녹음 가져오기")
+        p.locator("input[type=file]").set_input_files([{"name": "a.m4a", "mimeType": "audio/mp4", "buffer": b"x" * 100}])
+        try:
+            dlg.get_by_text("PC 가 못 받았어요").wait_for(timeout=9000)
+        except Exception:
+            r.fail(g.name, "녹음 5xx = 멈추고 알림 (%d 번 보냄)" % fk.rec_n)
+        g.shot("rec_5xx")
+        shut()
+        g.no_overflow("끝")
+        # 켜자마자 끊김 · 쓰다가 끊김
+        fk.mode = "down"
+        p.reload()
+        see(DOWN, "첫 화면부터 끊김 = 안내")
+        see("PC 가 켜져 있는지", "끊겼을 때 볼 곳")
+        g.shot("down_first")
+    fk.mode = "ok"
 
 
 def locked(r, scheme):
@@ -630,8 +789,8 @@ def down(r, scheme):
     with r.page(scheme, "pc", "down", allow=RESOURCE) as g:
         g.go()
         r.fake.mode = "down"
-        g.p.get_by_text(DOWN).wait_for(timeout=8000)
-        g.p.get_by_text("연결 안 됨").wait_for()
+        g.p.get_by_text(DOWN).first.wait_for(timeout=8000)
+        g.p.get_by_text("PC 가 켜져 있는지").wait_for()
         g.shot("down")
     r.fake.mode = "ok"
 
@@ -651,6 +810,7 @@ def main(argv=None):
     ap.add_argument("--more", default=str(ROOT / "web-src" / "dev" / "web_fake_more.json"))
     ap.add_argument("--web", default=str(cw.webapp.WEB_DIR))
     ap.add_argument("--schemes", default="light,dark")
+    ap.add_argument("--parts", default="main,more,set,rough,lock", help="나눠 돌리기 (나란히 돌릴 때)")
     a = ap.parse_args(argv)
     from playwright.sync_api import sync_playwright
     out = Path(a.out)
@@ -664,21 +824,30 @@ def main(argv=None):
             b = pw.chromium.launch(headless=True)
             r = Run(b, url, out, fake)
             for scheme in a.schemes.split(","):
-                fake.reset(base_fx)
-                pc_main(r, scheme)
-                for size in ("phone", "small"):
+                parts = a.parts.split(",")
+                if "main" in parts:
                     fake.reset(base_fx)
-                    phone(r, scheme, size)
-                for size in ("pc", "small"):
-                    fake.reset(more_fx)
-                    more(r, scheme, size)
-                for size in ("pc", "phone"):
-                    for case, over in SETTINGS.items():
-                        fake.reset(merge(base_fx, over))
-                        stt_games(r, scheme, size, case)
-                fake.reset(base_fx)
-                locked(r, scheme)
-                down(r, scheme)
+                    pc_main(r, scheme)
+                    for size in ("phone", "small"):
+                        fake.reset(base_fx)
+                        phone(r, scheme, size)
+                if "more" in parts:
+                    for size in ("pc", "small"):
+                        fake.reset(more_fx)
+                        more(r, scheme, size)
+                if "set" in parts:
+                    for size in ("pc", "phone"):
+                        for case, over in SETTINGS.items():
+                            fake.reset(merge(base_fx, over))
+                            stt_games(r, scheme, size, case)
+                for size in ("pc", "phone", "small"):
+                    if "rough" in parts or "rough_" + size in parts:
+                        fake.reset(merge(base_fx, ROUGH))
+                        rough(r, scheme, size)
+                if "lock" in parts:
+                    fake.reset(base_fx)
+                    locked(r, scheme)
+                    down(r, scheme)
             b.close()
     finally:
         srv.shutdown()

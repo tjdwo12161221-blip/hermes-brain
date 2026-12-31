@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { api, errText } from "./api"
 import { useBrain } from "./brain"
 import { ARM_MS, Bad, Group, Head, Row } from "./More"
 import type { MailLink, TgLink } from "./types"
@@ -50,7 +51,8 @@ function Hint({ children }: { children: ReactNode }) {
 // ---- 텔레그램 ----
 
 export function TgPane() {
-  const { S, act } = useBrain()
+  const { S, load } = useBrain()
+  const [err, setErr] = useState("")
   const [apiId, setApiId] = useState("")
   const [apiHash, setApiHash] = useState("")
   const [phone, setPhone] = useState("")
@@ -63,7 +65,14 @@ export function TgPane() {
 
   async function run(name: string, body: unknown, clear: () => void) {
     setBusy(true)
-    if (await act(name, body)) clear()
+    setErr("")
+    try {
+      await api(name, body)
+      clear()
+    } catch (e) {
+      setErr(errText(e))
+    }
+    await load()
     setBusy(false)
   }
 
@@ -86,6 +95,7 @@ export function TgPane() {
               {off.armed ? "끊기 확인" : "끊기 · 로그아웃"}
             </Button>
           </div>
+          {err && <p className="mx-4 mb-4 text-sm text-destructive">{err}</p>}
           <Hint>끊으면 이 PC 의 텔레 로그인 파일도 지워요</Hint>
         </>
       ) : t.step === "code" ? (
@@ -103,7 +113,7 @@ export function TgPane() {
               확인
             </Button>
           </div>
-          {t.error && <p className="mt-3 text-sm text-destructive">{t.error}</p>}
+          {(err || t.error) && <p className="mt-3 text-sm text-destructive">{err || t.error}</p>}
         </Group>
       ) : t.step === "password" ? (
         <Group className="p-4">
@@ -117,7 +127,7 @@ export function TgPane() {
               확인
             </Button>
           </div>
-          {t.error && <p className="mt-3 text-sm text-destructive">{t.error}</p>}
+          {(err || t.error) && <p className="mt-3 text-sm text-destructive">{err || t.error}</p>}
         </Group>
       ) : (
         <>
@@ -146,7 +156,7 @@ export function TgPane() {
                 코드 받기
               </Button>
             </div>
-            {t.error && <p className="mt-3 text-sm text-destructive">{t.error}</p>}
+            {(err || t.error) && <p className="mt-3 text-sm text-destructive">{err || t.error}</p>}
           </Group>
           <Hint>api_id · api_hash 는 my.telegram.org → API development tools 에서 각자 받아요. 이 PC 자료 폴더에만 저장해요</Hint>
         </>
@@ -160,7 +170,8 @@ export function TgPane() {
 const CUSTOM = "custom"
 
 export function MailPane() {
-  const { S, act } = useBrain()
+  const { S, act, load } = useBrain()
+  const [err, setErr] = useState("") // 연결 실패 까닭 = 고쳐 넣는 동안 계속 보임
   const [preset, setPreset] = useState("daum")
   const [imap, setImap] = useState("")
   const [imapPort, setImapPort] = useState("993")
@@ -180,7 +191,14 @@ export function MailPane() {
       preset === CUSTOM
         ? { imap, imap_port: imapPort, smtp, smtp_port: smtpPort, addr, pw }
         : { preset, addr, pw }
-    if (await act("mail_set", body)) setPw("")
+    setErr("")
+    try {
+      await api("mail_set", body)
+      setPw("")
+    } catch (e) {
+      setErr(errText(e))
+    }
+    await load()
     setBusy(false)
   }
 
@@ -267,7 +285,7 @@ export function MailPane() {
             연결
           </Button>
         </div>
-        {m.error && <p className="mt-3 text-sm text-destructive">{m.error}</p>}
+        {(err || m.error) && <p className="mt-3 text-sm text-destructive">{err || m.error}</p>}
       </Group>
       <Hint>메일 설정에서 IMAP 을 켜고 앱 비밀번호를 만들어 넣으세요. 비밀번호는 이 PC 자료 폴더에만 저장해요</Hint>
     </>

@@ -10,8 +10,8 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
-import { api, call, errText } from "./api"
-import { Confirm, QrImage, QrTimer, SHEET_CLS, SWITCH_HIT, useQr, useSheetSide } from "./bits"
+import { api, call, CLI, errText } from "./api"
+import { Cmd, Confirm, QrImage, QrTimer, SHEET_CLS, SWITCH_HIT, useQr, useSheetSide } from "./bits"
 import { useBrain } from "./brain"
 import { ago, size } from "./format"
 import { MailPane, TgPane, mailSub, tgSub } from "./Links"
@@ -27,8 +27,20 @@ export function More() {
   // 1.6.1 기기 화면의 「연결 화면 열기」 (/#tg · /#mail · /#rec) 로 오면 그 시트부터. 닫으면 기기 화면으로 돌아감
   const [open, setOpen] = useState<Which>(() => (location.hash === "#tg" ? "tg" : location.hash === "#mail" ? "mail" : location.hash === "#rec" ? "rec" : location.hash === "#recs" ? "recs" : null))
   const back = useRef(open !== null)
+  // 1.6.12 시트를 열면 뒤로 갈 자리를 하나 넣음 → 폰의 뒤로 가기 = 시트 닫기 (전엔 앱이 나가짐)
+  useEffect(() => {
+    if (history.state?.sheet) history.replaceState(null, "")
+    const pop = () => setOpen(null)
+    window.addEventListener("popstate", pop)
+    return () => window.removeEventListener("popstate", pop)
+  }, [])
+  function show(k: Which) {
+    history.pushState({ sheet: k }, "")
+    setOpen(k)
+  }
   function close() {
     setOpen(null)
+    if (history.state?.sheet) return history.back()
     if (!back.current) return
     back.current = false
     if (history.length > 1) history.back()
@@ -74,11 +86,11 @@ export function More() {
       <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 lg:grid-cols-3">
         {shown.map((c) => (
           <Card key={c.k} className="py-0">
-            <button type="button" onClick={() => setOpen(c.k)} disabled={!S} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-muted/50 focus-visible:bg-muted disabled:opacity-60">
+            <button type="button" onClick={() => show(c.k)} disabled={!S} className="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-muted/50 focus-visible:bg-muted disabled:opacity-60">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4.5">{c.icon}</span>
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{c.title}</span>
-                <span className="block truncate text-xs text-muted-foreground">{c.sub}</span>
+                <span className="line-clamp-2 block text-xs break-keep text-muted-foreground [overflow-wrap:anywhere]">{c.sub}</span>
               </span>
               <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
             </button>
@@ -86,7 +98,7 @@ export function More() {
         ))}
       </div>
       <Sheet open={open !== null} onOpenChange={(o) => !o && close()}>
-        <SheetContent side={side} showCloseButton={false} className={SHEET_CLS} initialFocus={open === "stt" && side === "bottom" ? sheetFocus : undefined}>
+        <SheetContent side={side} showCloseButton={false} className={SHEET_CLS} initialFocus={side === "bottom" ? sheetFocus : undefined}>
           {open === "dev" && <DevicesPane />}
           {open === "allow" && <AllowPane />}
           {open === "fw" && <FwPane />}
@@ -109,7 +121,7 @@ export function More() {
   )
 }
 
-/** 폰 (아래 시트) 받아쓰기: 처음 포커스를 키 입력칸 말고 시트 자체에 (자판이 바로 떠서 시트를 가리지 않게) */
+/** 폰 (아래 시트): 처음 포커스를 입력칸 말고 시트 자체에 (자판이 바로 떠서 시트를 가리지 않게) */
 function sheetFocus() {
   return document.querySelector<HTMLElement>("[data-slot=sheet-content]")
 }
@@ -148,11 +160,13 @@ export function Row({ title, sub, right, className }: { title: ReactNode; sub?: 
 function NetWarn() {
   const { S, flash } = useBrain()
   const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
   if (!S?.net?.public) return null
   async function open() {
     setBusy(true)
     try {
       await api("net_open", {})
+      setDone(true)
     } catch (e) {
       flash(errText(e))
     }
@@ -164,9 +178,10 @@ function NetWarn() {
       <AlertTitle>공용 네트워크라 실물 기기가 못 붙어요</AlertTitle>
       <AlertDescription className="break-keep">
         윈도우 설정 → 네트워크 및 인터넷 → 연결된 네트워크의 속성 → 「개인 네트워크」 로 바꾸면 돼요. 가상 기기는 그대로 됩니다.
-        <Button variant="outline" size="sm" className="mt-2 flex h-9 w-fit text-foreground" onClick={open} disabled={busy}>
+        <Button variant="outline" size="sm" className="mt-2 flex h-11 w-fit text-foreground" onClick={open} disabled={busy}>
           PC에서 윈도우 설정 열기
         </Button>
+        {done && <p className="mt-2">PC 화면에 설정 창을 열었어요 · 「개인 네트워크」 로 바꾸면 이 글이 사라져요</p>}
       </AlertDescription>
     </Alert>
   )
@@ -195,6 +210,7 @@ function DevicesPane() {
   const [busy, setBusy] = useState(false)
   const { qr, show, finish, reset } = useQr(PAIR_GONE)
   const [qrOpen, setQrOpen] = useState(false)
+  const [noSsid, setNoSsid] = useState(false) // 와이파이를 비웠는데 PC 도 이름을 못 읽음 = QR 에 와이파이가 없음
   const nameRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => () => window.clearTimeout(armT.current), [])
@@ -230,6 +246,13 @@ function DevicesPane() {
     window.setTimeout(() => nameRef.current?.focus(), 0)
   }
 
+  /** 지워진 QR 다시: 이름 · 와이파이는 그대로, 비밀번호만 새로 (QR 이 끝나면 비우므로) */
+  function again() {
+    reset()
+    setQrOpen(false)
+    setAdding(true)
+  }
+
   function closeAdd() {
     setAdding(false)
     setPw("")
@@ -247,6 +270,7 @@ function DevicesPane() {
       setPw("")
       setAdding(false)
       setQrOpen(true)
+      setNoSsid(d.ssid === "")
       show({ ...d, name: d.name || n })
       await load()
     } catch (e) {
@@ -331,7 +355,15 @@ function DevicesPane() {
         <Group className="flex flex-col items-center gap-3 p-4">
           {qr.data && <QrImage svg={qr.data.svg} alt="짝 맞추기 QR" className="size-56 max-w-full" />}
           <p className={cn("text-center text-sm", qr.ok ? "font-medium text-success-foreground" : "text-muted-foreground")}>{qr.data ? "기기에서 짝 맞추기로 찍으세요" : qr.msg}</p>
+          {noSsid && !qr.ok && (
+            <p className="text-center text-xs break-keep text-warning-foreground">이 PC 의 와이파이 이름을 못 읽었어요 (랜선만 꽂은 PC 등). 기기에 넣은 와이파이가 없으면 닫고 와이파이 이름 · 비밀번호를 적어 다시 만드세요.</p>
+          )}
           <QrTimer qr={qr} />
+          {!qr.data && !qr.ok && (
+            <Button className="h-11 w-full" onClick={again}>
+              QR 다시 만들기
+            </Button>
+          )}
           <Button variant="outline" className="h-11 w-full" onClick={closeQr}>
             닫기
           </Button>
@@ -370,7 +402,7 @@ function AllowPane() {
           </div>
         )}
       </Group>
-      <p className="mx-4 mb-4 text-xs text-destructive">켜면 뇌가 연 세션과 고른 세션은 묻지 않고 실행해요 · 뇌를 다시 켜면 꺼져요</p>
+      <p className="mx-4 mb-4 text-xs text-destructive">켜면 기기에서 연 세션과 켜 둔 세션은 묻지 않고 실행해요 · PC 를 다시 켜면 꺼져요</p>
     </>
   )
 }
@@ -383,7 +415,7 @@ function FwPane() {
   const fw = S.fw || {}
   return (
     <>
-      <Head title="기기 펌웨어" desc="뇌가 받아 둔 판 · 기기가 여기서 받아 감" />
+      <Head title="기기 펌웨어" desc="PC 가 받아 둔 판 · 기기가 여기서 받아 가요" />
       <Group>
         {(["v3", "v1"] as const).map((k) => {
           const f = fw[k]
@@ -424,7 +456,12 @@ function VerPane() {
         {u.newer && u.latest && <Row title="새 판" right={<span className="text-info-foreground">{u.latest}</span>} />}
         <Row title="기기 문" sub={mdns || undefined} right={g.host ? g.host + ":" + g.port : "모름"} />
       </Group>
-      {u.newer && u.latest && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">PC 터미널에서 hermes update</p>}
+      {u.newer && u.latest && (
+        <div className="mx-4 -mt-2 mb-4 flex flex-col gap-1.5">
+          <p className="text-xs text-muted-foreground">새 판 받기 = PC 의 PowerShell 에 아래 한 줄</p>
+          <Cmd text={CLI + " update"} />
+        </div>
+      )}
       <Group>
         {(d.lines || []).map(([ok, text], i) => (
           <div key={i} className="flex items-start gap-3 px-4 py-2.5 [&+&]:border-t">
@@ -448,12 +485,12 @@ function VerPane() {
 
 const STT_SHORT: Record<string, string> = { set: "직접 넣은 키", env: "환경 변수 키" }
 const STT_LINE: Record<string, string> = {
-  set: "직접 넣은 키 사용 중",
-  env: "PC 환경 변수 GEMINI_API_KEY 사용 중",
+  set: "직접 넣은 키를 써요 · 되는지는 「확인」 으로 봐요",
+  env: "PC 환경 변수 GEMINI_API_KEY 를 써요 · 되는지는 「확인」 으로 봐요",
   "": "키 없음 — 가상 기기 말하기 · 녹음 중 자막이 안 돼요",
 }
 const KEY_N = 200
-const KEY_RE = /^[A-Za-z0-9_-]{20,200}$/ // 뇌와 같은 규칙 (20~200 자 · 영숫자 · - _)
+const KEY_RE = /^[A-Za-z0-9._-]{20,200}$/ // 뇌 (stt.py) 와 같은 규칙: 20~200 자 · 영숫자 · . - _ (AQ. 로 시작하는 새 키)
 
 function SttPane() {
   const { S, act, flash } = useBrain()
@@ -553,7 +590,10 @@ function SttPane() {
           </Button>
         </div>
       </Group>
-      <p className="mx-4 mb-4 text-xs text-muted-foreground">키는 Google AI Studio 에서 받아요 · 넣은 키는 다시 보여 주지 않아요</p>
+      <p className="mx-4 mb-4 text-xs text-muted-foreground">넣은 키는 다시 보여 주지 않아요 · 키 받는 곳 (브라우저 주소칸에 붙여 넣기)</p>
+      <div className="mx-4 mb-4">
+        <Cmd text="aistudio.google.com/apikey" />
+      </div>
     </>
   )
 }
@@ -588,10 +628,10 @@ function GamesPane() {
         <Separator />
         <Button variant="ghost" className="h-12 w-full gap-2 rounded-none text-info-foreground" onClick={open} isLoading={busy}>
           <FolderOpenIcon />
-          폴더 열기
+          PC에서 폴더 열기
         </Button>
       </Group>
-      {opened && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">PC 에 탐색기로 열었어요</p>}
+      {opened && <p className="mx-4 -mt-2 mb-4 text-xs text-muted-foreground">PC 에 탐색기로 열었어요 · 롬을 넣고 이 화면으로 돌아오면 숫자가 바뀌어요</p>}
     </>
   )
 }
@@ -653,8 +693,8 @@ function PhrasesPane() {
           if (t) edit({ add: t })
         }}
       >
-        <Input value={text} maxLength={PHRASE_N} onChange={(e) => setText(e.target.value)} placeholder="예: 커밋하고 업데이트까지 해" aria-label="더할 말" />
-        <Button type="submit" disabled={!t} isLoading={saving} className="shrink-0 gap-1">
+        <Input value={text} maxLength={PHRASE_N} onChange={(e) => setText(e.target.value)} placeholder="예: 커밋하고 업데이트까지 해" aria-label="더할 말" className="h-11" />
+        <Button type="submit" disabled={!t} isLoading={saving} className="h-11 shrink-0 gap-1">
           <PlusIcon />
           더하기
         </Button>
@@ -671,7 +711,7 @@ function PhrasesPane() {
               title={x.t}
               sub={x.mine ? undefined : "추천"}
               right={
-                <Button variant="ghost" size="icon" className="size-10" disabled={saving} onClick={() => edit({ del: x.t })} aria-label={(x.mine ? "빼기: " : "추천 숨기기: ") + x.t}>
+                <Button variant="ghost" size="icon" className="size-11" disabled={saving} onClick={() => edit({ del: x.t })} aria-label={(x.mine ? "빼기: " : "추천 숨기기: ") + x.t}>
                   <Trash2Icon />
                 </Button>
               }
@@ -686,7 +726,7 @@ function PhrasesPane() {
 
 // ---- 웹앱 열쇠 (1.3.1) ----
 
-const KEY_HOW = "폰 · 다른 브라우저는 PC 에서 hermes open --url 로 새 주소를 받아 다시 열어요"
+const KEY_HOW = "폰은 PC 웹앱 「폰에서 열기」 의 QR 을 다시 찍고, 다른 브라우저는 PC 의 PowerShell 에서 " + CLI + " open --url 로 새 주소를 받아 열어요"
 
 function KeyPane() {
   const { flash } = useBrain()
@@ -708,11 +748,11 @@ function KeyPane() {
 
   return (
     <>
-      <Head title="웹앱 열쇠" desc="이 웹앱 · 가상 기기를 여는 키예요. 뇌를 다시 켜도 그대로라 폰 링크도 안 바뀌어요" />
+      <Head title="웹앱 열쇠" desc="이 웹앱 · 가상 기기를 여는 키예요. PC 를 다시 켜도 그대로라 폰 링크도 안 바뀌어요" />
       <Group>
         {ask ? (
           <div className="p-3">
-            <Confirm icon={<KeyRoundIcon />} title="키를 새로 만들까요?" desc="이 브라우저는 그대로 열려 있어요." yes="새로 만들기" danger busy={busy} onNo={() => setAsk(false)} onYes={renew} />
+            <Confirm icon={<KeyRoundIcon />} title="키를 새로 만들까요?" desc="폰과 다른 브라우저는 로그아웃돼요. 이 브라우저는 그대로예요." yes="새로 만들기" danger busy={busy} onNo={() => setAsk(false)} onYes={renew} />
           </div>
         ) : (
           <Button
@@ -727,7 +767,7 @@ function KeyPane() {
           </Button>
         )}
       </Group>
-      <p className="mx-4 mb-4 text-xs break-keep text-muted-foreground">{done ? "새 키로 바꿨어요 · " + KEY_HOW : "링크가 샜다 싶을 때만 바꾸세요 · " + KEY_HOW}</p>
+      <p className="mx-4 mb-4 text-xs break-keep text-muted-foreground [overflow-wrap:anywhere]">{done ? "새 키로 바꿨어요 · " + KEY_HOW : "링크가 샜다 싶을 때만 바꾸세요 · " + KEY_HOW}</p>
     </>
   )
 }

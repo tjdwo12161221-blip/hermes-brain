@@ -78,6 +78,7 @@ export function RecInPane() {
     let off = 0
     let ask = true // 처음과 끊긴 뒤 = 어디까지 갔나부터 물음
     let wait = 1000
+    let bad = 0 // PC 가 이어서 거절한 횟수 (끊김은 안 셈)
     while (alive.current) {
       try {
         const q = new URLSearchParams({ ...base, off: String(off) })
@@ -87,10 +88,14 @@ export function RecInPane() {
           body: ask ? new Blob([]) : f.slice(off, off + PART),
           signal: AbortSignal.timeout(60000),
         })
-        const d = await r.json()
+        const d = await r.json().catch(() => ({}))
         if (r.status >= 400 && r.status < 500) throw new Refused(d.error || "못 받는 파일이에요")
-        if (!r.ok) throw new Error()
+        if (!r.ok) {
+          if (++bad >= 4) throw new Refused("PC 가 못 받았어요 (" + r.status + ") · PC 저장 공간을 봐 주세요 · 같은 파일을 다시 고르면 이어서 올라가요")
+          throw new Error()
+        }
         off = d.have
+        bad = 0
         ask = false
         wait = 1000
         if (d.id) return set({ state: "ok", pct: 100, msg: "녹음 칸에 넣었어요" })
