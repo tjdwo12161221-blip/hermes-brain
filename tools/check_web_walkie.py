@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_web as cw  # noqa: E402
 import check_web_device as cd  # noqa: E402
 
-SIZES = {"phone390": (390, 844), "pc": (1280, 900)}
+SIZES = {"phone390": (390, 844), "pc": (1280, 900), "small": (344, 882)}
 A, B = "claude:aaa", "claude2:bbb"
 HOLD_OK, HOLD_RED = 1000, 1800                       # 0.7 초 · 1.5 초 막대 + 여유
 

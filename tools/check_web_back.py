@@ -69,11 +69,13 @@ def check(pg, fx, run, shot):
     run.wait(OPTS, "3 열린 채 남은 물음은 다시", 14000)
 
     # 4 끊긴 사이 보낸 답을 지움
+    run.offline = True
     pg.route("**/api/answer", lambda r: r.abort())
     send(4)
     run.wait("(document.querySelector('#scr .hvobx') || {innerText: ''}).innerText.includes('못 보낸 말 1')", "4 못 보낸 말 1")
     pg.evaluate("OUTQ.busy = true")                        # 다시 보내기를 멈춰 둠 (지우기만 봄)
     pg.unroute("**/api/answer")
+    run.offline = False
     for _ in range(8):
         if pg.evaluate("!!document.querySelector('#scr .hvobx.sel')"):
             break

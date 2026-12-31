@@ -17,7 +17,7 @@ export function MeetBar() {
           {cut || bad ? <MicOff aria-hidden /> : <Mic className="text-destructive" aria-hidden />}
           <div className="min-w-0 flex-1">
             <AlertTitle className="tabular-nums">{cut ? "녹음이 끊겼어요" : bad ? "녹음 멈춤" : `녹음 중 ${meet.clock}`}</AlertTitle>
-            <AlertDescription className="truncate">{meet.say}</AlertDescription>
+            <AlertDescription className="line-clamp-2">{meet.say}</AlertDescription>
           </div>
           {cut ? (
             <>

@@ -110,7 +110,7 @@ def serve(fx, web_dir):
             from PIL import Image, ImageDraw
             views = [v for v in (fx.get("GET /api/view") or {}).values() if isinstance(v, dict) and v.get("id") == q.get("id", [""])[0]]
             n, w = int(q.get("n", ["0"])[0] or 0), int(q.get("w", ["0"])[0] or 0)
-            if not views or not 1 <= n <= len(views[0]["pages"]) or w not in (360, 720, 1080):
+            if not views or not 1 <= n <= len(views[0]["pages"]) or w not in (360, 720, 1080, 1440, 2160):   # viewer.py WIDTHS
                 return self._json(404, {"error": "쪽 없음"})
             pg = views[0]["pages"][n - 1]
             h = round(pg["h"] * w / pg["w"])
@@ -234,18 +234,19 @@ def tab_kind():
 
 
 def check_page(pg, fx, run, size, shot):
+    pg.set_default_timeout(8000)
     phone = size != "pc"
     sid_a, sid_b = "claude:aaa", "claude2:bbb"
     card = fx["GET /api/state"]["recs"][0]
     voice = fx["POST /api/voice"]["text"]
     pg.goto(run.base + "/device?chat=1")
     run.wait("document.querySelector('#hd-head [data-conn=on]')", "머리 「뇌 연결됨」")
-    run.wait("document.querySelectorAll('#hd-side [role=tab]').length === 2", "세션 탭 둘 (새 세션 탭 없음)")
+    run.wait("document.querySelectorAll('#hd-side [role=tab]').length === 3", "새 세션 탭 + 세션 탭 둘 (1.4.5)")
     snap = pg.evaluate(SNAP)
     run.need(snap["current"] == sid_a and [t["id"] for t in snap["tabs"]] == [sid_a, sid_b], "다리: 처음 = 첫 세션 · 칸 목록 %r" % snap)
     run.need(snap["tabs"][1]["acct"] == "회사" and snap["tabs"][0]["kind"] == "claude", "다리: kind · acct")
     run.need(pg.locator(TAB % sid_a).get_attribute("aria-selected") == "true", "처음 = 첫 세션 탭")
-    run.need(pg.locator('[role="tab"][data-sid=""]').count() == 0, "새 세션 탭이 남음")
+    run.need(pg.locator('[role="tab"][data-sid=""]').get_attribute("aria-selected") == "false", "새 세션 탭은 안 고른 채로")
     run.need("회사" in pg.locator(TAB % sid_b).inner_text(), "탭에 계정 이름 (회사)")
     run.need(pg.locator("#hd-head").inner_text().startswith("제어 앱"), "머리 글 (1.6.4 제어 앱으로)")
     run.need(pg.evaluate("window.crossOriginIsolated") is True, "crossOriginIsolated 아님 (COOP · COEP)")
@@ -259,7 +260,7 @@ def check_page(pg, fx, run, size, shot):
     run.wait("window.HermesDevice.snapshot().current === %s" % json.dumps(sid_a), "탭 → 기기 칸 (Hermes 디자인)")
     run.wait(scr_has("Hermes 디자인"), "기기 화면 제목")
     run.wait("document.querySelector('[data-slot=message-list]').innerText.includes('버튼 색을 바꿨어요.')", "대화 목록 (굵게 표시 지움)")
-    run.need(pg.locator("[data-slot=message-list] [data-role=working]").count() == 1, "일하는 중 표시")
+    run.need(pg.locator("[data-slot=bottom-slot] [data-slot=working]").count() == 1, "일하는 중 표시")
     got = [r for r in run.reqs if "/api/session?id=claude%3Aaaa&n=20" in r["url"]]
     run.need(got and all(r["headers"].get("x-hermes-web") == "1" for r in got), "대화 요청 X-Hermes-Web: 1")
 
@@ -351,11 +352,12 @@ def check_page(pg, fx, run, size, shot):
     # 게임 칸: 별 받기 + 롬 → 별 받기 해 보기 → 메뉴 (Esc) → 나가기 (x)
     run.key("Tab", 400)
     run.key("ArrowRight", 600)
-    run.wait("%s === 'game' && %s && %s" % (tab_kind(), scr_has("별 받기"), "document.querySelectorAll('#scr .sgrid .gi').length === 2"),
-             "게임 칸 (롬 하나 · 별 받기)")
-    run.need(pg.evaluate("document.querySelector('#scr .gi.sel .sl').innerText") == "Test Quest", "롬 칸 (처음 고른 칸)")
+    run.wait("%s === 'game' && %s && %s" % (tab_kind(), scr_has("Test Quest"), "document.querySelectorAll('#scr .sgrid .gi').length === 4"),
+             "게임 칸 (발표 리모컨 · 상태판 · 롬 하나 · 별 받기)")
+    run.need(pg.evaluate("document.querySelector('#scr .gi.sel .sl').innerText") == "발표 리모컨", "처음 고른 칸 = 첫 칸")
     shot("6_game")
-    run.key("ArrowDown", 300)
+    for _ in range(3):
+        run.key("ArrowDown", 250)
     run.wait("(document.querySelector('#scr .gi.sel .sl') || {}).innerText === '별 받기'", "별 받기 고름")
     run.key("Enter", 600)
     run.wait("!!document.querySelector('#scr .gm canvas')", "별 받기 시작")
@@ -433,8 +435,8 @@ def check_page(pg, fx, run, size, shot):
     # 질문 (ask) = Item + 선택지 칩
     q = brain_asks(fx, "ask")
     run.wait("document.querySelector('[data-slot=prompt-card][data-kind=ask]')", "질문 카드")
-    ask_chip = "[data-slot=prompt-card][data-kind=ask] [data-slot=suggestion]"
-    chips = lambda: [c.inner_text().strip() for c in pg.locator(ask_chip).all()]
+    ask_chip = "[data-slot=prompt-card][data-kind=ask] [data-slot=ask-options] button"
+    chips = lambda: [c.inner_text().strip().split("\n")[0] for c in pg.locator(ask_chip).all()]
     q0, q1 = q["req"]["questions"]
     run.need(chips() == [o["label"] for o in q0["options"]], "질문 칩 %r" % chips())
     run.need(q0["q"] in pg.locator("[data-slot=prompt-card][data-kind=ask]").inner_text(), "질문 글")
@@ -442,7 +444,7 @@ def check_page(pg, fx, run, size, shot):
     # 질문 둘 (1.4 뇌 꼴): 하나 고르면 다음 질문 · 여러 고르기 = ☐ 칩 + 「다 골랐어」 → 다 답하면 /api/answer {id, answers} 한 번
     pg.locator(ask_chip, has_text=q0["options"][1]["label"]).click()
     run.wait("document.querySelector('[data-slot=prompt-card][data-kind=ask]').innerText.includes('2/2')", "다음 질문 (2/2)")
-    run.need(chips() == ["☐ " + o["label"] for o in q1["options"]] + ["다 골랐어"], "여러 고르기 칩 %r" % chips())
+    run.need(chips() == ["☐ " + o["label"] for o in q1["options"]] + ["하나 이상 골라 주세요"], "여러 고르기 칩 %r" % chips())
     run.need(not run.posts("/api/answer")[1:], "질문 하나 남았는데 보냄")
     pg.locator(ask_chip, has_text="☐ " + q1["options"][0]["label"]).click()
     pg.locator(ask_chip, has_text="☐ " + q1["options"][2]["label"]).click()
@@ -481,9 +483,10 @@ def check_page(pg, fx, run, size, shot):
              "파일 줄 둘 (기기 · 옆 칸)", 8000)
     names = pg.evaluate("[...document.querySelectorAll('#scr .hvfile span')].map(e => e.innerText)")
     run.need(names == ["외벽 검토 (최종).pdf", "site.html"], "기기 파일 줄 이름 %r" % names)
-    # 기기 키: ↓ = 파일 고르기 → 가운데 = 뷰어 (그리는 중 → 쪽 그림 360) → → = 다음 쪽 → 가운데 = 2 배 (720) → 끌기 → 화면 키 = 닫기
-    run.key("ArrowDown", 300)
-    run.wait("!!document.querySelector('#scr .hvfile.sel')", "파일 줄 고름")
+    # 기기 키: 맨 아래에서 ↑ ↑ = 첫 파일 고르기 → 가운데 = 뷰어 (그리는 중 → 쪽 그림 720 = 화면 2 배 촘촘) → → = 다음 쪽 → 가운데 = 2 배 (더 촘촘한 그림) → 끌기 → 화면 키 = 닫기
+    run.key("ArrowUp", 250)
+    run.key("ArrowUp", 300)
+    run.wait("(document.querySelector('#scr .hvfile.sel') || {innerText: ''}).innerText.includes('.pdf')", "파일 줄 고름")
     shot("14_doc_rows")
     run.key("Enter", 300)
     run.wait("!!document.querySelector('#scr .pdfv img.pg') && " + scr_has("1 / 3 쪽"), "뷰어 · 1 / 3 쪽", 8000)
@@ -492,16 +495,17 @@ def check_page(pg, fx, run, size, shot):
     pages = lambda: sorted((r["query"]["n"][0], r["query"]["w"][0]) for r in run.log if r["path"] == "GET /api/view/page")
     run.wait("document.querySelector('[data-slot=file-item][data-kind=pdf]').innerText.includes('1 / 3')", "옆 칸 파일 줄 = 기기 쪽")
     pg.wait_for_timeout(400)
-    run.need({("1", "360"), ("2", "360")} <= set(pages()) and pg.evaluate("document.querySelector('#scr .pdfv img.pg').naturalWidth") == 360,
-             "쪽 그림 360 · 다음 쪽 미리 %r" % pages())
+    run.need({("1", "720"), ("2", "720")} <= set(pages()) and pg.evaluate("document.querySelector('#scr .pdfv img.pg').naturalWidth") == 720,
+             "쪽 그림 720 · 다음 쪽 미리 %r" % pages())
     shot("15_doc")
     run.key("ArrowRight", 400)
     run.wait(scr_has("2 / 3 쪽"), "→ = 다음 쪽")
     run.key("Enter", 600)
-    run.wait("document.querySelector('#scr .pdfv img.pg') && document.querySelector('#scr .pdfv img.pg').naturalWidth === 720 && " + scr_has("2×"),
-             "가운데 = 2 배 (쪽 그림 720)", 8000)
+    run.wait("document.querySelector('#scr .pdfv img.pg') && document.querySelector('#scr .pdfv img.pg').naturalWidth > 720 && " + scr_has("2×"),
+             "가운데 = 2 배 (더 촘촘한 쪽 그림)", 8000)
     tf = lambda: pg.evaluate("document.querySelector('#scr .pdfv img.pg').style.transform")
     a = tf()
+    pg.locator("#scr .pdfv").scroll_into_view_if_needed()
     r = pg.locator("#scr .pdfv").bounding_box()
     pg.mouse.move(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
     pg.mouse.down()
@@ -512,14 +516,13 @@ def check_page(pg, fx, run, size, shot):
     shot("16_doc_zoom")
     run.key("Escape", 400)
     run.wait("!document.querySelector('#scr .pdfv') && document.querySelectorAll('#scr .hvfile').length === 2 && !%s.view" % SNAP, "화면 키 = 닫기 → 세션 칸")
-    # 옆 칸 파일 줄 누름 → 기기 뷰어 · 그리기 실패 (503) = 기기 글 + 옆 칸 Alert
+    # 옆 칸 파일 줄 누름 → 큰 창 (1.4.10) · 그리기 실패 (503) = 뇌 오류 글 + 볼 곳
     pg.locator("[data-slot=file-item][data-kind=html]").click()
-    run.wait("!!document.querySelector('[data-slot=file-error]') && " + scr_has("그리기 실패"), "옆 칸 누름 → 뷰어 · 오류 Alert", 8000)
-    run.need(views[html_path]["error"] in pg.locator("#scr .pdfv").inner_text(), "기기 화면에 뇌 오류 글")
+    run.wait("!!document.querySelector('[data-slot=doc-viewer] [data-slot=alert]')", "옆 칸 누름 → 큰 창 · 오류 Alert", 8000)
+    run.need(views[html_path]["error"] in pg.locator("[data-slot=doc-viewer]").inner_text(), "큰 창에 뇌 오류 글")
     shot("17_doc_err")
-    pg.evaluate("document.activeElement && document.activeElement.blur()")
     run.key("Escape", 400)
-    run.wait("!document.querySelector('#scr .pdfv') && !document.querySelector('[data-slot=file-error]')", "닫기 → Alert 사라짐")
+    run.wait("!document.querySelector('[data-slot=doc-viewer]')", "Esc = 큰 창 닫기")
 
     # 자리 · 손가락
     box = pg.evaluate("""() => { const r = id => document.getElementById(id).getBoundingClientRect();
@@ -528,7 +531,7 @@ def check_page(pg, fx, run, size, shot):
     if size == "pc":
         run.need(box["dev"]["right"] <= box["side"]["left"] and box["keys"]["top"] >= box["dev"]["bottom"], "PC = 기기 왼쪽 · 옆 칸 오른쪽 · 키 안내 기기 아래")
     else:
-        run.need(box["dev"]["bottom"] <= box["side"]["top"] <= box["keys"]["top"], "폰 = 기기 위 · 옆 칸 · 키 안내 차례")
+        run.need(box["side"]["bottom"] <= box["dev"]["top"] and box["dev"]["bottom"] <= box["keys"]["top"], "폰 = 옆 칸 위 · 기기 · 키 안내 차례 (1.4.16)")
         run.need(not small_targets(pg), "44 px 안 되는 누를 곳 %r" % small_targets(pg))
     run.need(box["sw"] <= box["iw"], "가로 스크롤 (%s > %s)" % (box["sw"], box["iw"]))
     other = sorted({urllib.parse.urlsplit(r["url"]).path for r in run.reqs} - set(cw_api()))

@@ -62,12 +62,12 @@ export function AddSession() {
     setErr("")
     setQ("")
     fetch("/api/pc/sessions")
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((j) => live && setRows(Array.isArray(j.sessions) ? j.sessions : []))
       .catch(() => {
         if (!live) return
         setRows([])
-        setErr("목록을 못 읽었어요")
+        setErr("목록을 못 읽었어요 · 닫고 다시 열어 주세요")
       })
     return () => {
       live = false
@@ -109,13 +109,14 @@ export function AddSession() {
           <Button
             variant="ghost"
             size="icon"
-            className="size-11 shrink-0 rounded-xl text-muted-foreground md:size-8"
+            className="size-11 shrink-0 flex-col gap-0.5 rounded-xl text-muted-foreground md:size-8"
             aria-label="PC 세션 더하기"
             title="PC 세션 더하기"
           />
         }
       >
         <ListPlusIcon />
+        <span className="text-[11px] leading-none md:hidden">더하기</span>
       </DialogTrigger>
       <DialogContent className="flex max-h-[80dvh] flex-col gap-3 sm:max-w-md">
         <DialogHeader>
@@ -132,7 +133,7 @@ export function AddSession() {
         <div className="-mx-2 min-h-24 overflow-y-auto" data-slot="add-session-list">
           {rows === null ? (
             <Spinner className="mx-auto my-6" aria-label="목록 읽는 중" />
-          ) : !shown.length ? (
+          ) : !shown.length && err ? null : !shown.length ? (
             <p className="px-2 py-6 text-center text-sm text-muted-foreground">{words ? "맞는 세션이 없어요" : "PC 세션이 모두 기기에 보이는 중이에요"}</p>
           ) : (
             shown.map((r) => {

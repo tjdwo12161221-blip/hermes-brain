@@ -8,9 +8,9 @@ import { MeetBar } from "./meet-bar"
 import { PushButton } from "./push-button"
 
 const CONN: Record<Conn, [string, string]> = {
-  wait: ["뇌에 붙는 중", "bg-amber-500"],
-  on: ["뇌 연결됨", "bg-emerald-500"],
-  off: ["뇌 끊김", "bg-destructive"],
+  wait: ["PC 에 붙는 중", "bg-amber-500"],
+  on: ["PC 연결됨", "bg-emerald-500"],
+  off: ["PC 와 끊김", "bg-destructive"],
 }
 
 /** 맨 위 줄: 제어 앱으로 · 폰 알림. 기기만 있는 화면 (1.6.4) 이라 이름 · 연결 표시는 대화 칸이 있을 때만 (기기 상태줄에 뇌 점이 있음). */

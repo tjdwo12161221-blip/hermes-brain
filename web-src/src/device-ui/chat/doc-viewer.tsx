@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { CircleAlertIcon, MonitorSmartphoneIcon, ZoomInIcon, ZoomOutIcon } from "lucide-react"
-import { Alert, AlertTitle } from "@/components/ui/alert"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
@@ -78,6 +78,8 @@ const ZOOMS = [1, 1.5, 2, 3]
 export function DocViewer({ sid, file, onClose }: { sid: string; file: DocFile | null; onClose: () => void }) {
   const [got, setGot] = useState<Got | null>(null)
   const [err, setErr] = useState("")
+  const [hint, setHint] = useState("")
+  const [again, setAgain] = useState(0)
   const [zi, setZi] = useState(0)
   const [cw, setCw] = useState(0)
   const [ch, setCh] = useState(0)
@@ -98,13 +100,20 @@ export function DocViewer({ sid, file, onClose }: { sid: string; file: DocFile |
         const j = await r.json().catch(() => null)
         if (!live) return
         if (r.ok && j?.id && Array.isArray(j.pages) && j.pages.length) setGot(j)
-        else setErr(String(j?.error || ERR[r.status] || "못 열었어요"))
+        else {
+          setErr(String(j?.error || ERR[r.status] || "못 열었어요"))
+          setHint(r.status === 404 ? "지웠거나 옮긴 파일일 수 있어요" : "PC 에서 직접 열어 주세요")
+        }
       })
-      .catch(() => live && setErr("뇌에 못 붙음"))
+      .catch(() => {
+        if (!live) return
+        setErr("PC 와 끊겼어요")
+        setHint("PC 가 켜져 있는지 봐 주세요")
+      })
     return () => {
       live = false
     }
-  }, [sid, file])
+  }, [sid, file, again])
 
   useEffect(() => {
     const el = box.current
@@ -182,6 +191,12 @@ export function DocViewer({ sid, file, onClose }: { sid: string; file: DocFile |
             <Alert variant="destructive" className="m-3 w-auto">
               <CircleAlertIcon aria-hidden="true" />
               <AlertTitle>{err}</AlertTitle>
+              <AlertDescription className="flex flex-col items-start gap-2">
+                {hint}
+                <Button variant="outline" size="sm" className="text-foreground max-md:h-10" onClick={() => setAgain((n) => n + 1)}>
+                  다시 열기
+                </Button>
+              </AlertDescription>
             </Alert>
           ) : !got ? (
             <div className="flex h-full items-center justify-center">

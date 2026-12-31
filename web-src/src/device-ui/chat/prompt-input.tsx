@@ -2,12 +2,10 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { ArrowUpIcon, SquareIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from "@/components/ui/input-group"
-import { device } from "../bridge"
 
 // 글 입력칸 + 보내기 = shadcn.io prompt-input 꼴 (InputGroup · Textarea · 아래 줄에 둥근 보내기 단추).
 // Enter = 보내기 · Shift+Enter = 줄 바꿈 · Esc = 칸 나가기. 기기 L1 · 키보드 L 짧게 = 이 칸으로 (talk).
-// 보내기 = 기기와 같은 길 (/api/tell, 3 초 되돌리기). 못 보내면 글을 남겨 둠. 세션이 없으면 칸을 막음.
-// onSend 가 있으면 그쪽으로 (새 세션 = /api/new).
+// 글 (value) · 보내기 (onSend) 는 옆 칸이 쥠 (side-panel: 세션마다 쓰던 글 따로 · 못 보낸 글 돌려받기). true = 보냄 → 칸을 비움.
 // 1.4.16: 세션이 일하는 중이고 칸이 비었으면 보내기 단추 = 「멈추기」 (onStop, 기기 길게 누르기와 같은 길). 멈추는 중이면 도는 표시.
 // 1.4.18: 폰 (좁은 화면) 은 단추를 글 줄 오른쪽에 (키보드가 올라와도 글과 단추가 같이 보이게). 일하는 중에 글을 쓰면 멈추기 · 보내기 둘 다.
 //         터치 화면 (폴드 펼침 등) 은 Enter 안내 숨김.
@@ -25,23 +23,24 @@ function useNarrow() {
 }
 
 export function PromptInput({
+  value: text,
+  onChange,
   placeholder,
   talk,
-  disabled,
   onSend,
   working,
   stopping,
   onStop,
 }: {
+  value: string
+  onChange: (text: string) => void
   placeholder: string
   talk: number
-  disabled?: boolean
-  onSend?: (text: string) => Promise<boolean>
+  onSend: (text: string) => boolean | Promise<boolean>
   working?: boolean
   stopping?: boolean
   onStop?: () => void
 }) {
-  const [text, setText] = useState("")
   const [busy, setBusy] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   const seen = useRef(talk)
@@ -69,18 +68,11 @@ export function PromptInput({
   }, [])
 
   const send = () => {
-    if (onSend) {
-      if (busy || !text.trim()) return
-      setBusy(true)
-      onSend(text)
-        .then((ok) => {
-          if (ok) setText("")
-        })
-        .finally(() => setBusy(false))
-      return
-    }
-    const r = device()?.send(text)
-    if (r?.ok) setText("")
+    if (busy || !text.trim()) return
+    const r = onSend(text)
+    if (typeof r === "boolean") return r ? onChange("") : undefined
+    setBusy(true)
+    r.then((ok) => ok && onChange("")).finally(() => setBusy(false))
   }
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -103,13 +95,11 @@ export function PromptInput({
         <InputGroupTextarea
           ref={ta}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           aria-label={placeholder}
-          maxLength={2000}
           rows={1}
-          disabled={disabled}
           className={(narrow ? "max-h-32 min-h-11 py-2.5 ps-3 pe-1 " : "max-h-40 min-h-11 p-3 ") + "text-base select-text"}
         />
         <InputGroupAddon align={narrow ? "inline-end" : "block-end"} className={narrow ? "gap-1.5 self-end pb-1.5" : undefined}>
@@ -120,11 +110,11 @@ export function PromptInput({
               variant={text.trim() ? "outline" : "default"}
               size="icon-sm"
               pill
-              className={(text.trim() ? "" : "ms-auto ") + "max-md:size-10"}
+              className={(text.trim() ? "" : "ms-auto ") + "max-md:size-11" + (stopping ? " opacity-60" : "")}
               aria-label={stopping ? "멈추는 중" : "멈추기"}
               title={stopping ? "멈추는 중" : "멈추기"}
-              disabled={disabled || stopping}
-              onClick={onStop}
+              aria-disabled={stopping}
+              onClick={stopping ? undefined : onStop}
               data-slot="stop"
             >
               {stopping ? <Spinner aria-hidden="true" role="presentation" /> : <SquareIcon aria-hidden="true" className="fill-current" />}
@@ -136,9 +126,9 @@ export function PromptInput({
               variant="default"
               size="icon-sm"
               pill
-              className="ms-auto max-md:size-10"
+              className={"ms-auto max-md:size-11" + (busy || !text.trim() ? " opacity-40" : "")}
               aria-label="보내기"
-              disabled={disabled || busy || !text.trim()}
+              aria-disabled={busy || !text.trim()} // disabled 를 쓰면 글 칸 전체가 회색이 됨 (InputGroup 의 has-disabled)
             >
               <ArrowUpIcon aria-hidden="true" strokeWidth={2.5} />
             </InputGroupButton>

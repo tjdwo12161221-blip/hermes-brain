@@ -54,12 +54,25 @@ function Say({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: 
   )
 }
 
+function NoFeed({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <span className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground" role="status" data-slot="no-feed">
+      대화를 못 읽었어요
+      <Button variant="outline" size="sm" className="max-md:h-10" onClick={onRetry}>
+        다시 읽기
+      </Button>
+    </span>
+  )
+}
+
 export function MessageList({
   sid,
   turns,
   working,
   stalled,
   loading,
+  failed,
+  onRetry,
   more,
   onMore,
   view,
@@ -73,6 +86,8 @@ export function MessageList({
   working: boolean
   stalled: string | null
   loading: boolean
+  failed?: boolean // 대화를 못 읽음 → 「다시 읽기」
+  onRetry?: () => void
   more?: boolean
   onMore?: () => void
   view: DeviceView | null
@@ -158,6 +173,8 @@ export function MessageList({
                 <Spinner className="mx-auto" aria-label="대화 불러오는 중" />
               ) : emptyText ? (
                 emptyText
+              ) : failed ? (
+                <NoFeed onRetry={onRetry} />
               ) : sid ? (
                 "아직 대화가 없어요."
               ) : (
@@ -168,6 +185,7 @@ export function MessageList({
         </Empty>
       ) : (
         <MessageGroup>
+          {failed ? <NoFeed onRetry={onRetry} /> : null}
           {more && onMore ? (
             <Button
               variant="ghost"

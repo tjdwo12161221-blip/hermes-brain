@@ -48,6 +48,8 @@ export function turnsOf(feed: Feed | null, tab: DeviceTab | null): Turn[] {
 export function useSessionFeed(tab: DeviceTab | null): {
   turns: Turn[]
   loading: boolean
+  failed: boolean // 한 번도 못 읽음 (1.6.12) → retry
+  retry: () => void
   more: boolean
   loadMore: () => void
 } {
@@ -58,6 +60,8 @@ export function useSessionFeed(tab: DeviceTab | null): {
   const working = tab?.state === "working"
   const [feeds, setFeeds] = useState<Record<string, Feed>>({})
   const [busy, setBusy] = useState("")
+  const [bad, setBad] = useState("")
+  const [again, setAgain] = useState(0)
   const gen = useRef(0)
 
   useEffect(() => {
@@ -66,16 +70,21 @@ export function useSessionFeed(tab: DeviceTab | null): {
     const load = async () => {
       const g = ++gen.current
       setBusy(id)
+      let ok = false
       try {
         const r = await fetch("/api/session?id=" + encodeURIComponent(id) + "&n=" + n, { cache: "no-store" })
         if (r.ok) {
           const j = (await r.json()) as Feed
+          ok = true
           if (live && g === gen.current) setFeeds((f) => ({ ...f, [id]: j }))
         }
       } catch {
-        /* 다음 상태 변화 때 다시 */
+        /* 다음 상태 변화 때 · 「다시 읽기」 때 다시 */
       }
-      if (live && g === gen.current) setBusy("")
+      if (live && g === gen.current) {
+        setBusy("")
+        setBad(ok ? "" : id)
+      }
     }
     load()
     const t = working ? window.setInterval(load, WORKING_MS) : 0
@@ -83,11 +92,11 @@ export function useSessionFeed(tab: DeviceTab | null): {
       live = false
       if (t) window.clearInterval(t)
     }
-  }, [id, sig, working, n])
+  }, [id, sig, working, n, again])
 
   const got = feeds[id]
   // 앞이 더 있고, 받은 차례가 요청만큼 찼을 때만 (뇌가 읽는 범위 끝이면 더 늘려도 같음)
   const more = !!got?.more && (got.feed?.length ?? 0) >= n
   const loadMore = () => setWant((w) => ({ ...w, [id]: n + FEED_N }))
-  return { turns: turnsOf(got ?? null, tab), loading: !!id && busy === id && !got, more, loadMore }
+  return { turns: turnsOf(got ?? null, tab), loading: !!id && busy === id && !got, failed: !!id && bad === id && !got, retry: () => setAgain((x) => x + 1), more, loadMore }
 }

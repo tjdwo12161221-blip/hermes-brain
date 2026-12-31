@@ -10,6 +10,8 @@ import { Suggestion, Suggestions } from "./suggestions"
 //         여럿 고르기 = ☐ 보기 + 맨 아래 꽉 찬 「다 골랐어」
 //  next = suggestion 칩만 (세션 답 끝 「▸ 다음:」 후보), 글 칸 바로 위 자리 (NextChoices)
 
+const toDevice = () => document.getElementById("p2-devbox")?.scrollIntoView({ behavior: "smooth", block: "center" })
+
 function pick(p: DevicePrompt, i: number) {
   device()?.answer(p.sid, p.rid, i)
 }
@@ -17,6 +19,7 @@ function pick(p: DevicePrompt, i: number) {
 function AskOptions({ prompt }: { prompt: DevicePrompt }) {
   // 1.4.18: 보기만 따로 스크롤, 「다 골랐어」 는 그 아래 고정 (길어도 첫 화면에 보이게). 고른 보기 (☑) = 테두리 · 바탕 진하게.
   const done = prompt.options.findIndex((_, i) => (prompt.acts?.[i] ?? "") === "multiDone")
+  const none = !prompt.options.some((o) => o.startsWith("☑")) // 하나도 안 고름 → 못 누르고 까닭을 씀
   return (
     <div className="flex flex-col gap-1.5" data-slot="ask-options">
       <div className="flex max-h-[30dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain" role="group" aria-label={prompt.head || "선택지"}>
@@ -43,8 +46,8 @@ function AskOptions({ prompt }: { prompt: DevicePrompt }) {
         })}
       </div>
       {done >= 0 ? (
-        <Button className="h-11 w-full shrink-0 md:h-9" onClick={() => pick(prompt, done)} data-option={done}>
-          {prompt.options[done]}
+        <Button className="h-11 w-full shrink-0 md:h-9" onClick={() => pick(prompt, done)} disabled={none} data-option={done}>
+          {none ? "하나 이상 골라 주세요" : prompt.options[done]}
         </Button>
       ) : null}
     </div>
@@ -56,7 +59,7 @@ function Choices({ prompt, label }: { prompt: DevicePrompt; label: string }) {
   return (
     <Suggestions aria-label={label} className="max-md:flex-wrap max-md:gap-1.5 max-md:overflow-visible">
       {prompt.options.map((o, i) => (
-        <Suggestion key={i} text={o} onPick={() => pick(prompt, i)} data-option={i} className="max-md:h-10 max-md:px-3" />
+        <Suggestion key={i} text={o} onPick={() => pick(prompt, i)} data-option={i} className="max-md:h-11 max-md:min-w-11 max-md:px-3.5" />
       ))}
     </Suggestions>
   )
@@ -65,7 +68,8 @@ function Choices({ prompt, label }: { prompt: DevicePrompt; label: string }) {
 function Confirmation({ prompt }: { prompt: DevicePrompt }) {
   const n = prompt.options.length
   // 단추 차례 = 거부 → (항상 허용) → 허용 (confirmation 꼴: 끝이 기본 단추)
-  const order = [n - 1, ...prompt.options.slice(1, -1).map((_, k) => k + 1), 0]
+  // 위험한 명령 = 거부만 (허용은 기기에서 1.5 초 길게, 뇌도 옆 칸 허용을 막음)
+  const order = prompt.danger ? [n - 1] : [n - 1, ...prompt.options.slice(1, -1).map((_, k) => k + 1), 0]
   return (
     <Item size="sm" variant="outline" className="border-warning/60 bg-warning/5" data-slot="prompt-card" data-kind="perm">
       <ItemMedia variant="icon">
@@ -73,7 +77,7 @@ function Confirmation({ prompt }: { prompt: DevicePrompt }) {
       </ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle>{`${prompt.tool || "도구"} 허락 요청`}</ItemTitle>
-        {prompt.why ? <ItemDescription>{prompt.why}</ItemDescription> : null}
+        {prompt.why ? <ItemDescription className="line-clamp-none">{prompt.why}</ItemDescription> : null}
       </ItemContent>
       {prompt.desc ? (
         <pre className="max-h-32 basis-full overflow-auto rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs break-all whitespace-pre-wrap select-text">
@@ -93,6 +97,11 @@ function Confirmation({ prompt }: { prompt: DevicePrompt }) {
           ))}
         </div>
       ) : null}
+      {prompt.danger ? (
+        <p className="basis-full text-sm font-medium text-destructive" data-slot="prompt-danger">
+          위험한 명령이에요 · 기기 화면에서 「허용」을 고르고 가운데를 1.5초 눌러야 허락돼요
+        </p>
+      ) : null}
       <ItemActions className="basis-full flex-wrap justify-end">
         {order.map((i) => (
           <Button
@@ -106,6 +115,11 @@ function Confirmation({ prompt }: { prompt: DevicePrompt }) {
             {prompt.options[i]}
           </Button>
         ))}
+        {prompt.danger ? (
+          <Button size="sm" className="max-md:h-11 max-md:px-4" onClick={toDevice}>
+            기기로 가기
+          </Button>
+        ) : null}
       </ItemActions>
     </Item>
   )
@@ -118,10 +132,10 @@ function Question({ prompt }: { prompt: DevicePrompt }) {
         <MessageCircleQuestionIcon className="text-info" aria-hidden="true" />
       </ItemMedia>
       <ItemContent className="min-w-0">
-        <ItemTitle>{prompt.head || "질문"}</ItemTitle>
-        {prompt.desc ? <ItemDescription>{prompt.desc}</ItemDescription> : null}
+        <ItemTitle className="line-clamp-none">{prompt.head || "질문"}</ItemTitle>
+        {prompt.desc ? <ItemDescription className="line-clamp-none text-[15px] text-foreground">{prompt.desc}</ItemDescription> : null}
         {prompt.why ? (
-          <ItemDescription className="font-medium text-destructive" data-slot="prompt-why">
+          <ItemDescription className="line-clamp-none font-medium text-destructive" data-slot="prompt-why">
             {prompt.why}
           </ItemDescription>
         ) : null}

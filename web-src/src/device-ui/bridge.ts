@@ -18,7 +18,10 @@ export type DeviceTab = {
   unseen: boolean
   since: number | null // 일하는 중이면 지금 차례가 몇 초째인지 (뇌가 준 값, 받은 때 기준)
   stopping: boolean // 멈추기를 보냈고 아직 일하는 중
+  fails: DeviceFail[] // 끝내 못 들어간 말 (1.6.12: 뇌가 다시 켜짐 · PC 앱에 못 넣음, 하루 동안)
 }
+
+export type DeviceFail = { mid: string; text: string; why: string }
 
 /** 지금 칸 세션이 묻는 것 (허락 · 선택지). options 차례 = answer 의 번호. */
 export type DevicePrompt = {
@@ -33,7 +36,11 @@ export type DevicePrompt = {
   options: string[]
   descs: string[] // 보기마다 설명 (없으면 "")
   acts: string[] // 보기마다 할 일 (opt · multiDone · text · allow …)
+  danger?: boolean // 위험한 명령 = 허용은 기기에서만 (1.5 초 길게)
 }
+
+/** 못 보낸 글 · 취소한 글 = 글 칸으로 돌려줌 (n = 몇 번째 · why = 까닭, 취소면 "") */
+export type DeviceBack = { n: number; sid: string; text: string; why: string }
 
 /** 답 속 파일 (AI 답의 Windows 경로 중 PDF · HTML · 그림). path = 답 원문 글자 그대로. */
 export type DocFile = { path: string; name: string; kind: "pdf" | "html" | "img" }
@@ -59,6 +66,8 @@ export type DeviceSnap = {
   prompt: DevicePrompt | null
   pending: DevicePending | null
   talk: number // L1 · 키보드 L 을 짧게 누를 때마다 +1 (글 입력칸으로)
+  back: DeviceBack | null
+  kept: number // 끊겨서 쌓아 둔 말 수 (다시 붙으면 저절로 보냄)
   view: DeviceView | null
   meet: DeviceMeet | null
   accts: DeviceAcct[] // 옆 칸 「새 세션」 에서 고를 AI · 계정 (쓸 수 있는 것만) · def = 기본
@@ -85,6 +94,7 @@ export interface HermesDevice {
   files(text: string): DocFile[] // 답 원문 → 파일 (기기 세션 칸과 같은 규칙)
   meet(act: "go" | "end" | "show" | "stay"): void // 끊긴 녹음 이어서 · 끝내기 · 녹음 화면 보기
   open(sid: string, path: string): boolean // 기기 화면에 뷰어 열기 (그 세션 칸으로 가서)
+  drop(sid: string, mid: string): void // 못 넣은 말 치우기
 }
 
 declare global {
@@ -93,7 +103,7 @@ declare global {
   }
 }
 
-const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0, view: null, meet: null, accts: [] }
+const EMPTY: DeviceSnap = { conn: "wait", tabs: [], current: "", prompt: null, pending: null, talk: 0, back: null, kept: 0, view: null, meet: null, accts: [] }
 
 export function device(): HermesDevice | null {
   return window.HermesDevice ?? null

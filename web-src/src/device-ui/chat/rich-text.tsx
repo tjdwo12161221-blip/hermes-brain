@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 
 // 옆 칸 답 글 = 마크다운 일부만 살림 (기기 작은 화면은 plain 그대로): 문단 · 글머리표 · 번호 목록 · 제목 · 코드 칸 ·
@@ -56,7 +56,7 @@ function inline(text: string, key: string): ReactNode[] {
   return out
 }
 
-type List = { k: "ul" | "ol"; items: string[] }
+type List = { k: "ul" | "ol"; items: string[]; start?: number }
 type Block =
   | { k: "p"; lines: string[] }
   | { k: "h"; text: string }
@@ -66,7 +66,7 @@ type Block =
   | List
 
 const BULLET = /^\s*[-*•]\s+(.*)$/
-const NUMBER = /^\s*\d+[.)]\s+(.*)$/
+const NUMBER = /^\s*(\d+)[.)]\s+(.*)$/
 const SUM = /^[\s>*_-]*▸\s*요약\s*[:：]\s*(.+?)\s*$/
 const ROW = /^\s*\|.*\|\s*$/
 const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
@@ -114,9 +114,9 @@ function blocks(src: string): Block[] {
     const n = b ? null : NUMBER.exec(ln)
     if (b || n) {
       const kind = b ? "ul" : "ol"
-      const text = (b ?? n)![1]
+      const text = b ? b[1] : n![2]
       if (isList(last) && last.k === kind && !prevBlank) last.items.push(text)
-      else out.push({ k: kind, items: [text] })
+      else out.push({ k: kind, items: [text], start: n ? +n[1] : undefined }) // 사이에 글이 끼어도 번호가 이어지게
       continue
     }
     // 목록 바로 아래 들여 쓴 줄 = 그 항목에 이어 붙임
@@ -125,6 +125,35 @@ function blocks(src: string): Block[] {
     else out.push({ k: "p", lines: [ln] })
   }
   return out
+}
+
+/** 표 = 옆으로 밀어 봄. 오른쪽에 더 있으면 끝을 흐리게 (잘린 게 아니라 더 있다는 표시). */
+function Wide({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const b = box.current
+    if (!b) return
+    const on = () => setMore(b.scrollWidth - b.scrollLeft - b.clientWidth > 4)
+    on()
+    const ro = new ResizeObserver(on)
+    ro.observe(b)
+    b.addEventListener("scroll", on, { passive: true })
+    return () => {
+      ro.disconnect()
+      b.removeEventListener("scroll", on)
+    }
+  }, [])
+  return (
+    <div
+      ref={box}
+      className={"hd-noscroll -mx-1 max-w-full overflow-x-auto overscroll-x-contain" + (more ? " [mask-image:linear-gradient(to_right,black_calc(100%-36px),transparent)]" : "")}
+      data-slot="table"
+      data-more={more || undefined}
+    >
+      {children}
+    </div>
+  )
 }
 
 /** 답 원문 (마크다운) → 문단 · 목록 · 코드 칸. */
@@ -150,7 +179,7 @@ export function RichText({ text }: { text: string }) {
           )
         if (b.k === "table")
           return (
-            <div key={k} className="hd-noscroll -mx-1 max-w-full overflow-x-auto overscroll-x-contain" data-slot="table">
+            <Wide key={k}>
               <table className="min-w-full border-collapse text-[13px] leading-snug">
                 <tbody>
                   {b.rows.map((r, j) => (
@@ -164,7 +193,7 @@ export function RichText({ text }: { text: string }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </Wide>
           )
         if (b.k === "h")
           return (
@@ -189,7 +218,7 @@ export function RichText({ text }: { text: string }) {
             {items}
           </ul>
         ) : (
-          <ol key={k} className={"list-decimal " + cls}>
+          <ol key={k} start={b.start} className={"list-decimal " + cls}>
             {items}
           </ol>
         )

@@ -36,7 +36,7 @@ export function FileList({ sid, files, view }: { sid: string; files: DocFile[]; 
                 <Icon aria-hidden="true" />
               </ItemMedia>
               <ItemContent className="min-w-0">
-                <ItemTitle className="w-full truncate">{f.name}</ItemTitle>
+                <ItemTitle className="line-clamp-2 w-full break-all">{f.name}</ItemTitle>
                 <ItemDescription className="truncate">
                   {v?.state === "ok" ? `${KIND[f.kind]} · 기기 화면 ${v.page} / ${v.pages} 쪽` : `${KIND[f.kind]} · 눌러서 크게 보기`}
                 </ItemDescription>
@@ -53,7 +53,7 @@ export function FileList({ sid, files, view }: { sid: string; files: DocFile[]; 
               <Alert variant="destructive" data-slot="file-error">
                 <CircleAlertIcon aria-hidden="true" />
                 <AlertTitle>{v.error || "못 열었어요"}</AlertTitle>
-                <AlertDescription className="break-all">{f.name}</AlertDescription>
+                <AlertDescription>PC 에서 직접 열어 주세요</AlertDescription>
               </Alert>
             ) : null}
           </div>

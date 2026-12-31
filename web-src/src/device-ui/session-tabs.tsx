@@ -11,15 +11,16 @@ import { device, type DeviceSnap, type DeviceTab } from "./bridge"
 
 export const NEW = "@new"
 
-// 기기 불빛과 같은 색: 일하는 중 = 파랑 (숨쉼) · 물음 = 주황 · 새 답 = 초록
+// 기기 불빛과 같은 색: 일하는 중 = 파랑 (숨쉼) · 답 기다림 = 주황 · 새 답 = 초록 · 멈춤 = 빨강 (1.6.12)
 function dotOf(t: DeviceTab) {
   if (t.state === "working") return "bg-[#0a84ff] animate-pulse"
   if (t.state === "question") return "bg-[#ff9f0a]"
+  if (t.state === "stalled") return "bg-destructive"
   if (t.unseen) return "bg-[#34c759]"
   return ""
 }
 
-const STATE_TEXT: Record<string, string> = { working: "일하는 중", question: "물음", stalled: "멈춤" }
+const STATE_TEXT: Record<string, string> = { working: "일하는 중", question: "답 기다림", stalled: "멈춤" }
 
 export function Logo({ kind }: { kind: string }) {
   const src = device()?.logo(kind) ?? ""
@@ -65,7 +66,8 @@ export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: b
             <span className="flex size-4 items-center justify-center rounded-[23%] bg-primary text-primary-foreground">
               <PlusIcon className="size-3!" strokeWidth={3} />
             </span>
-            <span className="max-md:sr-only">새 세션</span>
+            <span className="md:hidden">새로</span>
+            <span className="max-md:hidden">새 세션</span>
           </TabsTrigger>
           {snap.tabs.map((t) => {
             const dot = dotOf(t)
@@ -88,7 +90,7 @@ export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: b
                 <Logo kind={t.kind} />
                 <span className="min-w-0 truncate">{t.title}</span>
                 {t.acct ? <span className="shrink-0 text-xs font-normal text-muted-foreground">{t.acct}</span> : null}
-                {dot ? <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden /> : null}
+                {dot ? <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden data-dot={t.state || "new"} /> : null}
                 {st ? <span className="sr-only">{st}</span> : null}
               </TabsTrigger>
             )
