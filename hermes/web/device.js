@@ -325,7 +325,7 @@ const MUSE = (() => {
   function turns(s) {
     if (!s) return [];
     const f = feeds[s.id], F = f && f.feed && f.feed.length ? f.feed : (s.ask || s.text ? [{ me: s.ask || "", items: s.text ? [{ t: s.text, final: s.state !== "working" }] : [] }] : []);
-    const r = s.req, nx = !!r && r.kind !== "perm" && r.kind !== "ask" && (r.options || []).length > 0 && !M.sent[r.id];
+    const r = s.req, nx = !!r && r.kind !== "perm" && r.kind !== "ask" && (r.options || []).length > 0 && !isSent(r);
     return F.slice().reverse().map((t, i, all) => {
       const its = (t.items || []).filter(x => x && x.t), fin = its.filter(x => x.final), mid = its.filter(x => !x.final);
       const raw = fin.map(x => x.t).join("\n\n");
@@ -344,7 +344,7 @@ const MUSE = (() => {
     return F;
   }
   function opts(s) {
-    const r = s && s.req; if (!r || M.sent[r.id]) return null;
+    const r = s && s.req; if (!r || isSent(r)) return null;
     if (r.kind === "perm") return { head: r.danger ? "위험 · 해도 돼?" : "해도 돼?", danger: !!r.danger, list: [{ t: "허용", act: "allow" }].concat(r.always ? [{ t: "항상 허용 · " + r.always, act: "always" }] : [], [{ t: "거부", act: "deny" }]) };
     if (r.kind === "ask") {
       const A = askOf(r); if (!A) return null;
@@ -402,6 +402,17 @@ const MUSE = (() => {
     queueSend({ r, body: { id: r.id, behavior: it.act === "deny" ? "deny" : "allow", always: it.act === "always" }, sid: s.id, stay: true, now,
                 msg: it.act === "deny" ? "거부함" : it.act === "always" ? "항상 허용함" : "허용함" });
   }
+  // 1.6.12 보낸 답 = 선택지 숨김 (M.sent[id] = 1 → 뇌가 받으면 받은 때). 안 들어갔으면 다시 보임: 뇌가 거절 · 못 보낸 말에서 지움 (unsent),
+  //  물음이 사라졌다 같은 번호로 다시 옴 (PC 앱에 못 넣음 → sentTrack), 받았다는데 SENT_MS 뒤에도 열려 있음 (허락 · 질문만: 다음 후보는 말이 들어가야 닫힘)
+  const SENT_MS = 6000;
+  function isSent(r) {
+    if (OUTQ.list.some(x => x.rid === r.id || (x.body && x.body.id === r.id))) return true;   // 못 보낸 말에 쌓여 있음
+    const t = M.sent[r.id]; if (!t) return false;
+    if (t > 1 && (r.kind === "ask" || r.kind === "perm") && lastOk - t > SENT_MS) { unsent({ rid: r.id }); return false }
+    return true;
+  }
+  function sentOk(p) { const id = p && (p.rid || (p.body && p.body.id)); if (id && M.sent[id]) M.sent[id] = Date.now() }
+  function sentTrack(d) { const open = new Set((d.sessions || []).map(x => x.req && x.req.id)); Object.keys(M.sent).forEach(id => { if (M.sent[id] > 1 && !open.has(id)) unsent({ rid: id }) }) }
   function unsent(p) { const id = p && (p.rid || (p.body && p.body.id)); if (id) { delete M.sent[id]; if (M.ask && M.ask.rid === id) M.ask = null } }
   function view(v, hint) {
     const T = tabNow(), s = sess(), [txt, col] = stateText(s);
@@ -456,7 +467,7 @@ const MUSE = (() => {
       }
       if (r.kind === "ask" && O.q) {                                // AI 가 묻는 중 = 질문 글을 카드로 (다음 후보와 다른 모양)
         const c = el("div", "hvcard ask" + (O.review ? " rv" : "")); c.appendChild(el("div", "ct", O.review ? "고른 답 · 줄 = 고치기" : ["질문", O.qn, O.tag, O.multi ? "여럿 고르기" : ""].filter(Boolean).join(" · ")));
-        c.appendChild(el("div", "cx", O.review ? "보내기를 길게 누르면 한 번에 보냄" : O.q)); b2.appendChild(c);
+        c.appendChild(el("div", "cx", O.review ? "보내기를 길게 누르면 한 번에 보냄" : O.q)); if (r.why) c.appendChild(el("div", "ca why", r.why)); b2.appendChild(c);
       }
       M.osel = Math.max(0, Math.min(O.list.length - 1, M.osel));
       const ob = el("div", "hvopts" + (r.kind === "ask" ? " ask" : r.kind === "perm" ? "" : " nx") + (r.danger ? " danger" : "")); if (r.kind !== "ask") ob.appendChild(el("div", "hvoh", O.head));
@@ -560,7 +571,7 @@ const MUSE = (() => {
     const i = Math.max(0, Math.min(O.list.length - 1, M.osel)), it = O.list[i];
     return sends(s, it) ? { s, it, i, red: !!O.danger && it.act !== "deny" } : null;
   }
-  return { here, view, roll, click, hold, talk: () => false, led: () => null, turns, opts, files, pick, unsent, sent, stateText, sends, target };
+  return { here, view, roll, click, hold, talk: () => false, led: () => null, turns, opts, files, pick, unsent, sentOk, sentTrack, sent, stateText, sends, target };
 })();
 const BODY = { w: 70.22, h: 78.18 };
 const WIN = { x: 4.50, y: 3.80, w: 38.22, h: 66.78 };
@@ -1744,12 +1755,12 @@ async function doSend(p) {
     const j = await res.json(); ok = !!j.ok; err = j.error || ""; how = j.how || ""; mid = j.mid != null ? j.mid : null;
   } catch (e) { err = "뇌에 못 보냈어요"; down = e instanceof TypeError || (e && (e.name === "TimeoutError" || e.name === "AbortError")) }
   if (!ok && down && p.cid && path) {                                   // 12 연결이 안 됨 → 쌓아 두고 다시 붙으면 보냄
-    outqAdd({ cid: p.cid, path, body, sid: p.sid || "", label: String(p.label || p.msg || "").replace(/^보냄 · /, "").slice(0, 40), at: Date.now() });
+    outqAdd({ cid: p.cid, path, body, rid: p.rid || (p.body && p.body.id) || "", sid: p.sid || "", label: String(p.label || p.msg || "").replace(/^보냄 · /, "").slice(0, 40), at: Date.now() });
     if (p.hand && p.hand.done) p.hand.done();
     edge(); toast("못 보냄 · 다시 붙으면 보냄"); draw(); return;
   }
-  if (!ok) { edge(); if (p.hand && p.hand.fail) p.hand.fail(); toast(err || "못 보냈어요"); return }
-  obMark(p.sid, how, mid);
+  if (!ok) { edge(); if (p.hand && p.hand.fail) p.hand.fail(); MUSE.unsent(p); toast(err || "못 보냈어요"); draw(); return }
+  obMark(p.sid, how, mid); MUSE.sentOk(p);
   if (p.hand && p.hand.done) p.hand.done();
   if (p.tell && !p.dfix && p.text && p.text.length <= 80) PHR.last = p.text;   // 자주 쓰는 말에 「방금 보낸 말 넣기」
   if (p.stop) { HD.stopAt[p.sid] = Date.now(); hdNotify() }
@@ -1976,13 +1987,19 @@ async function obCancel(sid, mid) {
     if (!j.ok) { edge(); toast(j.error || "못 뺐어요"); return }
     const s = find(sid); if (s && Array.isArray(s.outbox)) s.outbox = s.outbox.filter(o => o.mid !== mid);
     beep([392], 0.08, 0.12); hap("tick"); toast("취소함");
-    const c = cur(); if (c.v === "lst" && c.k === "outbox" && !obRows(c).length) stack.pop();
+    const c = cur(); c.key = null; if (c.v === "lst" && c.k === "outbox" && !obRows(c).length) stack.pop();
     draw(); setTimeout(poll, 300);
   } catch (e) { edge(); toast("뇌에 못 붙었어요") }
 }
 function obRows(c) {
-  const s = find(c.sid), rows = obQueued(s).map(o => ({ l: o.text, v: "대기", hold: () => obCancel(c.sid, o.mid) }));
-  OUTQ.list.forEach(x => rows.push({ l: x.label, v: "못 보냄", hold: () => { outqDrop(x.cid); toast("지움"); const c2 = cur(); if (c2.v === "lst" && c2.k === "outbox" && !obRows(c2).length) stack.pop(); draw() } }));
+  const s = find(c.sid), late = f => () => { if (Date.now() - (c.slid || 0) < 1000) { edge(); return } f() };   // 고른 말이 방금 들어가 줄이 바뀜 → 이번 누름은 버림
+  const rows = obQueued(s).map(o => ({ key: "m" + o.mid, l: o.text, v: "대기", hold: late(() => obCancel(c.sid, o.mid)) }));
+  OUTQ.list.forEach(x => rows.push({ key: "c" + x.cid, l: x.label, v: "못 보냄", hold: late(() => { outqDrop(x.cid); MUSE.unsent(x); toast("지움"); const c2 = cur(); c2.key = null; if (c2.v === "lst" && c2.k === "outbox" && !obRows(c2).length) stack.pop(); draw() }) }));
+  if (rows.length) {                                                // 1.6.12 앞말이 들어가 줄이 밀려도 고른 말 그대로 (전엔 번호라 다른 말이 취소됨)
+    const i = c.key && c.at === c.sel ? rows.findIndex(r => r.key === c.key) : -1;
+    if (c.key && c.at === c.sel && i < 0) c.slid = Date.now();
+    c.sel = i >= 0 ? i : Math.max(0, Math.min(rows.length - 1, c.sel || 0)); c.at = c.sel; c.key = rows[c.sel].key;
+  }
   return rows;
 }
 // 12 끊겨도 안 잃음: tell · cut · 답에 cid. 연결이 안 되면 여기 쌓았다가 다시 붙으면 차례대로 (같은 cid → 뇌가 두 번 안 넣음)
@@ -2001,7 +2018,7 @@ async function outqFlush() {
       if (NET_DOWN.includes(res.status)) break;
       const j = await res.json().catch(() => ({}));
       outqDrop(x.cid);
-      if (j.ok) { obMark(x.sid, j.how, j.mid); hap("tick"); toast("보냄 · " + x.label) } else { edge(); toast((j.error || "못 보냄") + " · " + x.label) }
+      if (j.ok) { obMark(x.sid, j.how, j.mid); MUSE.sentOk(x); hap("tick"); toast("보냄 · " + x.label) } else { MUSE.unsent(x); edge(); toast((j.error || "못 보냄") + " · " + x.label) }
     }
   } finally { OUTQ.busy = false; draw() }
 }
@@ -2059,6 +2076,8 @@ function sleepNow() {
 // 1.6.10 꺼진 화면 = 화면 키만. 키마다 누를 때 keyAt() 을 적어 두고 길게 · 반복 · 뗌은 keyLive() 일 때만 씀 → 꺼진 채 누른 키 (−1) · 누른 채 꺼진 키는 끝까지 버림
 function keyAt() { return sleeping ? -1 : offN }
 function keyLive(at) { return !sleeping && at === offN }
+// 1.6.12 누른 순간의 자리 (깊이 · 화면 · 세션). 누르고 있는 사이 다른 화면 · 세션으로 바뀌면 가운데 누름은 버림 (옆 세션 멈추기 막음)
+function keySpot() { const c = cur(), T = tabNow(); return [stack.length, c.v, c.k || "", c.id || c.sid || "", c.v === "home" ? (T.sid || T.k) : ""].join("|") }
 function input() { lastInput = Date.now(); document.body.classList.remove("dim"); if (BOARD.shown) { BOARD.manual = false; BOARD.shown = false; sleeping = false; draw(); return true } if (sleeping) { sleeping = false; draw(); return true } return false }
 function roll(d) { inRoll = true; try { roll0(d) } finally { inRoll = false } }
 function roll0(d) {
@@ -2316,19 +2335,19 @@ function esc() {
 }
 (function padInput() {
   const p = $("pad"), LOCAL = { R: "U", D: "R", L: "D", U: "L" };
-  let dir = null, t1 = null, t2 = null, rep = null, held = false, hc = false, at = -1;
+  let dir = null, t1 = null, t2 = null, rep = null, held = false, hc = false, at = -1, spot = "";
   p.addEventListener("contextmenu", e => e.preventDefault());
   const clear = () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(rep); t1 = t2 = rep = null };
   p.addEventListener("pointerdown", e => {
     e.preventDefault(); if (dir) return; try { p.setPointerCapture(e.pointerId) } catch (x) {}
     const r = p.getBoundingClientRect(), dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
     dir = Math.hypot(dx, dy) < Math.max(r.width / 2 * 0.4, 22) ? "C" : Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "R" : "L") : (dy > 0 ? "D" : "U");
-    p.dataset.dir = dir === "C" || !(game || land) ? dir : LOCAL[dir]; held = false; at = keyAt();
+    p.dataset.dir = dir === "C" || !(game || land) ? dir : LOCAL[dir]; held = false; at = keyAt(); spot = keySpot();
     if (sleeping && !game) return;                                  // 꺼진 화면 = 화면 키만
     beep([1600], 0.008, 0.04);
     if (game) { if (dir === "C") { game.exitAt = Date.now() + GAME_MENU_MS; t2 = setTimeout(() => { held = true; if (game) gameMenu() }, GAME_MENU_MS) } else gpad(dir, true); return }
     if (BOARD.shown) { at = -1; input(); return }                   // 켜진 상태판 = 이 누름은 닫기만
-    if (dir === "C") { if (hcStart()) { hc = true; return } t1 = setTimeout(() => { if (!keyLive(at)) return; held = true; hold() }, 600); return }   // 1.5 보내는 줄 = 길게 눌러 확정
+    if (dir === "C") { if (hcStart()) { hc = true; return } t1 = setTimeout(() => { if (!keyLive(at)) return; held = true; if (spot !== keySpot()) { edge(); return } hold() }, 600); return }   // 1.5 보내는 줄 = 길게 눌러 확정
     if (dir === "L" || dir === "R") { padSide(dir === "R" ? 1 : -1); return }
     const d = dir === "D" ? 1 : -1; roll(d);
     rep = setTimeout(function again() { if (!dir || !keyLive(at)) return; roll(d); rep = setTimeout(again, S.repeatMs || 130) }, 400);
@@ -2337,7 +2356,7 @@ function esc() {
     if (!dir) return; const was = dir, cut = e && e.type === "pointercancel"; dir = null; delete p.dataset.dir; clear();
     if (game) { if (was === "C") { if (cut && game.exitAt && !held) game.flash = { t: "누름이 끊겼어요 (브라우저)", until: Date.now() + 2000 }; game.exitAt = 0; if (game.menu && !held && !cut) menuAct(game) } else gpad(was, false); return }
     if (hc) { hc = false; hcEnd(); return }
-    if (was === "C" && !held && !cut && keyLive(at)) click();
+    if (was === "C" && !held && !cut && keyLive(at) && spot === keySpot()) click();
   };
   p.addEventListener("pointerup", end); p.addEventListener("pointercancel", end);
   p.addEventListener("wheel", e => { e.preventDefault(); if (game || sleeping || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; roll(e.deltaY > 0 ? 1 : -1) }, { passive: false });
@@ -2963,7 +2982,7 @@ async function poll() {
     if (DEMO) d = data || demoData();
     else { const on = !sleeping && !document.body.classList.contains("dim") && document.visibilityState === "visible" ? 1 : 0;
            const r = await fetch("/api/state?dev=1&on=" + on + "&idle=" + Math.round((Date.now() - lastInput) / 1000), { cache: "no-store" }); if (!r.ok) throw 0; d = await r.json() }
-    lastOk = Date.now(); trackSess(d); obTrack(d); linkOk(true); msgTrack(d);
+    lastOk = Date.now(); trackSess(d); obTrack(d); MUSE.sentTrack(d); linkOk(true); msgTrack(d);
     let rung = null;                                  // 종 (1.4.23): 뇌의 rang.at 이 커지면 울림 (처음 본 값 = 기준)
     if (!DEMO) { const ra = d.rang && +d.rang.at || 0;
       if (rangAt == null) rangAt = ra;

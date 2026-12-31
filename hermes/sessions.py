@@ -288,9 +288,9 @@ class Brain:
             r["state"] = "question"
             r["req"] = {"id": rid, "kind": "ask", "questions": qs, "via": "app", "pc": True}
             if self.apps.in_use():                         # PC 를 쓰는 중 → 기기는 보기만, 답은 PC 에서
-                r["note"] = appask.IN_USE
-            elif why:
-                r["note"] = why
+                why = appask.IN_USE
+            if why:                                        # why = 질문 카드에 한 줄 (1.6.12: 전엔 왜 안 들어갔는지 안 보였음)
+                r["note"] = r["req"]["why"] = why
 
     def _answer_app(self, sid, t, body):
         a, local = self._split(sid)

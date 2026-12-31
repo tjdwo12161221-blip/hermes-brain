@@ -120,6 +120,11 @@ function Question({ prompt }: { prompt: DevicePrompt }) {
       <ItemContent className="min-w-0">
         <ItemTitle>{prompt.head || "질문"}</ItemTitle>
         {prompt.desc ? <ItemDescription>{prompt.desc}</ItemDescription> : null}
+        {prompt.why ? (
+          <ItemDescription className="font-medium text-destructive" data-slot="prompt-why">
+            {prompt.why}
+          </ItemDescription>
+        ) : null}
       </ItemContent>
       <div className="basis-full min-w-0">
         <AskOptions prompt={prompt} />
