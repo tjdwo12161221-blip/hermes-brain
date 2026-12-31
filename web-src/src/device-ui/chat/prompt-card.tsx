@@ -4,7 +4,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { device, type DevicePrompt } from "../bridge"
 import { Suggestion, Suggestions } from "./suggestions"
 
-// 세션이 묻는 것. 누르면 기기와 같은 길 (3 초 보내기 막대 → 전환 키 · 취소 단추로 되돌림).
+// 세션이 묻는 것. 누르면 기기와 같은 길 (3 초 보내기 막대 → 아래 키 · 취소 단추로 되돌림).
 //  perm = shadcn.io confirmation 꼴 (Item + 단추): 도구 · 까닭 · 할 일 + 거부 · 항상 허용 · 허용
 //  ask  = 질문 Item + 보기 세로 목록 (이름 + 설명, 1.4.16: 칩 줄은 폰에서 잘려서). 질문이 여럿이면 기기가 하나씩 (head 「· 1/2」),
 //         여럿 고르기 = ☐ 보기 + 맨 아래 꽉 찬 「다 골랐어」

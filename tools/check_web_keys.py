@@ -5,7 +5,7 @@
 
 보는 것: 1 꺼진 화면 = 화면 키만 (짧게 = 켜기 · 1 초 길게 = 안 켜고 진동 · 다른 키 · L1 은 안 먹음 · 누른 채 꺼진 키도) · 상태판 ·
 길게 확정 중에 화면을 끄면 안 보냄 · 2 갤러리 위아래 = 줄 · 좌우 = 한 장 · 3 잠깐 뜨는 알림 = 위쪽 진한 띠 (자리 · 색 · 나누기 · ✓ !) ·
-4 잠금 화면 알림 = 큰 초록 칸 두 줄. CSP 위반 · 페이지 오류 0.
+4 잠금 화면 알림 = 큰 초록 칸 두 줄 · 5 아래 키 = 짧게 뒤로 · 0.4 초 길게 세션 칸 ↔ 앱 칸 (01/01). CSP 위반 · 페이지 오류 0.
 """
 import argparse
 import copy
@@ -62,7 +62,7 @@ def check_screen_key(pg, fx, run, shot):
         ks.press(k, ms)
         run.need(ev(OFF), "1 꺼진 화면에서 %s (%d ms) = 안 먹음" % (k, ms))
         ev("sleeping || hvScreen()")
-    for k in ("Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "h", "Home", "l"):
+    for k in ("Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Backspace", "h", "l"):
         run.key(k, 80)
         run.need(ev(OFF), "1 꺼진 화면에서 글쇠 %s = 안 먹음" % k)
         ev("sleeping || hvScreen()")
@@ -134,11 +134,12 @@ def check_screen_key(pg, fx, run, shot):
         run.need(ev("BOARD.shown") and hint() == "아무 키 = 닫기", "1 켜진 상태판 글 %r" % hint())
         ks.press(k)
         run.need(not ev("sleeping || BOARD.shown"), "1 켜진 상태판 = %s 가 닫기만" % k)
-    # PC 글쇠 Home (전환 길게) 도 닫기만 (뒤로 나가지 않음)
-    ev("stack.push({ v: 'settings', sel: 0 }); BOARD.manual = true; draw()")
-    n = ev("stack.length")
-    run.key("Home", 200)
-    run.need(not ev("BOARD.shown") and ev("stack.length") == n, "1 켜진 상태판 = PC Home 이 닫기만")
+    # PC 글쇠 Tab · Backspace (아래 키 길게 · 짧게) 도 닫기만 (뒤로 나가지 않음)
+    for k in ("Tab", "Backspace"):
+        ev("stack = [stack[0]]; stack.push({ v: 'settings', sel: 0 }); BOARD.manual = true; draw()")
+        n = ev("stack.length")
+        run.key(k, 200)
+        run.need(not ev("BOARD.shown") and ev("stack.length") == n, "1 켜진 상태판 = PC %s 이 닫기만" % k)
     ev("BOARD.manual = false; if (stack.length > 1) stack.pop(); devStat.charging = false; draw()")
 
     # 길게 확정 막대가 차는 중에 화면을 끄면 안 보냄
@@ -164,6 +165,105 @@ def check_screen_key(pg, fx, run, shot):
     ks.up(3600)
     run.need(ev(OFF) and len(run.posts("/api/tell")) + len(run.posts("/api/answer")) == m, "1 막대 차는 중에 끄면 안 보냄")
     on()
+
+
+def check_back(pg, fx, run, shot):
+    """아래 키 (01/01): 짧게 = 뒤로 · 칸 첫 화면이면 끝 진동만 · 0.4 초 길게 = 어디서든 세션 칸 ↔ 앱 칸 · 하던 것 (세는 글 · 보내는 줄) 은 누르자마자 취소."""
+    ks, ev = Keys(pg), pg.evaluate
+    KIND, DEP = "TABS[stack[0].tab || 0].k", "stack.length"
+    last = lambda: str((ev("HAPLOG[HAPLOG.length - 1] || {}") or {}).get("name", ""))  # noqa: E731
+
+    def at(kind, *push):
+        """kind 칸 첫 화면 + 위에 쌓을 화면"""
+        ev("([k, p]) => { if (sleeping) input(); BOARD.manual = false; pendingSend = null; const h = stack[0]; h.tab = TABS.findIndex(t => t.k === k); h.key = null; h.sel = 0;"
+           " stack = [h, ...p]; draw() }", [kind, list(push)])
+        pg.wait_for_timeout(60)
+
+    run.need(pg.locator("#kVoice b").text_content() == "뒤로", "5 키 글자 = 뒤로")
+    # 칸 첫 화면: 짧게 = 그대로 (끝 진동)
+    for kind in ("muse", "rec", "set"):
+        at(kind)
+        ks.press("kVoice", 60, 250)
+        run.need(ev(KIND) == kind and ev(DEP) == 1 and not ev(OFF), "5 %s 칸 첫 화면 짧게 = 칸 그대로 (지금 %s)" % (kind, ev(KIND)))
+        run.need(last() == "soft" or last() == "edge", "5 첫 화면 짧게 = 끝 진동 %r" % last())
+    # 길게 = 누른 채 0.4 초에 바뀜 · 떼도 더 안 바뀜
+    at("muse")
+    ks.down("kVoice")
+    pg.wait_for_timeout(250)
+    run.need(ev(KIND) == "muse", "5 0.25 초 = 아직 그대로")
+    pg.wait_for_timeout(330)
+    run.need(ev(KIND) != "muse", "5 0.4 초 길게 = 누른 채 앱 칸으로")
+    ks.up(250)
+    run.need(ev(KIND) != "muse" and ev(DEP) <= 2, "5 뗌 = 더 안 바뀜")
+    ks.press("kVoice", 560, 250)
+    run.need(ev(KIND) == "muse", "5 다시 길게 = 세션 칸으로")
+    # 안쪽 화면: 짧게 = 한 단계 · 길게 = 접고 바로 전환
+    at("set", {"v": "help"})
+    ks.press("kVoice", 60, 200)
+    run.need(ev(KIND) == "set" and ev(DEP) == 1, "5 안쪽 짧게 = 한 단계 뒤로")
+    at("set", {"v": "help"})
+    ks.press("kVoice", 560, 250)
+    run.need(ev(KIND) == "muse" and ev(DEP) == 1, "5 안쪽 길게 = 접고 세션 칸 (지금 %s · %s 단)" % (ev(KIND), ev(DEP)))
+    # 설정 값 고르는 중: 짧게 = 되돌리고 그 줄 · 길게 = 되돌리고 전환
+    for ms, want in ((60, "set"), (560, "muse")):
+        at("set")
+        ev("(() => { const c = curS(), k = 'repeatMs'; c.edit = k; c.orig = S[k]; S[k] = 999; draw() })()")
+        ks.press("kVoice", ms, 250)
+        run.need(ev(KIND) == want and ev("S.repeatMs") != 999, "5 값 고르는 중 %d ms = 되돌림 · %s" % (ms, want))
+    # 갤러리 (저절로 열린 화면) = 칸 첫 화면 취급 · 카메라 = 뒤로 가면 「켜기」 줄
+    at("gal")
+    ev("hvAuto(); draw()")
+    pg.wait_for_timeout(150)
+    ks.press("kVoice", 60, 250)
+    run.need(ev(KIND) == "gal" and ev("cur().v") == "gal", "5 갤러리 짧게 = 그대로 (지금 %s)" % ev("cur().v"))
+    at("cam", {"v": "cam"})
+    ks.press("kVoice", 60, 250)
+    run.need(ev(KIND) == "cam" and ev(DEP) == 1 and not ev("camStream"), "5 카메라 짧게 = 끄고 켜기 줄로")
+    # 같이 누르고 있던 방향 = 그 누름은 끝
+    at("set")
+    run.key("ArrowDown", 60)
+    ks.down("D")
+    pg.wait_for_timeout(100)
+    ev("document.getElementById('kVoice').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, bubbles: true, cancelable: true }))")
+    pg.wait_for_timeout(500)
+    a = ev(SEL)
+    pg.wait_for_timeout(450)
+    run.need(ev(KIND) == "muse" and ev(SEL) == a, "5 전환 뒤 누르던 방향이 안 이어짐")
+    ev("document.getElementById('kVoice').dispatchEvent(new PointerEvent('pointerup', { pointerId: 9, bubbles: true }))")
+    ks.up()
+    # 하던 것 = 누르자마자 취소만 (칸 · 화면 그대로, 길게 눌러도)
+    wk.ask_on(fx, wk.A, fx["next"]["req"], state="done")
+    ev("hvGo(%r)" % wk.A)
+    run.wait("document.querySelectorAll('#scr .hvopts.nx .hvopt').length > 0", "5 다음 후보 줄")
+    n = len(run.posts("/api/answer"))
+    ks.down("C")
+    pg.wait_for_timeout(200)
+    run.need(ev("!!HC.on"), "5 보내는 줄 막대가 참")
+    ev("document.getElementById('kVoice').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9, bubbles: true, cancelable: true }))")
+    run.need(not ev("HC.on"), "5 누르자마자 보내는 줄 끊음")
+    pg.wait_for_timeout(700)
+    run.need(ev(KIND) == "muse" and len(run.posts("/api/answer")) == n, "5 끊은 키 = 안 보냄 · 칸 그대로")
+    ev("document.getElementById('kVoice').dispatchEvent(new PointerEvent('pointerup', { pointerId: 9, bubbles: true }))")
+    ks.up()
+    at("muse")
+    ev("(() => { pendingSend = { sid: %r, label: '시험', until: Date.now() + 3000 }; draw() })()" % wk.A)
+    ks.down("kVoice")
+    run.need(not ev("pendingSend"), "5 세는 중 = 누르자마자 취소")
+    pg.wait_for_timeout(560)
+    ks.up(200)
+    run.need(ev(KIND) == "muse", "5 취소한 키 = 길게여도 칸 그대로")
+    # PC 글쇠: Backspace = 뒤로 · Tab = 전환
+    at("set", {"v": "help"})
+    run.key("Backspace", 150)
+    run.need(ev(KIND) == "set" and ev(DEP) == 1, "5 Backspace = 뒤로")
+    at("set", {"v": "help"})
+    run.key("Tab", 300)
+    run.need(ev(KIND) == "muse", "5 Tab = 바로 전환")
+    at("set", {"v": "help"})
+    t = pg.locator("#scr .help").inner_text()
+    run.need("뒤로 (아래 키)" in t and "길게 = 세션 칸 ↔ 앱 칸" in t and "Backspace = 뒤로" in t and "전환 (아래 키)" not in t, "5 조작 안내 글")
+    shot("k5_help")
+    ev("stack = [stack[0]]; draw()")
 
 
 def check_gallery(pg, run, shot):
@@ -320,7 +420,7 @@ def main(argv=None):
                 pg.locator("#start").click() if pg.locator("#start").is_visible() else None
                 run.wait("TABS.some(t => t.k === 'muse')", "세션 칸")
                 for f in (lambda: check_screen_key(pg, fx, run, shot), lambda: check_gallery(pg, run, shot),
-                          lambda: check_toast(pg, run, shot), lambda: check_lock(pg, run, shot)):
+                          lambda: check_toast(pg, run, shot), lambda: check_lock(pg, run, shot), lambda: check_back(pg, fx, run, shot)):
                     try:
                         f()
                     except Exception as e:

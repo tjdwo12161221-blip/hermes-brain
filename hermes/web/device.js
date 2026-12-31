@@ -655,7 +655,7 @@ function skin(k) {
       const gr = g.createRadialGradient(w * 0.4, h * 0.35, 0, w / 2, h / 2, w / 2); gr.addColorStop(0, "#f7f7f6"); gr.addColorStop(1, "#a9aaac");
       g.fillStyle = gr; g.beginPath(); g.arc(w / 2, h / 2, w / 2, 0, 7); g.fill();
     }); pc.classList.add("skin");
-    [["kEsc", "화면"], ["kVoice", "전환"]].forEach(([id, label]) => {
+    [["kEsc", "화면"], ["kVoice", "뒤로"]].forEach(([id, label]) => {
       const el = $(id), S2 = CAP * k;
       el.style.backgroundImage = skinCanvas(S2, S2, (g, w, h) => {
         g.save(); rrect(g, 0, 0, w, h, 1.6 * k); g.clip();
@@ -1181,7 +1181,7 @@ function draw() {
     hint(...panelDraw(c, view, scr));
   } else if (c.v === "help") {
     const hp = el("div", "help"), chat = document.body.classList.contains("chat");
-    [["위 · 아래", "선택지 · 답 속 파일 고르기 · 지난 대화 올려 보기"], ["가운데", "고른 것 보내기 · 파일 열기 · 긴 답 펼치기" + (chat ? " · 글 입력칸" : "")], ["파일 뷰어", "좌우 = 쪽 · 위아래 = 이동 · 가운데 = 2 배 · 화면 키 = 닫기"], ["가운데 길게", "일하는 세션 멈추기"], ["왼 · 오", "칸 넘기기 (세션 칸끼리 · 앱 칸끼리)"], ["화면 (위 키)", "끄기 · 꺼진 때 짧게 = 켜기, 길게 = 답 기다리는 수만큼 진동 (다른 키는 안 먹음)"], ["전환 (아래 키)", "세션 칸 ↔ 앱 칸 (녹음 · 게임 · 카메라 · 갤러리 · 설정) · 보내기 취소"], ["L1 · 키보드 L", "누른 채 말하기: 세션 칸 = 그 세션에 · 녹음 카드 = 말한 세션으로 · 사진 = 메모" + (chat ? " · 짧게 = 글 입력칸" : "")], ["키보드", "↑ ↓ ← → · Enter · Esc = 화면 · Tab = 전환 · H = 길게"], ["불빛", "1 · 2 · 3 = 앞 세션 칸 셋"]]
+    [["위 · 아래", "선택지 · 답 속 파일 고르기 · 지난 대화 올려 보기"], ["가운데", "고른 것 보내기 · 파일 열기 · 긴 답 펼치기" + (chat ? " · 글 입력칸" : "")], ["파일 뷰어", "좌우 = 쪽 · 위아래 = 이동 · 가운데 = 2 배 · 화면 키 = 닫기"], ["가운데 길게", "일하는 세션 멈추기"], ["왼 · 오", "칸 넘기기 (세션 칸끼리 · 앱 칸끼리)"], ["화면 (위 키)", "끄기 · 꺼진 때 짧게 = 켜기, 길게 = 답 기다리는 수만큼 진동 (다른 키는 안 먹음)"], ["뒤로 (아래 키)", "뒤로 · 보내기 취소 · 길게 = 세션 칸 ↔ 앱 칸 (녹음 · 게임 · 카메라 · 갤러리 · 설정)"], ["L1 · 키보드 L", "누른 채 말하기: 세션 칸 = 그 세션에 · 녹음 카드 = 말한 세션으로 · 사진 = 메모" + (chat ? " · 짧게 = 글 입력칸" : "")], ["키보드", "↑ ↓ ← → · Enter · Esc = 화면 · Backspace = 뒤로 · Tab = 전환 · H = 길게"], ["불빛", "1 · 2 · 3 = 앞 세션 칸 셋"]]
       .forEach(([k, v]) => { const r = el("div", "hr"); r.appendChild(el("b", null, k)); r.appendChild(el("span", null, v)); hp.appendChild(r) });
     view.appendChild(hp); hint(["위 · 아래", "넘겨 보기"], ["다른 키", "닫기"]);
     c.viewH = view.clientHeight; c.max = Math.max(0, hp.offsetHeight - c.viewH); c.scroll = Math.min(c.scroll || 0, c.max); view.scrollTop = c.scroll;
@@ -1357,7 +1357,7 @@ function draw() {
     else if (c.phase === "stt") { vc.appendChild(el("div", "big", "받아 적는 중…")); hint(["Esc", "취소"]) }
     else if (c.phase === "keep") {
       vc.appendChild(el("div", "big", "못 보냈어요")); vc.appendChild(el("div", "sub", c.why));
-      vc.appendChild(el("div", "sub", "녹음은 그대로 있어요 (" + durLong(Math.round(c.buf.length / 16000)) + ")")); vc.appendChild(el("div", "sub", "가운데 = 다시 보내기 · 전환 키 = 버리기"));
+      vc.appendChild(el("div", "sub", "녹음은 그대로 있어요 (" + durLong(Math.round(c.buf.length / 16000)) + ")")); vc.appendChild(el("div", "sub", "가운데 = 다시 보내기 · 아래 키 = 버리기"));
       hint(["가운데", "다시 보내기"], ["Esc", "버리기"]);
     }
     else {
@@ -1371,7 +1371,7 @@ function draw() {
   if (pendingSend) {
     const left = Math.max(0, Math.ceil((pendingSend.at - Date.now()) / 1000)), u = el("div", "undo");
     u.appendChild(el("div", "ut", left + " · " + pendingSend.label));
-    u.appendChild(el("div", "uh", "전환 키 = 취소"));
+    u.appendChild(el("div", "uh", "아래 키 = 취소"));
     const bar = el("div", "ub"); bar.style.width = Math.max(0, (pendingSend.at - Date.now()) / UNDO_MS * 100) + "%"; u.appendChild(bar);
     scr.appendChild(u);
   }
@@ -1433,7 +1433,7 @@ function item(s, sel) {
   if (s.usageItem) return usageItem(sel);
   if (s.pastItem) { const g = el("div", "it group past" + (sel ? " sel" : "")), r1 = el("div", "r1"); r1.appendChild(el("div", "tt", "지난 것")); r1.appendChild(el("div", "ag", s.n + "개 ›")); g.appendChild(r1); return g }
   if (s.allSeen) { const g = el("div", "it group allseen" + (sel ? " sel" : "")), r1 = el("div", "r1"); r1.appendChild(el("div", "tt", "모두 확인")); r1.appendChild(el("div", "ag", s.n + "개")); g.appendChild(r1);
-    g.appendChild(el("div", "r2", "다 빠짐 · 3초 안 Esc = 취소")); return g }
+    g.appendChild(el("div", "r2", "다 빠짐 · 3초 안 아래 키 = 취소")); return g }
   if (s.connItem && CONN.rekey) { const g = el("div", "it group conn" + (sel ? " sel" : "")), r1 = el("div", "r1");
     r1.appendChild(el("div", "tt", "다시 짝 맞추기")); r1.appendChild(el("div", "ag", "›")); g.appendChild(r1);
     g.appendChild(el("div", "r2", "PC 에서 짝 QR 띄우고 누르기 · 카메라")); return g }
@@ -2172,7 +2172,6 @@ function settingAct(c) {
   setSetting(d.key, v); tick();
 }
 function listItems(c) { return c.v === "home" ? homeItems() : c.v === "done" ? doneList() : c.v === "inbox" ? (c.kind ? pastList(c.kind) : inboxAll()) : (c.ids || []).map(find).filter(Boolean) }
-function goHome() { if (pendingSend) flushSend(); recLeave(); stack = [stack[0]]; beep([523, 392], 0.06, 0.12); draw() }
 function side(d) {
   if (input()) return;
   const c = cur();
@@ -2390,7 +2389,7 @@ addEventListener("keydown", e => {
   if (e.repeat) return;
   if (e.key === "Escape") { scrKey.down(); return }
   if (sleeping) { if (e.key === "Tab") e.preventDefault(); return }   // 꺼진 화면 = 화면 키 (Esc) 만
-  if (e.key === "ArrowDown") roll(1); else if (e.key === "ArrowUp") roll(-1); else if (e.key === "ArrowRight") padSide(1); else if (e.key === "ArrowLeft") padSide(-1); else if (e.key === "Enter") { if (!hcStart()) click() } else if (e.key === "Tab") { e.preventDefault(); hvLayer() } else if (e.key === "h") hold(); else if (e.key === "Home") { if (!input()) goHome() }
+  if (e.key === "ArrowDown") roll(1); else if (e.key === "ArrowUp") roll(-1); else if (e.key === "ArrowRight") padSide(1); else if (e.key === "ArrowLeft") padSide(-1); else if (e.key === "Enter") { if (!hcStart()) click() } else if (e.key === "Backspace") { e.preventDefault(); goBack() } else if (e.key === "Tab") { e.preventDefault(); hvLayer() } else if (e.key === "h") hold();
 });
 addEventListener("keyup", e => { if (game) { const b = GKEY[e.key]; if (b) gpad(b, false); return } if (e.key === "l" || e.key === "L") l1Up(); if (e.key === "Enter") hcEnd(); if (e.key === "Escape") scrKey.up() });
 function keyInput(id, down, up, hd, hu) {
@@ -2405,10 +2404,23 @@ function keyInput(id, down, up, hd, hu) {
   k.addEventListener("pointerup", u); k.addEventListener("pointercancel", u);
 }
 ["pad", "kEsc", "kVoice", "l1a", "l1b"].forEach(id => { const n = $(id); if (n) n.addEventListener("touchstart", e => e.preventDefault(), { passive: false }) });
+// 1.6.12 아래 키 (펌웨어와 같음): 짧게 = 뒤로 (칸 첫 화면이면 끝 진동만) · 0.4 초 길게 = 어디서든 세션 칸 ↔ 앱 칸 (누른 채 바뀜)
+// 하던 것 (3 초 세는 글 · 누르고 있는 보내는 줄) 이 있으면 누르자마자 취소만 하고 그 누름은 끝
+const LAYER_MS = 400;
+function keyBusy() { return !!(pendingSend || HC.on || XH.on) }
+function keyDrop() { if (HC.on || XH.on) hcEnd(); if (pendingSend) { cancelSend(); draw() } }
+function goBack() {
+  if (input() || game) return;
+  if (keyBusy()) { keyDrop(); return }
+  const c = curS(), auto = hvIsAuto() && cur().v === "gal" && !cur().multi;      // 저절로 열리는 갤러리 = 칸 첫 화면
+  if ((stack.length > 1 && !auto) || (c.v === "settings" && c.edit)) esc(); else edge();
+}
 (function escKey() {
-  let t = null, held = false;
-  keyInput("kVoice", () => { held = false; clearTimeout(t); const at = keyAt(); t = setTimeout(() => { held = true; if (keyLive(at)) { input(); goHome() } }, 600) },
-                   () => { clearTimeout(t); if (!held) hvLayer() }, "soft");
+  let t = null, done = false;
+  keyInput("kVoice", () => {
+    clearTimeout(t); done = keyBusy(); if (done) { keyDrop(); return }
+    const at = keyAt(); t = setTimeout(() => { if (!keyLive(at)) return; done = true; hap("click"); hvLayer(); offN++ }, LAYER_MS);   // offN++ = 같이 누르고 있던 방향 · 가운데도 그 누름은 끝
+  }, () => { clearTimeout(t); if (!done) goBack() }, "soft");
 })();
 const GAMES = [{ id: "stars", t: "별 받기 (조작 시험)", d: "가로로 돌려서 · 롬은 PC 의 games 폴더" }];
 let game = null, land = false, jit = [0, 0], devScale = 1;
@@ -3065,13 +3077,15 @@ const hvIsMuse = i => TABS[i].k === "muse";
 function hvLayer0() {
   if (input()) return;
   if (game) return;
-  if (pendingSend) { cancelSend(); return }
-  if (stack.length > 1 && !hvIsAuto()) { esc(); return }
-  if (stack.length > 1) stack = [stack[0]];
-  const h = stack[0], from = h.tab || 0, m = hvIsMuse(from);
-  recLeave(); HV.last[m ? "muse" : "app"] = from;
+  if (keyBusy()) { keyDrop(); return }
+  const h = stack[0], from = h.tab || 0, m = hvIsMuse(from), c = curS();
   const to = HV.last[m ? "app" : "muse"] != null ? HV.last[m ? "app" : "muse"] : TABS.findIndex((t, i) => hvIsMuse(i) !== m);
-  if (to < 0) { edge(); toast("PC 세션 없음"); return }
+  if (to < 0) { edge(); toast("PC 세션 없음"); return }                  // 갈 칸이 없음 = 보던 화면 그대로
+  HV.last[m ? "muse" : "app"] = from;
+  if (stack.some(x => x.v === "voice")) voiceCancel = true;              // 안쪽 화면을 한꺼번에 접기 전 뒷정리 (esc 가 한 단계씩 하던 것)
+  if (c.v === "settings" && c.edit) { S[c.edit] = c.orig; c.edit = null; layout() }
+  if (stack.some(x => x.v === "pdf")) docFree();
+  recLeave(); stack = [h];
   h.keys = h.keys || {}; h.keys[from] = h.key; h.tab = to; h.key = h.keys[to] != null ? h.keys[to] : null; h.sel = 0;
   if (TABS[to].k === "game") loadGames();
   stack = [h]; tick(); draw(); hvAuto();

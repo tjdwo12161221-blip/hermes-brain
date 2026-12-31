@@ -495,13 +495,14 @@ def check_page(pg, fx, run, size, shot):
     pages = lambda: sorted((r["query"]["n"][0], r["query"]["w"][0]) for r in run.log if r["path"] == "GET /api/view/page")
     run.wait("document.querySelector('[data-slot=file-item][data-kind=pdf]').innerText.includes('1 / 3')", "옆 칸 파일 줄 = 기기 쪽")
     pg.wait_for_timeout(400)
-    run.need({("1", "720"), ("2", "720")} <= set(pages()) and pg.evaluate("document.querySelector('#scr .pdfv img.pg').naturalWidth") == 720,
-             "쪽 그림 720 · 다음 쪽 미리 %r" % pages())
+    # 쪽 그림 = 화면 점보다 촘촘 (좁은 화면은 기기 그림이 작아 360 으로도 됨) · 다음 쪽도 같은 크기로 미리
+    nat, dots = pg.evaluate("(() => { const e = document.querySelector('#scr .pdfv img.pg'); return [e.naturalWidth, e.getBoundingClientRect().width * devicePixelRatio] })()")
+    run.need({("1", str(nat)), ("2", str(nat))} <= set(pages()) and nat >= dots - 1, "쪽 그림 %s (화면 점 %.0f) · 다음 쪽 미리 %r" % (nat, dots, pages()))
     shot("15_doc")
     run.key("ArrowRight", 400)
     run.wait(scr_has("2 / 3 쪽"), "→ = 다음 쪽")
     run.key("Enter", 600)
-    run.wait("document.querySelector('#scr .pdfv img.pg') && document.querySelector('#scr .pdfv img.pg').naturalWidth > 720 && " + scr_has("2×"),
+    run.wait("document.querySelector('#scr .pdfv img.pg') && document.querySelector('#scr .pdfv img.pg').naturalWidth > %d && " % nat + scr_has("2×"),
              "가운데 = 2 배 (더 촘촘한 쪽 그림)", 8000)
     tf = lambda: pg.evaluate("document.querySelector('#scr .pdfv img.pg').style.transform")
     a = tf()

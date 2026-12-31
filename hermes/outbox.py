@@ -24,7 +24,7 @@ log = logging.getLogger("hermes.outbox")
 TEXT_N, SHOW_N, KEEP_N, SIDS_N = 40, 5, 20, 200
 GOT_S, SENT_S, CID_S, CID_N = 120, 1800, 600, 500
 FAIL_S, FAIL_N = 86400, 200
-RESTARTED = "뇌가 다시 켜져서 못 넣었어요"
+RESTARTED = "PC 의 Hermes 가 다시 켜져서 못 넣었어요"
 CID_RE = re.compile(r"^[\x21-\x7e]{1,40}$")      # 보이는 ASCII 40 자까지
 
 

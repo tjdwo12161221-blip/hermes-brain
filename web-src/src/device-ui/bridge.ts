@@ -56,7 +56,7 @@ export type DeviceView = {
   pages: number
 }
 
-/** 기기의 3 초 보내기 막대 (전환 키 · cancel() 로 취소). until = 보내는 시각 (ms). */
+/** 기기의 3 초 보내기 막대 (아래 키 · cancel() 로 취소). until = 보내는 시각 (ms). */
 export type DevicePending = { sid: string; label: string; until: number; stop?: boolean }
 
 export type DeviceSnap = {
