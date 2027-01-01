@@ -9,7 +9,7 @@ self.addEventListener("push", e => {
   try { d = e.data ? e.data.json() : {} } catch (x) { d = { b: e.data ? e.data.text() : "" } }
   e.waitUntil(self.registration.showNotification(String(d.t || "Collo"), {
     body: String(d.b || ""), tag: String(d.sid || "hermes"), renotify: true, data: { sid: String(d.sid || ""), u: String(d.u || "") },
-    icon: "/web/icon-180.png", badge: "/web/icon-180.png",
+    icon: "/web/icon-192.png", badge: "/web/badge-96.png",
   }))
 })
 self.addEventListener("notificationclick", e => {

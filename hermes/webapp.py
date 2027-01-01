@@ -73,8 +73,9 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          # 폰 알림 (1.4.12): 홈 화면 앱 = 이름표 · 아이콘 + 푸시를 받는 서비스 워커 (범위 / 라서 맨 위 주소)
          "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
-         "/web/icon-180.png": ("icon-180.png", "image/png"),
-         "/web/icon-512.png": ("icon-512.png", "image/png")}
+         # 앱 아이콘 (tools/build_icons.py): 40 이하 = 점 다섯 · 180 부터 = 글자 로고
+         **{"/web/%s.png" % n: (n + ".png", "image/png") for n in ("icon-16", "icon-24", "icon-32", "icon-40", "icon-180", "icon-192",
+                                                                  "icon-512", "icon-maskable-512", "badge-96")}}
 CSP = "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 HEADERS = (("Cache-Control", "no-store"), ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
            ("Content-Security-Policy", CSP), ("Referrer-Policy", "no-referrer"))
