@@ -371,6 +371,14 @@ def test_committed_device_css_no_clash_with_ui():
     assert not re.search(r"(^|[},])\s*\.group\s*\{", ui.read_text(encoding="utf-8"))
 
 
+def test_committed_web_one_brand_orange():
+    """주황은 로고와 같은 #E8590C 하나 (01/02 결정). 옛 밝은 주황 #FF8C42 가 다시 들어오면 잡음."""
+    old = re.compile(r"#ff8c42|rgba?\(\s*255\s*,\s*140\s*,\s*66\b", re.I)
+    hit = [f.name for f in sorted(WEB.glob("*.*")) if f.suffix in (".css", ".js", ".html") and old.search(f.read_text(encoding="utf-8"))]
+    assert hit == []
+    assert ".a-cl { --ac: #e8590c;" in (WEB / "device.css").read_text(encoding="utf-8")
+
+
 def test_committed_device_doc_viewer():
     # 1.4 답 속 파일 뷰어: 기기 화면은 뇌가 그린 쪽 그림 (JPEG) 만 받아 보여 줌 (iframe · 브라우저 PDF 뷰어 금지 = 실물과 같음)
     js = _files()["device.js"]

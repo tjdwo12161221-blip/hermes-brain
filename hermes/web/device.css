@@ -137,7 +137,7 @@ body.dim #below { opacity: .2 }
 .help { padding: 14px 16px } .help .hr { display: flex; flex-direction: column; margin-bottom: 12px } .help .hr b { font-size: 19px; color: #f2f2f4 } .help .hr span { font-size: 17px; color: #9a9aa0; margin-top: 2px }
 .help.first { cursor: pointer } .help.first .hf { font-size: 26px; font-weight: 800; margin: 2px 0 14px } .help.first .hr { margin-bottom: 14px } .help.first .hr b { font-size: 21px } .help.first .hr span { font-size: 19px }
 .help.first .hx { margin-top: 22px; font-size: 17px; line-height: 1.4; color: #9a9aa0 }
-.help.first .hr:nth-child(2) { margin: 0 -6px 16px; padding: 10px 12px; border-radius: 14px; background: rgba(255,140,66,.16) }
+.help.first .hr:nth-child(2) { margin: 0 -6px 16px; padding: 10px 12px; border-radius: 14px; background: rgba(232,89,12,.16) }
 .op.set.edit { box-shadow: inset 0 0 0 3px #4c8dff } .op.set.edit .sv { color: #1f4fa8; font-weight: 800 }
 .sum .off { color: #ff6b81 }
 .top .tr { display: flex; align-items: center; gap: 10px; min-width: 0 } .top .tr .sum { min-width: 0; overflow: hidden; white-space: nowrap }
@@ -192,7 +192,7 @@ body.dim #below { opacity: .2 }
 .it.app .tag.rc { color: var(--ac); border-color: var(--ac) } .it.sel.app .tag.rc { color: var(--ad); border-color: var(--ad) }
 .mh .dot.app { background: var(--ac) }
 .it.ib .tt > .tag.rc { margin: 0 8px 0 0 }
-.a-cl { --ac: #ff8c42; --ad: #9a4a12 }
+.a-cl { --ac: #e8590c; --ad: #9a4a12 }
 #kL1 { pointer-events: none; border: solid rgba(214,210,202,.92); border-width: calc(var(--k) * 1.3px) 0 0 calc(var(--k) * 1.3px);
        border-top-left-radius: calc(var(--k) * 4.8px); transition: transform .05s }
 #kL1 i { position: absolute; left: calc(var(--k) * -1.3px); top: calc(var(--k) * -1.3px); right: 0; bottom: 0; opacity: 0; border: solid var(--l1c, #fff);

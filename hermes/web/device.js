@@ -2708,7 +2708,7 @@ function gameRender(g) {
   x.fillStyle = "#9be15d"; g.shots.forEach(s => x.fillRect((s.x - 1) | 0, (s.y - 3) | 0, 2, 5));
   if (g.shield > 0 && (g.shield > 30 || g.f % 8 < 4)) { x.strokeStyle = "#5ac8fa"; x.lineWidth = 1; x.strokeRect(X - 8.5, Y - 8.5, 17, 17) }
   x.fillStyle = "#f2f2f4"; x.fillRect(X - 1, Y - 6, 2, 3); x.fillRect(X - 3, Y - 3, 6, 6); x.fillRect(X - 6, Y + 1, 12, 3);
-  x.fillStyle = "#ff8c42"; x.fillRect(X - 1, Y + 4, 2, 2);
+  x.fillStyle = "#e8590c"; x.fillRect(X - 1, Y + 4, 2, 2);
 }
 function gameDraw(scr) {
   const g = game;
