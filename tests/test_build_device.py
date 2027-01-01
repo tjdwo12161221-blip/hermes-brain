@@ -280,7 +280,7 @@ def test_committed_device_apps():
 def test_committed_device_l1():
     # L1 (키보드 L) = 누른 채 말하기 · 0.45 초보다 짧게 = 바깥 글 입력칸
     js = _files()["device.js"]
-    assert "l1.t = Date.now();" in js and "if (Date.now() - (l1.t || 0) < 450) hdTalk();" in js
+    assert "l1.t = Date.now();" in js and "if (Date.now() - (l1.t || 0) < TALK_MS) hdTalk();" in js
     assert "function hvTell(sid, text, spoken)" in js
     assert re.search(r'post\("/api/voice"|"/api/voice"', js)
 

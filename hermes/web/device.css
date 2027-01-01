@@ -77,9 +77,10 @@ body.dim #below { opacity: .2 }
 .vc { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; text-align: center; padding: 0 22px }
 .mic { width: 120px; height: 120px; border-radius: 50%; background: #4c8dff; display: flex; align-items: center; justify-content: center; transition: transform .08s }
 .mic svg { width: 54px; height: 54px }
+.mic svg rect { x: 9px; y: 3px; width: 6px; height: 11px; rx: 3px; fill: #fff } .mic svg path { fill: none; stroke: #fff; stroke-width: 2px } .mic svg path:nth-of-type(1) { d: path("M6 11a6 6 0 0 0 12 0") } .mic svg path:nth-of-type(2) { d: path("M12 17v4") }   /* 1.6.20 기기 상자 안은 SVG 속성이 안 먹음 (all: revert) */
 .vc .big { font-size: 28px; font-weight: 700; color: #f2f2f4 }
 .vc .sub { font-size: 19px; color: #85858b; line-height: 1.45 }
-.vc .said { font-size: 26px; line-height: 1.45; color: #f2f2f4; word-break: keep-all; overflow-wrap: anywhere }
+.vc .said { font-size: 22px; line-height: 1.45; color: #f2f2f4; word-break: keep-all; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; overflow: hidden }
 .ban { position: absolute; left: 8px; right: 8px; top: 46px; border-radius: 14px; padding: 12px 14px; color: #000; box-shadow: 0 6px 24px rgba(0,0,0,.6); z-index: 3 }
 .ban .k { font-size: 16px; font-weight: 700; opacity: .75 } .ban .t { font-size: 24px; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .ban .h { font-size: 15px; margin-top: 4px; opacity: .7 }
@@ -856,7 +857,7 @@ body.locked > :not(#locked) { display: none !important }
 .what .wl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #b3b3b9 }
 .what .wl.rm { color: #ff6b62 } .what .wl.add { color: #4cd964 }
 #scr.light .what .wh, #scr.light .what .wl { color: #3a3a3c } #scr.light .what .wl.rm { color: #d70015 } #scr.light .what .wl.add { color: #248a3d }
-.mv.cap { justify-content: flex-start; align-items: stretch; text-align: left; gap: 12px; padding: 14px 22px 12px }
+.mv.cap { background: none; box-shadow: none; border-radius: 0; justify-content: flex-start; align-items: stretch; text-align: left; gap: 12px; padding: 14px 22px 12px }
 .mv.cap .mtop { display: flex; align-items: center; gap: 10px }
 .mv.cap .mtop .dot { color: #ff5a4f; font-size: 16px }
 .mv.cap .mtop .t { font-size: 24px; font-weight: 700 }
@@ -923,6 +924,11 @@ body.locked > :not(#locked) { display: none !important }
 .xops .op.xr.none .sl { color: #8e8e93 } .xops .op.xr.sub .sl { font-weight: 500 }
 .xops .op.xr.go .sl { font-weight: 800 } .xops .op.xr.red .sl { color: #ff453a; font-weight: 800 }
 .xops .op.xr .hvhb { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: #0a84ff; animation-name: hvhb; animation-timing-function: linear; animation-fill-mode: forwards }
+/* 1.6.20 목록이 아닌 화면의 길게 막대: 사진을 보낼 세션 줄 (파랑) · 회의 녹음 끝내기 (화면 맨 아래 빨강) */
+.camops .op.hcr { position: relative; overflow: hidden; display: flex; align-items: baseline } .camops .op.hcr .lh { margin-left: auto; padding-left: 10px; font-size: 20px; font-weight: 600; color: #1f4fa8; white-space: nowrap }
+.camops .op .hvhb, .mv .hvhb { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: #0a84ff; animation-name: hvhb; animation-timing-function: linear; animation-fill-mode: forwards }
+.mv .hvhb { height: 8px; background: #ff453a } .mv .s[hidden] { display: none }
+#scr.light .camops .op.hcr .lh { color: #0058c4 }
 .xops .op.xr.red .hvhb { background: #ff453a } .xops .op.xr.red.sel { box-shadow: inset 0 0 0 2.5px #ff453a }
 .xops.xbot { top: auto; max-height: 45% }
 .xsh .xin { font-size: 15px; color: #a1a1a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px }

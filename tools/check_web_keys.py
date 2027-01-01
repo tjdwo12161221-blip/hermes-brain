@@ -52,7 +52,7 @@ class Keys:
 
 def check_screen_key(pg, fx, run, shot):
     ks, ev = Keys(pg), pg.evaluate
-    on = lambda: ev("wakeScreen(); draw()")                                    # noqa: E731
+    on = lambda: ev("wakeScreen(); autoOff = 0; draw()")                                    # noqa: E731
     off = lambda: ev("BOARD.manual = false; wakeScreen(); draw(); hvScreen()")  # noqa: E731
 
     ks.press("kEsc", wait=300)

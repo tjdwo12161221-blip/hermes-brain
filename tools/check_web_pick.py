@@ -145,7 +145,7 @@ def check_photo(pg, fx, run, shot):
     wk.sess(fx, MORE % 1)["state"] = "working"
     wk.bump(fx, "order")
     pg.wait_for_timeout(1300)
-    ks.press("C", wait=1200)
+    ks.press("C", 850, wait=600)                         # 1.6.20 0.7 초 길게
     ph = photos(run)
     run.need(len(ph) == 1 and ph[0]["query"].get("sid") == [want], "3 고른 세션으로 보냄 %r · %r" % (want, [r["query"] for r in ph]))
     ev("stack = [stack[0]]; draw()")

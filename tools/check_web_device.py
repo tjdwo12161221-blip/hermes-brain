@@ -339,7 +339,8 @@ def check_page(pg, fx, run, size, shot):
     shot("5_meet")
     run.key("Enter", 400)
     run.need(not run.posts("/api/meet/stop"), "회의 녹음: 짧게 누름 = 안 끝남 (1.6.3)")
-    run.key("h", 1200)
+    run.hold("Enter", 1700)                             # 1.6.20 끝내기 = 1.5 초 막대
+    pg.wait_for_timeout(900)
     stop = [json.loads(r["body"]) for r in run.posts("/api/meet/stop")]
     ch = run.posts("/api/meet/chunk")
     run.need(stop == [{"id": fx["POST /api/meet/start"]["id"]}], "POST /api/meet/stop %r" % stop)
@@ -400,7 +401,8 @@ def check_page(pg, fx, run, size, shot):
     run.key("Enter", 400)
     run.wait(scr_has("어느 세션에 보낼까") + " && !" + scr_has("새 세션"), "세션 고르기 (새 세션 줄 없음)")
     shot("10_photo_send")
-    run.key("Enter", 1500)
+    run.hold("Enter", 850)                              # 1.6.20 한 장도 0.7 초 길게
+    pg.wait_for_timeout(1300)
     ph = [r for r in run.log if r["path"] == "/api/photo"]
     run.need(len(ph) == 1 and ph[0]["query"].get("sid") == [sid_a] and ph[0]["ctype"] == "image/jpeg" and ph[0]["body"][:2] == b"\xff\xd8"
              and ph[0]["web"] == "1" and ph[0]["old"] is None,

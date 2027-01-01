@@ -113,8 +113,10 @@ class Case:
         self.p.wait_for_timeout(s * 1000)
 
     def hold(self):
-        """가운데 길게 (H) = 끝내기."""
-        self.p.keyboard.press("h")
+        """가운데 1.5 초 (H 를 누르고 있기) = 끝내기 (1.6.20)."""
+        self.p.keyboard.down("h")
+        self.p.wait_for_function("() => !XH.on", timeout=4000)
+        self.p.keyboard.up("h")
         self.t1 = time.time()
 
     def shot(self, tag):
