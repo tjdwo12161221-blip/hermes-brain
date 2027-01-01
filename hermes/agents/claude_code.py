@@ -112,6 +112,7 @@ class ClaudeCodeAgent(Agent):
         self._last_picked = []
         self.auto = None                                         # 저절로 띄우기: () → None (끔) 또는 숨긴 id 들 (cli 가 끼움)
         self.off_file = Path(store).with_name("picked_off.json")  # 저절로 뜬 것 중 사용자가 끈 것
+        self.hold_file = Path(store).with_name("picked_hold.json")   # 저절로 뜬 것을 끈 시각 + 그때 남은 것 (1.6.17)
         self._auto_got, self._auto_t = [], None
         self._pc_end = {}                                        # sid -> 뇌 차례가 끝난 시각 (덧막이용)
         self.hook = hook                                         # PC 앱 세션에 훅으로 넣기 (pc_hook.tell) · None = 안 씀
@@ -213,16 +214,40 @@ class ClaudeCodeAgent(Agent):
             return []
         return [s for s in got if isinstance(s, str)] if isinstance(got, list) else []
 
+    def _hold(self):
+        """저절로 뜬 것을 마지막으로 끈 때 (시각, 그때 남은 것 + 그 뒤 뜬 것들) 또는 None = 끈 적 없음."""
+        try:
+            d = json.loads(self.hold_file.read_text(encoding="utf-8"))
+            return float(d["t"]), [s for s in d["keep"] if isinstance(s, str)]
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+
+    def _set_hold(self, t=None, keep=()):
+        """t 없음 = 지움. 못 써도 세션 목록은 나와야 해서 기록만 남김."""
+        try:
+            if t is None:
+                self.hold_file.unlink(missing_ok=True)
+            else:
+                write_atomic(self.hold_file, json.dumps({"t": t, "keep": list(keep)[-OFF_MAX:]}))
+        except OSError as e:
+            log.warning("끈 자리 기록을 못 씀: %s", e)
+
     def _auto(self, picked):
         """하루 안에 쓴 PC 세션 (고른 것 말고) AUTO_N 개까지: 답 기다림 · 일하는 중 먼저, 그다음 새것.
-        뺌 = 프로그램이 돌린 것 · 뇌가 연 것 · 사용자가 끈 것 · 목록에서 숨긴 것. 말이 기다리는 세션은 끝까지 둠."""
+        뺌 = 프로그램이 돌린 것 · 뇌가 연 것 · 사용자가 끈 것 · 목록에서 숨긴 것. 말이 기다리는 세션은 끝까지 둠.
+        하나 끄면 그 자리는 비워 둠 (1.6.17): 그때 남은 것 + 그 뒤에 사람이 말을 건 세션만 뜸. 기능을 껐다 켜면 처음처럼."""
         hid = self.auto() if self.auto else None
         if hid is None:
             self._auto_got, self._auto_t = [], None
+            self._set_hold()
             return []
         now = time.monotonic()
         if self._auto_t is None or now - self._auto_t >= AUTO_EVERY_S:
             skip, mine, rows = set(hid) | set(self._off()), self._mine(), []
+            was, hold = set(self._auto_got), self._hold()
+            if was & skip:                                   # 떠 있던 것을 끔 · 숨김 → 지금부터 자리를 안 채움
+                hold = time.time(), sorted(was - skip)
+                self._set_hold(*hold)
             for f in claude_history.used(self.claude_dir(), time.time() - AUTO_S):
                 if f.stem in skip or f.stem in mine or f.stem in picked or claude_history.auto_run(f):
                     continue
@@ -233,10 +258,15 @@ class ClaudeCodeAgent(Agent):
                 if not d["title"] or self._is_mine(d):
                     continue
                 keep = self.pc.busy(f.stem) or bool(self._appq.get(f.stem))
+                if hold and not keep and f.stem not in hold[1] and (d["said"] or 0) <= hold[0]:
+                    continue
                 rows.append((0 if keep else 1 if d.get("pend") else 2 if d["state"] == "working" else 3, -d["mtime"], f.stem))
             rows.sort()
-            was = set(self._auto_got)                        # 보던 세션이 새 세션에 밀려 바로 사라지지 않게
+            # 보던 세션 (was) 이 새 세션에 밀려 바로 사라지지 않게 AUTO_KEEP 까지 둠
             self._auto_got = [x[2] for i, x in enumerate(rows) if x[0] == 0 or i < AUTO_N or (i < AUTO_KEEP and x[2] in was)]
+            new = [s for s in self._auto_got if s not in hold[1]] if hold else []
+            if new:                                          # 끈 뒤 뜬 것도 남을 것에 (뇌를 다시 켜도 그대로)
+                self._set_hold(hold[0], hold[1] + new)
             self._auto_t = now
         return [s for s in self._auto_got if s not in picked]
 
@@ -277,6 +307,8 @@ class ClaudeCodeAgent(Agent):
         sid = str(sid or "")
         if not claude_history.ID_RE.match(sid):
             raise ValueError("세션 id 가 이상해요")
+        if not on:
+            self._shown()                                    # 지금 떠 있는 것을 알아야 그 자리를 비워 둠 (뇌를 막 켠 때)
         with self._plk:
             cur = self._picked()
             off = [x for x in self._off() if x != sid]

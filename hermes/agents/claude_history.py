@@ -35,6 +35,7 @@ BIG_LINE = 200_000
 USER_HEAD = re.compile(rb'"type"\s*:\s*"user"')
 SKIP_PROMPT = ("<command-name>", "<command-message>", "<local-command", "<task-notification>", "Caveat:")
 NO_TITLE = ("New session", "새 세션")
+NOT_SAID = ("↳ 자동 알림", "↳ 다른 세션 소식", "↳ 이전 대화 요약")   # 차례는 시작되지만 사람이 말을 건 것은 아님 (+ 「… 세션이 보낸 말」)
 END_SUB = ("stop_hook_summary", "turn_duration")
 ASK_TOOL = "AskUserQuestion"
 SEND_TOOL = "SendUserFile"      # 1.4.20 데스크톱 앱이 사용자에게 보낸 파일 (그림 · PDF …) = 그 차례 파일 줄
@@ -252,7 +253,7 @@ def _sent_files(turn, files, cwd):
 
 def _scan(recs):
     """줄들 (오래된 것 먼저) → 차례 [{"me", "items": [글]}] · 차례 중인가 · 제목들 · 폴더들 (나온 순) · 마지막 말 사본."""
-    turns, opened, start, cwds = [], False, None, []
+    turns, opened, start, said, cwds = [], False, None, None, []
     ct = an = lp = pend = None
     asks = set()                                             # AskUserQuestion 도구 부름 id (답이 오면 「↳ 고른 답」 줄)
     for r in recs:
@@ -287,6 +288,8 @@ def _scan(recs):
             elif text and not text.startswith(SKIP_PROMPT):
                 turns.append({"me": text, "items": []})
                 opened, start = True, _ts(r)
+                if not (text.startswith(NOT_SAID) or (text.startswith("↳ ") and " 세션이 보낸 말" in text)):
+                    said = start
         elif t == "assistant":
             if not turns:
                 turns.append({"me": "", "items": []})           # 앞 말이 읽은 범위 밖
@@ -319,7 +322,7 @@ def _scan(recs):
     for i, tn in enumerate(turns):
         if not (opened and i == len(turns) - 1):
             tn["items"] = [x for x in tn["items"] if not isinstance(x, _Think)]
-    return {"turns": turns, "open": opened, "start": start, "ct": ct, "an": an, "cwds": cwds, "lp": lp,
+    return {"turns": turns, "open": opened, "start": start, "said": said, "ct": ct, "an": an, "cwds": cwds, "lp": lp,
             "pend": pend if opened else None}
 
 
@@ -357,7 +360,7 @@ def _info(path):
     ask = (last["me"] if last else "") or sc["lp"] or ""
     title = ct or an or first or (sc["turns"][0]["me"] if sc["turns"] else "") or ""
     out = clean_text({"title": one_line(title, TITLE_N), "cwd": cwd or "", "open": sc["open"],
-                      "start": sc["start"], "text": text[:TEXT_N], "ask": str(ask)[:ASK_N],
+                      "start": sc["start"], "said": sc["said"], "text": text[:TEXT_N], "ask": str(ask)[:ASK_N],
                       "next": next_opts(text)})
     out["pend"] = sc["pend"]                                 # 원문 그대로 (앱 화면 글과 맞춰 누름)
     return out
@@ -365,14 +368,15 @@ def _info(path):
 
 def info(path, now=None):
     """기록 하나 → {"id", "title", "cwd", "mtime", "state", "text" (마지막 답), "ask" (마지막 말), "start"}.
-    state = "working" (끝나지 않은 차례 + 최근 바뀜) / "done". start = 일하는 중이면 차례 시작 시각."""
+    state = "working" (끝나지 않은 차례 + 최근 바뀜) / "done". start = 일하는 중이면 차례 시작 시각.
+    said = 사람이 마지막으로 말을 건 시각 (끝에서 읽은 범위 안, 모르면 None)."""
     path = Path(path)
     st = path.stat()
     d = _cached(("i", str(path)), st, lambda: _info(path))
     working = d["open"] and (now or time.time()) - st.st_mtime < WORKING_S
     return {"id": path.stem, "title": d["title"], "cwd": d["cwd"], "mtime": st.st_mtime,
             "state": "working" if working else "done", "text": d["text"], "ask": d["ask"], "next": d.get("next") or [],
-            "start": d["start"] if working else None, "pend": d.get("pend")}
+            "start": d["start"] if working else None, "said": d["said"], "pend": d.get("pend")}
 
 
 _autorun = {}                                                # 경로 → 사람 없이 돌린 세션인가 (한 번 정해지면 안 바뀜)

@@ -167,7 +167,7 @@ export function Sessions() {
         ) : null}
         {hidN ? <MoreRow onClick={() => setShowHid(!showHid)}>{showHid ? "숨긴 세션 빼고 보기" : `숨긴 세션 보기 (${hidN} 개)`}</MoreRow> : null}
       </Card>
-      <p className="mt-2 px-1 text-xs text-muted-foreground">켠 세션만 기기 목록에 보여요. 끈 세션은 저절로 다시 켜지지 않아요. 연필 = 기기에 보일 이름 · 목록에서 숨기기.</p>
+      <p className="mt-2 px-1 text-xs text-muted-foreground">켠 세션만 기기 목록에 보여요. 하나 끄면 그 자리는 비워 두고, 그 뒤에 새로 말을 건 세션만 저절로 켜져요. 끈 세션은 여기서 켜야 다시 보여요. 연필 = 기기에 보일 이름 · 목록에서 숨기기.</p>
       <RenameSession s={edit} onClose={() => setEdit(null)} />
     </section>
   )
