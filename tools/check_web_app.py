@@ -826,7 +826,7 @@ def rough(r, scheme, size):
         shut()
         pane("웹앱 열쇠")
         dlg.get_by_role("button", name="키 새로 만들기").click()
-        see("폰과 다른 브라우저는 로그아웃돼요", "열쇠 바꾸기 = 폰 로그아웃 알림", dlg)
+        see("폰과 다른 브라우저는 로그아웃되고 폰 알림도 끊겨요", "열쇠 바꾸기 = 폰 로그아웃 · 알림 끊김", dlg)
         g.shot("key_ask")
         shut()
         # 녹음 올리기: PC 쪽 오류 (5xx) 는 끝없이 되풀이하지 않고 멈추고 알림

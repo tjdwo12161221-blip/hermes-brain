@@ -14,6 +14,7 @@ import { dropNext, RichText } from "./rich-text"
 // 받는 것: 차례 · 일하는 중 · 멈춤 글 · 기기 뷰어 상태 (답 속 파일 줄 = FileList).
 // 1.4.16: 「일하는 중」 줄은 글 칸 위 자리 (side-panel) 로 옮김. 내가 멈춘 것 (뇌 note 「멈춤」) = 회색 안내, 그 밖 멈춤 = 빨간 오류.
 // 내 말 칸의 「↳ …」 = 사람이 안 쓴 말 (넘겨받은 지시 · 자동 알림 · 기기 답, 뇌가 한 줄로 줄임) → 작은 회색 글.
+// 객관식으로 고른 답 (「↳ 고른 답 · …」) 은 내가 한 말이라 내 말풍선 (1.6.15).
 // 1.4.18: 내가 말을 보내면 맨 아래로. 위로 올려 읽는 중에 새 글이 오면 「↓ 새 답」 단추. 긴 답이 오면 답의 첫 줄 (요약) 부터.
 //         일하는 중 중간 글 (생각 칸) = 말풍선 대신 작은 회색 한 줄, 마지막 차례 · 일하는 중일 때만. 내가 멈춤 = 글 칸 위 자리 (side-panel).
 //         답 속 파일 경로 = 아래 파일 카드가 있으니 본문에선 파일 이름만.
@@ -53,6 +54,9 @@ function Say({ me, wait, err, children }: { me?: boolean; wait?: boolean; err?: 
     </Message>
   )
 }
+
+const PICKED = "↳ 고른 답 · "
+const isMachine = (me: string) => me.startsWith("↳") && !me.startsWith(PICKED)
 
 function NoFeed({ onRetry }: { onRetry?: () => void }) {
   return (
@@ -126,7 +130,7 @@ export function MessageList({
       setFresh(false)
     } else if (sig.current !== sigNow) {
       const prev = sig.current.split("|")
-      const newTurn = turns.length > count.current && !!lastT?.me && !lastT.me.startsWith("↳") && !lastT.answer
+      const newTurn = turns.length > count.current && !!lastT?.me && !isMachine(lastT.me) && !lastT.answer
       const gotAnswer = !!lastT?.answer && prev[0] === String(turns.length) && prev[2] !== String(lastT.answer.length)
       const a = b.querySelector<HTMLElement>('[data-last-answer="1"]')
       if (newTurn) toEnd() // 내가 보낸 말
@@ -202,7 +206,7 @@ export function MessageList({
           ) : null}
           {turns.map((t, i) => (
             <MessageGroup key={i}>
-              {t.me && t.me.startsWith("↳") ? (
+              {t.me && isMachine(t.me) ? (
                 <Message align="end" data-role="machine">
                   <MessageContent>
                     <p className="max-w-[86%] self-end truncate px-1 text-xs text-muted-foreground" title={t.me}>
@@ -210,6 +214,11 @@ export function MessageList({
                     </p>
                   </MessageContent>
                 </Message>
+              ) : t.me.startsWith(PICKED) ? (
+                <Say me>
+                  <span className="block text-xs opacity-80">고른 답</span>
+                  {t.me.slice(PICKED.length)}
+                </Say>
               ) : t.me ? (
                 <Say me>{t.me}</Say>
               ) : null}

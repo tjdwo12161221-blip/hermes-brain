@@ -134,6 +134,9 @@ body.dim #below { opacity: .2 }
 .ctx .me2 { font-size: 17px; line-height: 1.35; color: #8f8f95; margin: 2px 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
 .fh { padding: 8px 16px 2px; font-size: 16px; color: #8f8f94; font-weight: 600 }
 .help { padding: 14px 16px } .help .hr { display: flex; flex-direction: column; margin-bottom: 12px } .help .hr b { font-size: 19px; color: #f2f2f4 } .help .hr span { font-size: 17px; color: #9a9aa0; margin-top: 2px }
+.help.first { cursor: pointer } .help.first .hf { font-size: 26px; font-weight: 800; margin: 2px 0 14px } .help.first .hr { margin-bottom: 14px } .help.first .hr b { font-size: 21px } .help.first .hr span { font-size: 19px }
+.help.first .hx { margin-top: 22px; font-size: 17px; line-height: 1.4; color: #9a9aa0 }
+.help.first .hr:nth-child(2) { margin: 0 -6px 16px; padding: 10px 12px; border-radius: 14px; background: rgba(255,140,66,.16) }
 .op.set.edit { box-shadow: inset 0 0 0 3px #4c8dff } .op.set.edit .sv { color: #1f4fa8; font-weight: 800 }
 .sum .off { color: #ff6b81 }
 .top .tr { display: flex; align-items: center; gap: 10px; min-width: 0 } .top .tr .sum { min-width: 0; overflow: hidden; white-space: nowrap }
@@ -739,7 +742,8 @@ html, body { background: #f5f5f7 }
 #scr .mu .hvopts.nx .hvopt.sel { box-shadow: inset 0 0 0 2.5px var(--blue) }
 #scr .mu .mufeed .hvmore.top { margin: 0 0 10px; text-align: center; color: var(--tx3) }
 #scr .mu .mufeed .hvmore { margin: -6px 0 10px 8px; font-size: 13px; font-weight: 600; color: var(--blue) }
-#scr .mu .mufeed .me.pic::before { content: "사진"; display: inline-block; margin-right: 7px; padding: 1px 7px; border-radius: 8px; background: rgba(255,255,255,.25); font-size: 13px; font-weight: 700; vertical-align: 2px }
+#scr .mu .mufeed .me.pk::before { content: "고른 답" } #scr .mu .mufeed .me.pic::before { content: "사진" }
+#scr .mu .mufeed .me.pic::before, #scr .mu .mufeed .me.pk::before { display: inline-block; margin-right: 7px; padding: 1px 7px; border-radius: 8px; background: rgba(255,255,255,.25); font-size: 13px; font-weight: 700; vertical-align: 2px }
 .cammodes { left: auto; right: 8px; top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: column; align-items: stretch; text-align: center }
 #camLayer .cambox { top: 0; bottom: 0 }
 #scr .mu .hvopts { flex: none; margin: 2px 12px 8px; display: flex; flex-direction: column; gap: 6px }

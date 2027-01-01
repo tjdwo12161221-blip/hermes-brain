@@ -320,7 +320,7 @@ def launch(script):
 def run(get=http_get, spawn=launch, uv=None, prefix=sys.prefix, restart=True, data=None):
     """hermes update 본체 → [(됐나, 글)]."""
     if os.environ.get(IN_BRAIN):                         # 뇌를 끄면 뇌의 작업 묶음과 같이 이 update 도 죽음
-        return [(False, "뇌 안의 AI 세션에서는 업데이트를 못 해요 · PowerShell 에서 " + config.cmd("update"))]
+        return [(False, "Collo 가 연 AI 세션에서는 업데이트를 못 해요 · PowerShell 에서 " + config.cmd("update"))]
     data = Path(data or config.data_dir())
     if not REPO:
         return [(False, "저장소 주소가 아직 없어요 (update 를 못 해요)")]
@@ -339,7 +339,7 @@ def run(get=http_get, spawn=launch, uv=None, prefix=sys.prefix, restart=True, da
     if not ok_url(src):
         return [(False, "깃허브 주소가 아니에요: %s" % src)]
     stopped = stop_brain(data)
-    lines = [(True, "뇌를 껐어요")] if stopped else []
+    lines = [(True, "Collo 를 껐어요")] if stopped else []
     restart = restart and stopped                       # 원래 켜져 있던 뇌만 다시 켬
     fd, script = tempfile.mkstemp(prefix="hermes-update-", suffix=".ps1")
     with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as f:      # BOM: 윈도우 PowerShell 5.1 이 UTF-8 로 읽게
@@ -350,7 +350,7 @@ def run(get=http_get, spawn=launch, uv=None, prefix=sys.prefix, restart=True, da
         Path(script).unlink(missing_ok=True)
         lines.append((False, "업데이트를 못 띄웠어요: %s" % e))
         if restart:                                     # 방금 끈 뇌를 되살림
-            lines.append((True, "뇌를 다시 켰어요") if start_brain() else (False, "뇌를 다시 못 켰어요 · PowerShell 에서 " + config.cmd("open")))
+            lines.append((True, "Collo 를 다시 켰어요") if start_brain() else (False, "Collo 를 다시 못 켰어요 · PowerShell 에서 " + config.cmd("open")))
         return lines
     return lines + [(True, "업데이트 중 (%s → %s) · 1 분 뒤 확인 = %s (기록: %s)"
                      % (__version__, new["tag"], config.cmd("doctor"), data / "update.log"))]

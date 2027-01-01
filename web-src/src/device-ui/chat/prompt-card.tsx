@@ -1,4 +1,4 @@
-import { MessageCircleQuestionIcon, ShieldQuestionIcon } from "lucide-react"
+import { ListChecksIcon, MessageCircleQuestionIcon, PencilIcon, ShieldQuestionIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { device, type DevicePrompt } from "../bridge"
@@ -7,7 +7,7 @@ import { Suggestion, Suggestions } from "./suggestions"
 // 세션이 묻는 것. 누르면 기기와 같은 길 (3 초 보내기 막대 → 아래 키 · 취소 단추로 되돌림).
 //  perm = shadcn.io confirmation 꼴 (Item + 단추): 도구 · 까닭 · 할 일 + 거부 · 항상 허용 · 허용
 //  ask  = 질문 Item + 보기 세로 목록 (이름 + 설명, 1.4.16: 칩 줄은 폰에서 잘려서). 질문이 여럿이면 기기가 하나씩 (head 「· 1/2」),
-//         여럿 고르기 = ☐ 보기 + 맨 아래 꽉 찬 「다 골랐어」
+//         여럿 고르기 = ☐ 보기 + 맨 아래 꽉 찬 「다 골랐어」 · 다 답하면 (1.6.15) 고른 답 확인 = 줄마다 고치기 + 꽉 찬 「보내기」
 //  next = suggestion 칩만 (세션 답 끝 「▸ 다음:」 후보), 글 칸 바로 위 자리 (NextChoices)
 
 const toDevice = () => document.getElementById("p2-devbox")?.scrollIntoView({ behavior: "smooth", block: "center" })
@@ -125,6 +125,40 @@ function Confirmation({ prompt }: { prompt: DevicePrompt }) {
   )
 }
 
+/** 질문 여럿에 다 답한 뒤: 고른 답을 한 번에 보고 보냄 (줄 = 그 질문으로 돌아가 고치기) */
+function Review({ prompt }: { prompt: DevicePrompt }) {
+  const send = prompt.acts.indexOf("sendAll")
+  return (
+    <Item size="sm" variant="outline" data-slot="prompt-card" data-kind="ask" data-review="1">
+      <ItemMedia variant="icon">
+        <ListChecksIcon className="text-info" aria-hidden="true" />
+      </ItemMedia>
+      <ItemContent className="min-w-0">
+        <ItemTitle>고른 답 · {send}개</ItemTitle>
+        <ItemDescription>아직 안 보냈어요 · 줄을 누르면 고쳐요</ItemDescription>
+      </ItemContent>
+      <div className="flex max-h-[30dvh] min-w-0 basis-full flex-col gap-1.5 overflow-y-auto overscroll-contain" role="group" aria-label="고른 답">
+        {prompt.options.slice(0, send).map((o, i) => (
+          <Button
+            key={"r" + i}
+            variant="outline"
+            className="h-auto min-h-11 w-full shrink-0 justify-between gap-2 px-3 py-2 text-start whitespace-normal md:min-h-9"
+            onClick={() => pick(prompt, i)}
+            aria-label={`${o} 고치기`}
+            data-option={i}
+          >
+            <span className="min-w-0 font-medium">{o}</span>
+            <PencilIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </Button>
+        ))}
+      </div>
+      <Button className="h-11 w-full shrink-0 md:h-9" onClick={() => pick(prompt, send)} data-option={send}>
+        보내기
+      </Button>
+    </Item>
+  )
+}
+
 function Question({ prompt }: { prompt: DevicePrompt }) {
   return (
     <Item size="sm" variant="outline" data-slot="prompt-card" data-kind="ask">
@@ -157,7 +191,7 @@ export function PromptCard({ prompt }: { prompt: DevicePrompt }) {
   if (prompt.kind === "ask")
     return (
       <div className="shrink-0 px-3 pb-2">
-        <Question prompt={prompt} />
+        {prompt.review ? <Review prompt={prompt} /> : <Question prompt={prompt} />}
       </div>
     )
   return <NextChoices prompt={prompt} />

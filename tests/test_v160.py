@@ -256,7 +256,7 @@ def test_mcp_reply_draft(doors, tmp_path):
     assert doors.m.state()[1][0]["sid"] == "claude:s1"
     assert permit_mcp.draft({"src": "tg", "msg_id": "tg.-100.2", "text": "네"}, env)[0] is False
     assert permit_mcp.draft({"src": "tg", "msg_id": "tg.-100.1", "text": "네"}, dict(env, HERMES_LOCAL_KEY="wrong")) == \
-        (False, "뇌가 답장을 못 받았어요 (403)")
+        (False, "PC 의 Collo 가 답장을 못 받았어요 (403)")
     # 환경 변수 없음 (PC 앱 세션에 따로 붙인 MCP) = 자료 폴더 config.json web_port · local.key
     d = tmp_path / "data"
     d.mkdir()
@@ -563,7 +563,7 @@ def test_web_link_posts(tmp_path, caplog):
 
 
 def test_mail_presets_and_parse_helpers():
-    assert set(mail.PRESETS) == {"daum", "naver", "gmail", "outlook"}
+    assert set(mail.PRESETS) == {"daum", "naver", "gmail"}
     msg = email.message_from_bytes(raw_mail(html="<div>a</div><style>b</style>"), policy=email.policy.default)
     assert mail._body(msg)[0] == "a"
     assert tg._person(types.SimpleNamespace(first_name="", last_name="", title="", username="u1")) == "u1"

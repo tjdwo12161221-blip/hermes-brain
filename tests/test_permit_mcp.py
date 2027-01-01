@@ -118,7 +118,7 @@ def test_brain_off_denies():
     try:
         r = call_permit(m)
         d = json.loads(r["result"]["content"][0]["text"])
-        assert d == {"behavior": "deny", "message": "뇌와 연결이 안 돼 거절했어요"}
+        assert d == {"behavior": "deny", "message": "PC 의 Collo 와 연결이 안 돼 거절했어요"}
     finally:
         m.close()
 

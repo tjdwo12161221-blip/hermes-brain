@@ -24,7 +24,7 @@ from .config import clean_text
 from .permit import ASK_TOOL, SEND_N, WAIT_S, orig_answers, slim
 
 PROTO = "2025-06-18"
-NO_LINK = "뇌와 연결이 안 돼 거절했어요"
+NO_LINK = "PC 의 Collo 와 연결이 안 돼 거절했어요"
 TOOL = {
     "name": "permit",
     "description": "Hermes 기기에 허락을 물음",
@@ -87,9 +87,9 @@ def draft(args, env):
             msg = json.loads(e.read().decode("utf-8")).get("error")
         except (OSError, ValueError, AttributeError):
             msg = None
-        return False, msg or "뇌가 답장을 못 받았어요 (%d)" % e.code
+        return False, msg or "PC 의 Collo 가 답장을 못 받았어요 (%d)" % e.code
     except (OSError, ValueError):
-        return False, "뇌와 연결이 안 돼요"
+        return False, "PC 의 Collo 와 연결이 안 돼요"
     if isinstance(d, dict) and d.get("ok"):
         return True, str(d.get("text") or "기기에서 보내기를 기다려요")
     return False, str((d or {}).get("error") or "답장을 못 맡겼어요")
@@ -114,7 +114,7 @@ def ask_brain(args, env):
         with opener.open(req, timeout=WAIT_S + 30) as r:
             d = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        return _deny("뇌가 물음을 못 받았어요 (%d)" % e.code)
+        return _deny("PC 의 Collo 가 물음을 못 받았어요 (%d)" % e.code)
     except (OSError, ValueError):                    # 연결 안 됨 · 시간 초과 · 깨진 답
         return _deny(NO_LINK)
     if isinstance(d, dict) and d.get("behavior") == "allow":

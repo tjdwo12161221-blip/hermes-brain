@@ -278,7 +278,7 @@ def check_msgs(pg, fx, run, shot, phone):
     fx["_msgs404"] = True
     pg.evaluate("MSG.list = {}; MSG.v = {}; MSG.err = {}")
     go_tab(run, "tg")
-    run.wait(cd.scr_has("이 뇌는 아직 받은 말을 못 줘요"), "404 = 한 줄 안내")
+    run.wait(cd.scr_has("PC 판이 낮아 받은 말을 못 줘요"), "404 = 한 줄 안내")
     fx["_msgs404"] = False
 
     # 5 끊김: 10 초 넘게 → link_lost 한 번 · 아이콘 끊김 → 다시 붙음 → link_back

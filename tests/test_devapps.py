@@ -252,7 +252,7 @@ def test_meet_idle_sweep_and_retry(t):
     t.clock += 2
     assert t.apps.sweep() == 0                                                      # 10 분 넘음 = 거기까지로 마무리
     assert [r["status"] for r in t.web("GET", "/api/state")[1]["recs"]] == ["ready"]
-    t.apps._mark(mid, status="failed", err="뇌가 처리 중에 꺼졌어요")                 # 옛 판 실패 카드
+    t.apps._mark(mid, status="failed", err="PC 의 Collo 가 처리 중에 꺼졌어요")                 # 옛 판 실패 카드
     assert t.web("POST", "/api/rec", {"id": mid, "act": "send", "sid": "echo:1"})[0] == 409
     assert t.web("POST", "/api/rec", {"id": mid, "act": "retry"}) == (200, {"ok": True, "error": None, "how": ""})
     c = t.web("GET", "/api/rec?id=" + mid)[1]["card"]
@@ -324,7 +324,7 @@ def test_boot_marks_interrupted_cards(t):
                   "added": "2026-12-18T09:00:00"})
     t.apps.boot()
     c = t.web("GET", "/api/rec?id=261218_090000")[1]["card"]
-    assert (c["status"], c["step"], c["err"]) == ("failed", "", "뇌가 처리 중에 꺼졌어요")
+    assert (c["status"], c["step"], c["err"]) == ("failed", "", "PC 의 Collo 가 처리 중에 꺼졌어요")
 
 
 # ---- 게임 ----

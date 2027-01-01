@@ -237,7 +237,7 @@ def f13(pg, fx, run, shot):
 
 
 def f14(pg, fx, run, shot):
-    """여럿 고르기에서 0 개 → 누를 수 없고 까닭이 보임 · 질문 여럿의 마지막에서 취소 → 마지막 질문으로."""
+    """여럿 고르기에서 0 개 → 누를 수 없고 까닭이 보임 · 질문 여럿은 고른 답 확인 → 보내기, 취소 = 확인 화면으로 (1.6.15)."""
     fresh(pg, fx, run)
     req = json.loads(json.dumps(fx["ask"]["req"]))
     w.ask_on(fx, B, req)
@@ -250,10 +250,13 @@ def f14(pg, fx, run, shot):
     shot("f14_zero")
     pg.click("[data-slot=ask-options] button[data-option='0']")
     pg.locator("[data-slot=ask-options] > button").last.click()
+    rv = "!!document.querySelector(\"[data-slot=prompt-card][data-review='1']\")"
+    run.wait(rv, "고른 답 확인")
+    pg.wait_for_timeout(700)
+    pg.click("[data-slot=prompt-card][data-review='1'] button:has-text('보내기')")
     run.wait("!!HermesDevice.snapshot().pending", "막대")
     pg.evaluate("HermesDevice.cancel()")
-    run.wait("!!document.querySelector('[data-slot=ask-options]')", "질문이 다시 보임")
-    run.need(pg.evaluate(has("2/2", SIDE)), "취소 = 마지막 질문으로 (처음부터 다시 아님)")
+    run.wait(rv, "취소 = 고른 답 확인으로 (처음부터 다시 아님)")
 
 
 def f15(pg, fx, run, shot):
@@ -297,10 +300,10 @@ def f17(pg, fx, run, shot):
 def f18(pg, fx, run, shot):
     """끝내 못 들어간 말 (뇌 재시작 · PC 앱) = 까닭과 함께 보이고, 글 칸에 다시 넣거나 지움."""
     fresh(pg, fx, run)
-    w.sess(fx, A)["outbox"] = [{"mid": "m7", "text": "끝나면 문서도 고쳐 줘", "at": 1, "st": "fail", "why": "PC 의 Hermes 가 다시 켜져서 못 넣었어요"}]
+    w.sess(fx, A)["outbox"] = [{"mid": "m7", "text": "끝나면 문서도 고쳐 줘", "at": 1, "st": "fail", "why": "PC 의 Collo 가 다시 켜져서 못 넣었어요"}]
     w.bump(fx, "f18")
     pick(pg, run, A)
-    run.wait(has("PC 의 Hermes 가 다시 켜져서 못 넣었어요", SIDE) + " && " + has("끝나면 문서도 고쳐 줘", SIDE), "못 넣은 말 + 까닭")
+    run.wait(has("PC 의 Collo 가 다시 켜져서 못 넣었어요", SIDE) + " && " + has("끝나면 문서도 고쳐 줘", SIDE), "못 넣은 말 + 까닭")
     run.wait(cd.scr_has("못 넣은 말 1"), "기기 화면에도")
     shot("f18_failed")
     pg.click("[data-slot=fail-list] button:has-text('글 칸에 넣기')")

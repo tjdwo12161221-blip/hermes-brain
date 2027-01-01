@@ -1,14 +1,16 @@
 """폰 알림 (1.4.12, 웹 푸시): 홈 화면에 추가한 가상 기기 화면이 「알림 켜기」 를 누르면 구독을 받아 두고,
-기기에 보이는 세션이 질문 · 끝으로 바뀌면 (1.4.15 부터 멈춤은 안 보냄) 그 구독으로 짧은 글 하나를 보냄. 알림 소리 · 진동은 폰이 냄.
+기기에 보이는 세션이 질문 · 멈춤 · 끝으로 바뀌면 (1.6.15 부터 멈춤도: 한도 · 로그인 풀림 · 오류) 그 구독으로 짧은 글 하나를 보냄. 알림 소리 · 진동은 폰이 냄.
 
 구독 = 브라우저가 준 {endpoint, keys: {p256dh, auth}} (자료 폴더 push_subs.json, SUB_MAX 개까지).
 보내는 곳 = 구독 endpoint 뿐이고, 그것도 이름난 푸시 서버 (애플 · 구글 · 모질라 · MS) 만 받음.
 글 암호 = RFC 8291 (aes128gcm), 보낸 이 증명 = VAPID (RFC 8292, ES256). 키 = 자료 폴더 push_key.pem (만든 뒤 그대로).
-기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 질문만 (끝은 안 보냄).
+기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 끝은 안 보냄.
 끝 본문 = 답의 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분.
 녹음 멈춤 (1.6.3): 열린 회의 녹음에 소리가 15 초 넘게 안 오면 멈출 때마다 한 번 (알림 설정과 상관없이).
 다시 알림 (1.5.0): 질문 · 허락이 10 분 넘게 열려 있으면 그 물음마다 한 번 더 (본문 앞 「다시 · 」).
 폰 앱 (1.6.11): 웹 푸시가 없는 앱 화면은 같은 글을 notes() 로 가져가 직접 띄움 (GET /api/web/notes, 메모리에 NOTE_MAX 개).
+두 번 울림 막기 (1.6.15): 앱이 붙어 있는 동안 안드로이드 크롬 구독은 쉼. 앱이 LATE_GAP_S 안에 안 가져가면 그때 크롬이 울림.
+열쇠를 바꾸면 (1.6.15) 구독 · 밀린 글을 다 버림 (clear) = 잃어버린 폰엔 알림도 로그인 숫자도 안 감.
 """
 import base64
 import hashlib
@@ -50,11 +52,13 @@ NOTE_MAX = 50                                           # 폰 앱이 가져갈 �
 APP_S = 7 * 86400                                       # 앱이 이만큼 안 오면 듣는 앱이 없는 것으로 봄 (글은 TTL 지난 것을 안 줌)
 APP_SAVE_S = 300                                        # 앱이 온 때를 파일에 적는 간격 (뇌를 다시 켜도 앱이 붙기 전 알림을 모으게)
 WAITERS = 8                                             # 한꺼번에 기다리는 요청 (넘으면 오래된 것부터 빈 답)
-HEAD = {"question": "질문", "done": "끝"}                # 1.4.15: 질문 · 끝만 (멈춤 = 오류로 멈춤은 안 보냄)
+HEAD = {"question": "질문", "stalled": "멈춤", "done": "끝"}   # 이 상태로 바뀌면 알림
+APP_LIVE_S = 15                                         # 앱이 이 안에 왔으면 붙어 있는 것으로 봄 (받고 다시 묻는 사이)
+CHROME = "fcm.googleapis.com"                           # 안드로이드 · PC 크롬의 푸시 서버
 SUM_HEAD = ("▸ 요약:", "▸ 요약 :", "▸ 요약：")
 NEXT_HEAD = "▸ 다음"
 MD = re.compile(r"\*\*|__|`|^#{1,6}\s+|^\s*(?:[-*•]|\d+\.)\s+|^\s*>\s?", re.M)   # 알림 글에 안 맞는 마크다운 기호
-TEST = {"t": "Hermes", "b": "시험 알림이에요. 이게 보이면 폰 알림이 됩니다.", "sid": "test"}
+TEST = {"t": "Collo", "b": "시험 알림이에요. 이게 보이면 폰 알림이 됩니다.", "sid": "test"}
 
 
 def b64u(b):
@@ -174,6 +178,7 @@ class Push:
         self._notes, self._n, self._turn, self._waiting = [], 0, 0, 0   # 폰 앱 몫: 글 · 순번 · 기다림 차례 · 지금 기다리는 수
         self.ap = data / "push_app.json"                # 앱이 마지막으로 온 때
         self._app_at = self._app_saved = self._app_read()
+        self._got = 0                                   # 앱이 받았다고 한 마지막 순번
 
     # ---- 키 · 구독 ----
     def key(self):
@@ -201,12 +206,13 @@ class Push:
     def _save(self, subs):
         write_atomic(self.sp, json.dumps(subs[-SUB_MAX:], ensure_ascii=False, indent=1))
 
-    def add(self, d):
+    def add(self, d, phone=None):
+        """phone: 폰 브라우저 = 참 · PC = 거짓 · 모름 = None (폰 앱이 받으면 쉬는 것은 PC 가 아닌 크롬만)."""
         s = clean_sub(d)
         if not s:
             return "구독 모양이 이상하거나 모르는 푸시 서버예요"
         with self._lk:
-            subs = [x for x in self.subs() if x["endpoint"] != s["endpoint"]] + [dict(s, at=int(self.clock()))]
+            subs = [x for x in self.subs() if x["endpoint"] != s["endpoint"]] + [dict(s, at=int(self.clock()), **({} if phone is None else {"phone": bool(phone)}))]
             self._save(subs)
         log.info("폰 알림 구독 %s", urllib.parse.urlsplit(s["endpoint"]).hostname)
         return None
@@ -218,6 +224,16 @@ class Push:
             if len(left) != len(subs):
                 self._save(left)
             return len(subs) - len(left)
+
+    def clear(self):
+        """구독 · 못 간 글 · 앱 몫 글을 다 버림 (열쇠를 새로 만들 때) → 버린 구독 수. 쓰던 폰은 다시 로그인해 열면 또 이어짐."""
+        with self._lk:
+            n = len(self.subs())
+            self._save([])
+        self._late.clear()
+        with self._cv:
+            self._notes = []
+        return n
 
     # ---- 폰 앱 (1.6.11) ----
     def _app_read(self):
@@ -238,17 +254,21 @@ class Push:
     def app_on(self):
         return self._app_at is not None and self.clock() - self._app_at < APP_S
 
+    def app_live(self):
+        """앱이 지금 붙어 있나 (기다리는 중이거나 방금 왔음)."""
+        return self._waiting > 0 or (self._app_at is not None and self.clock() - self._app_at < APP_LIVE_S)
+
     def note(self, obj):
-        """폰 앱 몫으로 글 하나 (듣는 앱이 없으면 안 모음) → 모았으면 참."""
+        """폰 앱 몫으로 글 하나 (듣는 앱이 없으면 안 모음) → 순번 (안 모았으면 0)."""
         with self._cv:
             if not self.app_on():
-                return False
+                return 0
             self._n += 1
-            sid = str(obj.get("sid") or "")             # 세션 알림 (어댑터:id) = 누르면 그 세션으로 (1.6.12)
-            u = "/device" + ("?sid=" + urllib.parse.quote(sid, safe="") if ":" in sid else "")
+            sid = str(obj.get("sid") or "")             # 세션 알림 (어댑터:id) = 누르면 그 세션으로 (1.6.12). 「어댑터:_」 = 로그인 · 한도 줄
+            u = "/device" + ("?sid=" + urllib.parse.quote(sid, safe="") if ":" in sid and not sid.endswith(":_") else "")
             self._notes = (self._notes + [dict(obj, n=self._n, at=int(self.clock()), u=u)])[-NOTE_MAX:]
             self._cv.notify_all()
-            return True
+            return self._n
 
     def notes(self, run=None, after=0, wait=0):
         """after 다음 글들. 없으면 wait 초까지 기다림 → {run, next, items}. run 없음 = 처음 (지금 자리만).
@@ -256,6 +276,8 @@ class Push:
         with self._cv:
             self._app_seen()
             after = self._n if not run else min(after, self._n) if run == self.run else 0
+            if run == self.run:
+                self._got = max(self._got, after)
             self._turn += 1
             me = self._turn
             self._cv.notify_all()                       # 밀려난 기다림이 스스로 끝나게
@@ -286,22 +308,29 @@ class Push:
             log.warning("폰 알림 푸시 서버 답 %d", code)
         return code
 
-    def post_all(self, subs, obj, state=None):
-        """구독 모두에. 못 붙음 (0) · 429 · 5xx = 들고 있다 다시 (같은 세션의 새 글이 옛것을 밀어냄)."""
-        now = self.clock()
+    def post_all(self, subs, obj, state=None, n=0):
+        """구독 모두에. 못 붙음 (0) · 429 · 5xx = 들고 있다 다시 (같은 세션의 새 글이 옛것을 밀어냄).
+        n = 폰 앱 몫 순번: 앱이 붙어 있으면 폰 크롬은 쉬고 들고만 있음 → 앱이 안 가져가면 late 가 보냄."""
+        now, live = self.clock(), n and self.app_live()
         for s in subs:
-            k, code = (s["endpoint"], obj.get("sid")), self.send(s, obj)
+            k = (s["endpoint"], obj.get("sid"))
+            if live and s.get("phone") is not False and urllib.parse.urlsplit(s["endpoint"]).hostname == CHROME:
+                self._late[k] = [s, obj, state, now, now + LATE_GAP_S, n]
+                continue
+            code = self.send(s, obj)
             if code == 0 or code == 429 or code >= 500:
-                self._late[k] = [s, obj, state, now, now + LATE_GAP_S]
+                self._late[k] = [s, obj, state, now, now + LATE_GAP_S, 0]
             else:
                 self._late.pop(k, None)
 
     def late(self, states):
-        """못 간 글 다시: 그 사이 상태가 바뀌었거나 (이미 답함) 너무 늦었으면 버림."""
+        """못 간 글 다시: 그 사이 상태가 바뀌었거나 (이미 답함) 너무 늦었거나 폰 앱이 받았거나 구독이 끊겼으면 버림."""
         now = self.clock()
+        ends = {s["endpoint"] for s in self.subs()} if self._late else ()
         for k, x in list(self._late.items()):
-            s, obj, state, at, due = x
-            if now - at > LATE_S or (state and states.get(obj.get("sid")) != state):
+            s, obj, state, at, due, n = x
+            if (now - at > LATE_S or (state and states.get(obj.get("sid")) != state) or (n and self._got >= n)
+                    or s["endpoint"] not in ends):
                 self._late.pop(k, None)
             elif now >= due:
                 code = self.send(s, obj)
@@ -314,10 +343,10 @@ class Push:
         """종 (1.4.23): 켠 세션이 끝남 → 알림 설정과 상관없이 보냄. 이 끝은 tick 이 다시 안 보냄."""
         self._sent[(r["id"], "done", None)] = self.clock()
         obj, subs = self.line(r), self.subs()
-        self.note(obj)
+        n = self.note(obj)
         if not subs:
             return 0
-        threading.Thread(target=lambda: self.post_all(subs, obj, "done"), name="hermes-ring", daemon=True).start()
+        threading.Thread(target=lambda: self.post_all(subs, obj, "done", n), name="hermes-ring", daemon=True).start()
         return len(subs)
 
     def test(self):
@@ -328,7 +357,7 @@ class Push:
 
     # ---- 상태 보기 ----
     def events(self, rows):
-        """지난번과 비교해 알릴 세션 줄들: 질문 · 끝으로 바뀐 것 (1.4.15 부터 멈춤은 안 알림)."""
+        """지난번과 비교해 알릴 세션 줄들: 질문 · 멈춤 · 끝으로 바뀐 것. 로그인 · 한도 줄 (「어댑터:_」) 은 새로 생긴 것이 바뀐 것."""
         now, cur, out = self.clock(), {}, []
         for r in rows:
             sid = r.get("id")
@@ -344,10 +373,10 @@ class Push:
                     out.append(dict(r, _again=True))
                     continue
             was = (self._prev or {}).get(sid)
-            if self._prev is None or was is None or was == (st, rid) or st not in HEAD:
+            if self._prev is None or (was is None and not sid.endswith(":_")) or was == (st, rid) or st not in HEAD:
                 continue
             k = (sid, st, rid)
-            if st == "done" and r.get("auto"):          # 저절로 뜬 세션 (1.6.2) = 질문만, 끝은 직접 켠 것만
+            if st == "done" and r.get("auto"):          # 저절로 뜬 세션 (1.6.2) = 질문 · 멈춤만, 끝은 직접 켠 것만
                 continue
             if now - self._sent.get(k, -1e9) < REPEAT_S:
                 continue
@@ -371,9 +400,11 @@ class Push:
             text = (qs[0].get("q") if qs else "") or r.get("note") or "답을 기다려요"
             if len(qs) > 1:
                 text += " (질문 %d 개)" % len(qs)
+        elif st == "stalled":
+            text = r.get("note") or "PC 에서 봐 주세요"   # 멈춘 까닭 한 줄
         else:
             text = _summary(r.get("text") or r.get("note")) or "다 됐어요"   # text = 답 전체 (note 는 70 자로 잘림)
-        title = (getattr(self.brain, "full", None) or {}).get(r["id"]) or r.get("title") or "Hermes"
+        title = (getattr(self.brain, "full", None) or {}).get(r["id"]) or r.get("title") or "Collo"
         return {"t": one_line(title, TITLE_N), "b": ("다시 · " if r.get("_again") else "") + HEAD[st] + " · " + one_line(text, BODY_N),
                 "sid": r["id"]}
 
@@ -385,8 +416,7 @@ class Push:
         for k in new:
             log.warning("회의 녹음 소리가 안 와요 %s", k)
             obj = {"t": "녹음이 멈춘 것 같아요", "b": "소리가 안 들어와요 · 눌러서 녹음 화면을 다시 켜 주세요", "sid": "meet"}
-            self.note(obj)
-            self.post_all(subs, obj)
+            self.post_all(subs, obj, None, self.note(obj))
         return len(new)
 
     def tick(self):
@@ -402,11 +432,10 @@ class Push:
         found = self.events(rows)
         mode = (self.brain.settings() or {}).get("alerts")
         objs = [(self.line(r), r.get("state")) for r in found if not (mode == "off" or (mode == "important" and r.get("state") == "done"))]
-        for obj, _ in objs:                             # 앱 몫 먼저 (푸시 서버가 느려도 안 늦게)
-            self.note(obj)
+        ns = [self.note(obj) for obj, _ in objs]        # 앱 몫 먼저 (푸시 서버가 느려도 안 늦게)
         self.late({r.get("id"): r.get("state") for r in rows})
-        for obj, st in objs:
-            self.post_all(subs, obj, st)
+        for (obj, st), n in zip(objs, ns):
+            self.post_all(subs, obj, st, n)
         return len(objs)
 
     def loop(self, stop_ev):

@@ -20,7 +20,7 @@ export function Header() {
   const ver = u.current || S?.version || ""
   return (
     <header className="flex items-center gap-2.5">
-      <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Hermes</h1>
+      <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Collo</h1>
       <Badge variant="outline" className="h-7 gap-1.5 px-2.5 text-sm">
         <span className={cn("size-2 rounded-full", !S && !down ? "bg-muted-foreground/50" : down ? "bg-destructive" : "bg-success")} aria-hidden="true" />
         {down ? "PC 와 끊김" : S ? "PC 연결됨" : "확인 중"}
@@ -97,7 +97,7 @@ export function Hero() {
         <div className="flex min-w-0 flex-col gap-5 p-6">
           <div>
             <div className="text-2xl font-semibold tracking-tight">가상 기기</div>
-            <p className="mt-1 text-muted-foreground">기기 없이 이 PC 에서 Hermes 화면으로 써요</p>
+            <p className="mt-1 text-muted-foreground">기기 없이 이 PC 에서 기기 화면으로 써요</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <OpenHere can={can}>

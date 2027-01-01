@@ -92,7 +92,7 @@ FW_BAD = "방화벽 규칙 없음 → PowerShell 에서 " + cmd("setup")
 NET_BAD = "공용 네트워크라 기기 문이 막혀요 → 윈도우 설정 · 네트워크 · 연결된 네트워크 속성에서 「개인 네트워크」 로"
 AUTO_BAD = "로그온 때 자동으로 안 켜짐 → PowerShell 에서 " + cmd("setup")
 SLEEP_BAD = "전원 연결 중 절전으로 들어감 → 전원 설정에서 절전 안 함"
-LAN_BAD = "같은 와이파이에서 기기 문이 안 열려요 (뇌가 켜져 있나요?)"
+LAN_BAD = "같은 와이파이에서 기기 문이 안 열려요 (Collo 가 켜져 있나요?)"
 FREE = lambda h, p: True                                              # 진짜 포트 안 잡음
 
 
@@ -201,7 +201,7 @@ def test_brain_on_port_line_ok(tmp_path, monkeypatch):
     c = Config(tmp_path / "config.json")
     lines = setup.doctor(c, [], gdir=tmp_path / "g", data=tmp_path, port_check=BUSY, ws=Ws(),
                          lan=("192.0.2.5", 47620))
-    assert (True, "뇌 켜져 있음 (포트 47620)") in lines
+    assert (True, "Collo 켜져 있음 (포트 47620)") in lines
     assert (True, "기기 문 열림 192.0.2.5:47620") in lines
     assert not any("쓰는 중" in t for t in texts(lines))
     assert all(ok for ok, _ in lines)
@@ -213,9 +213,9 @@ def test_port_busy_but_gate_closed(tmp_path, monkeypatch):
     lan_stub(monkeypatch, False)
     c = Config(tmp_path / "config.json")
     lines = setup.doctor(c, [], gdir=tmp_path / "g", data=tmp_path, port_check=BUSY, lan=("192.0.2.5", 47620))
-    assert (False, "포트 47620 를 쓰는 중 (뇌가 켜져 있으면 정상)") in lines
+    assert (False, "포트 47620 를 쓰는 중 (Collo 가 켜져 있으면 정상)") in lines
     assert (False, LAN_BAD) in lines
-    assert not any("뇌 켜져 있음" in t for t in texts(lines))
+    assert not any("Collo 켜져 있음" in t for t in texts(lines))
 
 
 def test_brain_off_no_port_line(tmp_path, monkeypatch):

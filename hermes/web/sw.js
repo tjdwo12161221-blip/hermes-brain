@@ -7,7 +7,7 @@ self.addEventListener("activate", e => e.waitUntil(self.clients.claim()))
 self.addEventListener("push", e => {
   let d = {}
   try { d = e.data ? e.data.json() : {} } catch (x) { d = { b: e.data ? e.data.text() : "" } }
-  e.waitUntil(self.registration.showNotification(String(d.t || "Hermes"), {
+  e.waitUntil(self.registration.showNotification(String(d.t || "Collo"), {
     body: String(d.b || ""), tag: String(d.sid || "hermes"), renotify: true, data: { sid: String(d.sid || ""), u: String(d.u || "") },
     icon: "/web/icon-180.png", badge: "/web/icon-180.png",
   }))
@@ -21,7 +21,7 @@ self.addEventListener("notificationclick", e => {
       for (const c of all) if ("navigate" in c) { try { const w = await c.navigate(go); if (w) return w.focus() } catch (x) { /* 다음 창 */ } }
       if (self.clients.openWindow) return self.clients.openWindow(go)
     }
-    const sid = String((e.notification.data || {}).sid || ""), ses = sid.includes(":") ? sid : ""
+    const sid = String((e.notification.data || {}).sid || ""), ses = sid.includes(":") && !sid.endsWith(":_") ? sid : ""   // 「어댑터:_」 = 로그인 · 한도 줄 (세션 아님)
     for (const c of all) if ("focus" in c && new URL(c.url).pathname === "/device") { if (ses) c.postMessage({ open: ses }); return c.focus() }
     if (self.clients.openWindow) return self.clients.openWindow("/device" + (ses ? "?sid=" + encodeURIComponent(ses) : ""))
   })())

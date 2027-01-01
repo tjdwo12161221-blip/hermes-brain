@@ -32,7 +32,7 @@ DEFAULTS = {
 }
 
 
-CLI = r"~\hermes-brain\bin\hermes.exe"     # 안내에 적는 명령 (PATH 에 안 넣음 → 전체 경로, PowerShell 에 그대로 붙여 넣음 · 1.6.12)
+CLI = r"~\hermes-brain\bin\hermes.exe"     # 안내에 적는 명령 (Path 등록은 설치할 때 고른 사람만 → 늘 전체 경로, PowerShell 에 그대로 붙여 넣음 · 1.6.12)
 
 
 def cmd(what) -> str:

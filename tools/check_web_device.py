@@ -450,6 +450,11 @@ def check_page(pg, fx, run, size, shot):
     pg.locator(ask_chip, has_text="☐ " + q1["options"][2]["label"]).click()
     run.wait("[...document.querySelectorAll('%s')].some(c => c.innerText.includes('다 골랐어 (2)'))" % ask_chip, "☑ 둘")
     pg.locator(ask_chip, has_text="다 골랐어").click()
+    run.wait("!!document.querySelector(\"[data-slot=prompt-card][data-review='1']\")", "고른 답 확인 카드 (1.6.15)")
+    shot("12_review")
+    pg.wait_for_timeout(700)                             # 두 번 누름 막기 0.6 초
+    run.need(not run.posts("/api/answer")[1:], "확인 전에 보냄")
+    pg.locator("[data-slot=prompt-card][data-review='1'] button", has_text="보내기").click()
     pg.wait_for_timeout(UNDO_S * 1000)
     ans = run.posts("/api/answer")
     want = {"id": q["req"]["id"], "answers": {q0["q"]: q0["options"][1]["label"], q1["q"]: "%s, %s" % (q1["options"][0]["label"], q1["options"][2]["label"])}}

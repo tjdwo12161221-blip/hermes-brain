@@ -301,7 +301,7 @@ def test_run_newer_writes_and_spawns_script(tmp_path, repo, receipt, monkeypatch
     spawned = []
     lines = update.run(FakeGet({API: release("v99.0.0")}), spawned.append, uv=r"X:\u v\uv.exe",
                        prefix=receipt, data=tmp_path)
-    assert lines[0] == (True, "뇌를 껐어요")
+    assert lines[0] == (True, "Collo 를 껐어요")
     assert lines[-1][0] and "v99.0.0" in lines[-1][1] and len(spawned) == 1
     script = spawned[0]
     try:
@@ -361,11 +361,11 @@ def test_run_spawn_fails_restarts_stopped_brain(tmp_path, repo, receipt, monkeyp
     monkeypatch.setattr(update, "stop_brain", lambda data=None: True)
     monkeypatch.setattr(update, "start_brain", lambda: started.append(1) or True)
     lines = update.run(FakeGet({API: release("v99.0.0")}), boom, uv="uv.exe", prefix=receipt, data=tmp_path)
-    assert lines == [(True, "뇌를 껐어요"), (False, "업데이트를 못 띄웠어요: 막힘"), (True, "뇌를 다시 켰어요")]
+    assert lines == [(True, "Collo 를 껐어요"), (False, "업데이트를 못 띄웠어요: 막힘"), (True, "Collo 를 다시 켰어요")]
     assert started == [1]
     monkeypatch.setattr(update, "start_brain", lambda: False)
     lines = update.run(FakeGet({API: release("v99.0.0")}), boom, uv="uv.exe", prefix=receipt, data=tmp_path)
-    assert lines[-1] == (False, "뇌를 다시 못 켰어요 · PowerShell 에서 " + config.cmd("open"))
+    assert lines[-1] == (False, "Collo 를 다시 못 켰어요 · PowerShell 에서 " + config.cmd("open"))
 
 
 def test_start_brain_uses_logon_shortcut(tmp_path, monkeypatch):
@@ -384,7 +384,7 @@ def test_run_refused_inside_brain(tmp_path, repo, receipt, monkeypatch):
     monkeypatch.setattr(update, "stop_brain", lambda data=None: pytest.fail("뇌를 끄면 안 됨"))
     g, spawned = FakeGet({API: release("v99.0.0")}), []
     assert update.run(g, spawned.append, uv="uv.exe", prefix=receipt, data=tmp_path) == \
-        [(False, "뇌 안의 AI 세션에서는 업데이트를 못 해요 · PowerShell 에서 " + config.cmd("update"))]
+        [(False, "Collo 가 연 AI 세션에서는 업데이트를 못 해요 · PowerShell 에서 " + config.cmd("update"))]
     assert g.calls == [] and not spawned
     # fw-fetch 는 뇌를 안 끄니 됨
     b = os.urandom(1000)

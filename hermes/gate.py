@@ -52,7 +52,7 @@ API_POST = ("/api/answer", "/api/tell", "/api/new", "/api/stop", "/api/settings"
             "/api/cut", "/api/outbox/cancel", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop")
 NOT_HERE = "답장은 기기에서만 보내요"
 BAD = 400, {"ok": False, "error": "요청 모양이 이상해요"}
-OOPS = 500, {"ok": False, "error": "뇌 오류"}
+OOPS = 500, {"ok": False, "error": "PC 오류"}
 
 
 def ok_id(s):

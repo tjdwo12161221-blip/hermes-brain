@@ -1,6 +1,6 @@
 {
-  "name": "Hermes",
-  "short_name": "Hermes",
+  "name": "Collo",
+  "short_name": "Collo",
   "start_url": "/device",
   "scope": "/",
   "display": "standalone",

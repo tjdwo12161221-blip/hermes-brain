@@ -37,7 +37,6 @@ PRESETS = {
     "daum": {"label": "다음", "imap": "imap.daum.net", "imap_port": 993, "smtp": "smtp.daum.net", "smtp_port": 465},
     "naver": {"label": "네이버", "imap": "imap.naver.com", "imap_port": 993, "smtp": "smtp.naver.com", "smtp_port": 465},
     "gmail": {"label": "지메일", "imap": "imap.gmail.com", "imap_port": 993, "smtp": "smtp.gmail.com", "smtp_port": 465},
-    "outlook": {"label": "아웃룩", "imap": "outlook.office365.com", "imap_port": 993, "smtp": "smtp.office365.com", "smtp_port": 587},
 }
 
 

@@ -598,8 +598,9 @@ class Web:
     def push_sub(self, d):
         """폰 알림 켜기: 브라우저 구독 저장."""
         if not self.push:
-            return 409, {"ok": False, "error": "이 뇌는 폰 알림이 없어요"}
-        err = self.push.add(d.get("sub"))
+            return 409, {"ok": False, "error": "이 판은 폰 알림이 없어요"}
+        ph = d.get("phone")                             # 폰 브라우저인지 (1.6.15, 옛 화면은 안 보냄)
+        err = self.push.add(d.get("sub"), ph if isinstance(ph, bool) else None)
         return (400, {"ok": False, "error": err}) if err else (200, {"ok": True, "n": len(self.push.subs())})
 
     def push_off(self, d):
@@ -632,7 +633,7 @@ class Web:
                 return 429, {"ok": False, "error": "방금 보냈어요 · 폰 알림을 확인해 주세요"}
             self._login_at = now
         pin = self.push_pin({})[1]["pin"]
-        obj = {"t": "Hermes 로그인", "b": "누르면 바로 들어가요 · 숫자 %s (3 분)" % pin, "sid": "login",
+        obj = {"t": "Collo 로그인", "b": "누르면 바로 들어가요 · 숫자 %s (3 분)" % pin, "sid": "login",
                "u": "/open?k=%s&to=device" % pin}
         threading.Thread(target=lambda: [self.push.send(s, obj) for s in subs], name="hermes-login", daemon=True).start()
         log.info("폰 알림으로 로그인 숫자를 보냈어요")
@@ -750,7 +751,10 @@ class Web:
 
     def key_new(self, h, port):
         """웹 키 새로: 파일을 먼저 바꾸고 (실패하면 옛 키 그대로) 메모리 키 · 이 브라우저 쿠키를 바꿈.
-        다른 브라우저 · 폰은 401 → hermes open (--url) 로 다시. 폰 QR 한 번용 코드도 버림. 키는 로그에 안 남김."""
+        다른 브라우저 · 폰은 401 → hermes open (--url) 로 다시. 폰 QR 한 번용 코드 · 폰 알림 구독도 버림
+        (1.6.15: 남겨 두면 잃어버린 폰이 「폰 알림으로 들어가기」 로 다시 들어옴). 키는 로그에 안 남김."""
+        if self.push:
+            self.push.clear()                          # 먼저: 못 지우면 여기서 멈춤 = 키도 그대로 (반만 끊긴 채로 안 둠)
         k = secrets.token_urlsafe(32)
         write_atomic(data_dir() / "web.key", k)
         with self._lk:
@@ -820,7 +824,7 @@ class Web:
             raise                                      # 끊긴 연결 = handle_error
         except Exception:
             log.exception("웹앱 오류")
-            self.out(h, 500, {"error": "뇌 오류"})
+            self.out(h, 500, {"error": "PC 오류"})
 
     def _handle(self, h, method):
         port = h.server.server_address[1]

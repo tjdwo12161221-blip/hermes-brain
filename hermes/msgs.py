@@ -265,7 +265,7 @@ class Msgs:
             return "답장은 %d 자까지예요" % DRAFT_N, None
         m = self.get(msg_id)
         if not m:
-            return "없는 받은 말이에요 (뇌는 최근 %d 개만 들고 있어요)" % KEEP_N, None
+            return "없는 받은 말이에요 (PC 는 최근 %d 개만 들고 있어요)" % KEEP_N, None
         if src not in self.on():
             return "%s 연결이 꺼져 있어요" % NAME[src], None
         sid = sid or m.get("sid") or ""

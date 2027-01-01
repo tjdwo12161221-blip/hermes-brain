@@ -150,7 +150,7 @@ class Apps:
         """뇌가 켤 때: 처리 중에 꺼진 카드 = 실패 (다시 받아 적기 가능) · 남은 회의 조각 = 감시 시작."""
         for c in self._cards():
             if c.get("status") == "working":
-                self._mark(c["id"], status="failed", step="", err="뇌가 처리 중에 꺼졌어요")
+                self._mark(c["id"], status="failed", step="", err="PC 의 Collo 가 처리 중에 꺼졌어요")
         if any(self.dir("meet_parts").glob("*.json")):
             self._watch()
         if self.watch:

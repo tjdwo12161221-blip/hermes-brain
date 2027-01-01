@@ -168,13 +168,6 @@
           "imap_port": 993,
           "smtp": "smtp.gmail.com",
           "smtp_port": 465
-        },
-        "outlook": {
-          "label": "아웃룩",
-          "imap": "outlook.office365.com",
-          "imap_port": 993,
-          "smtp": "smtp.office365.com",
-          "smtp_port": 587
         }
       }
     }
@@ -397,13 +390,6 @@
           "imap_port": 993,
           "smtp": "smtp.gmail.com",
           "smtp_port": 465
-        },
-        "outlook": {
-          "label": "아웃룩",
-          "imap": "outlook.office365.com",
-          "imap_port": 993,
-          "smtp": "smtp.office365.com",
-          "smtp_port": 587
         }
       }
     }

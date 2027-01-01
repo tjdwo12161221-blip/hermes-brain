@@ -119,7 +119,7 @@ class Runner:
             for t in s.get("turns", []):
                 if t.get("end") is None:                     # 뇌가 꺼질 때 돌던 차례
                     t["end"] = t.get("start")
-                    t["err"] = t.get("err") or "중단됨 (뇌가 다시 켜짐)"
+                    t["err"] = t.get("err") or "중단됨 (PC 의 Collo 가 다시 켜짐)"
             s["queue"] = []
         return db
 

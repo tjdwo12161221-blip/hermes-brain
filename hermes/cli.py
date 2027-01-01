@@ -223,7 +223,7 @@ def show_qr(text, seconds=QR_S):
     import tkinter as tk
     data = segno.make(text, error="l", boost_error=False, encoding="utf-8").png_data_uri(scale=10, border=4).split(",", 1)[1]
     root = tk.Tk()
-    root.title("Hermes 짝 맞추기")
+    root.title("Collo 짝 맞추기")
     root.attributes("-topmost", True)
     img = tk.PhotoImage(data=data)
     tk.Label(root, image=img).pack()
@@ -261,19 +261,19 @@ def brain_at(port):
 def wake(port):
     """뇌가 꺼져 있으면 (setup 바로 뒤 등) 로그온 바로 가기로 켜고 기다림 → 안 되면 까닭 한 줄, 됐으면 ""."""
     data = config.data_dir()
-    print("뇌를 켜는 중…", flush=True)
+    print("Collo 를 켜는 중…", flush=True)
     (data / setup.START_ERR).unlink(missing_ok=True)
     if not update.start_brain():
-        return "뇌가 꺼져 있어요 → PowerShell 에서 %s 뒤에 다시 열어 주세요" % config.cmd("setup")
+        return "Collo 가 꺼져 있어요 → PowerShell 에서 %s 뒤에 다시 열어 주세요" % config.cmd("setup")
     end = time.time() + OPEN_WAIT_S
     while time.time() < end:
         why = setup.start_error(data)
         if why:
-            return "뇌가 안 켜졌어요: " + why
+            return "Collo 가 안 켜졌어요: " + why
         if brain_at(port) and (data / "web.key").exists():
             return ""
         time.sleep(0.3)
-    return "뇌가 아직 안 켜졌어요 · 1 분 뒤 다시 열어 보고, 그래도 안 되면 %s" % config.cmd("doctor")
+    return "Collo 가 아직 안 켜졌어요 · 1 분 뒤 다시 열어 보고, 그래도 안 되면 %s" % config.cmd("doctor")
 
 
 def start_why(cfg, e):
@@ -353,7 +353,7 @@ def main(argv=None):
             return 1
         url = "http://127.0.0.1:%d/open?k=%s" % (port, k)
         if "--url" in argv[1:]:                                       # 폰 (SSH 포트 전달) 용: 본인이 달라고 할 때만 찍음
-            print("이 주소를 폰 브라우저에 붙여 넣으세요 (남에게 보이지 않게 · 뇌를 다시 켜도 그대로, 웹앱 「웹앱 열쇠」 에서 새로 만들 때만 바뀜):")
+            print("이 주소를 폰 브라우저에 붙여 넣으세요 (남에게 보이지 않게 · Collo 를 다시 켜도 그대로, 웹앱 「웹앱 열쇠」 에서 새로 만들 때만 바뀜):")
             print(url)
             return 0
         webbrowser.open(url)                                          # 키 든 주소는 화면 · 로그에 안 찍음
@@ -408,7 +408,7 @@ def main(argv=None):
         except OSError as e:                            # 로그온 자동 켜기는 창이 없음 → 까닭을 파일로 (open · doctor 가 보여 줌, 1.6.12)
             log.exception("뇌 켜기 실패")
             if brain_at(int(cfg.get("web_port"))):
-                print("뇌가 이미 켜져 있어요")
+                print("Collo 가 이미 켜져 있어요")
                 return 1
             why = start_why(cfg, e)
             config.write_atomic(err, why)
@@ -416,7 +416,7 @@ def main(argv=None):
             return 1
         err.unlink(missing_ok=True)
         update.write_pid()                              # hermes update 가 이 뇌를 끌 때 (번호 + 만든 시각으로 확인)
-        print("뇌 켜짐: https://%s:%s (끄기 = Ctrl+C)" % srv.server_address[:2])
+        print("Collo 켜짐: https://%s:%s (끄기 = Ctrl+C)" % srv.server_address[:2])
         try:
             while True:
                 time.sleep(0.5)                         # 윈도우: 시간 없는 wait 는 Ctrl+C 를 못 받음

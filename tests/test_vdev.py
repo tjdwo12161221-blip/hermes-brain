@@ -128,7 +128,7 @@ def test_brain_error_same_shape(start, monkeypatch):
     def boom():
         raise RuntimeError("x")
     monkeypatch.setattr(t.brain, "state", boom)
-    assert t.web("GET", "/api/state") == t.dev("GET", "/api/state") == (500, {"ok": False, "error": "뇌 오류"})
+    assert t.web("GET", "/api/state") == t.dev("GET", "/api/state") == (500, {"ok": False, "error": "PC 오류"})
 
 
 def test_needs_web_key_cookie(start):

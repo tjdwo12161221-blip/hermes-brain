@@ -330,7 +330,7 @@ class Brain:
             prev = self.outbox.claim(cid)
             if prev is not None:
                 return 200, prev
-        res = {"ok": False, "how": "error", "mid": None, "error": "뇌 오류"}
+        res = {"ok": False, "how": "error", "mid": None, "error": "PC 오류"}
         try:
             res = self._send(sid, text, files, cut)
         finally:

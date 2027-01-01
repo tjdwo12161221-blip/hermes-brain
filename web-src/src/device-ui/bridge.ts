@@ -37,6 +37,7 @@ export type DevicePrompt = {
   descs: string[] // 보기마다 설명 (없으면 "")
   acts: string[] // 보기마다 할 일 (opt · multiDone · text · allow …)
   danger?: boolean // 위험한 명령 = 허용은 기기에서만 (1.5 초 길게)
+  review?: boolean // 질문 여럿에 다 답함 (1.6.15) = 고른 답 확인: 줄 「이름 · 답」 (edit = 고치기) + 보내기 (sendAll)
 }
 
 /** 못 보낸 글 · 취소한 글 = 글 칸으로 돌려줌 (n = 몇 번째 · why = 까닭, 취소면 "") */

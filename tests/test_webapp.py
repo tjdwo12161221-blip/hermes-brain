@@ -179,7 +179,7 @@ def app(tmp_path):
 def test_page_files_and_headers(app):
     code, h, raw = app.call("GET", "/")
     assert code == 200 and h["Content-Type"].startswith("text/html")
-    assert b"Hermes" in raw and b"/web/app.js" in raw
+    assert b"Collo" in raw and b"/web/app.js" in raw
     assert h["Content-Security-Policy"] == CSP
     assert h["X-Frame-Options"] == "DENY"
     assert h["X-Content-Type-Options"] == "nosniff"

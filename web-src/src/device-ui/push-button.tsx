@@ -15,11 +15,11 @@ const PHONE = /Android|iP(hone|ad|od)/.test(navigator.userAgent)
 const TEXT: Record<St, string> = {
   load: "확인 중…",
   no: "이 브라우저는 알림을 못 받아요. 크롬에서 이 주소를 열어 주세요.",
-  home: "아이폰은 사파리 탭에선 안 돼요. 공유 → 「홈 화면에 추가」 → 홈 화면의 Hermes 아이콘으로 열고 여기서 켜세요 (iOS 16.4 이상). 앱이 잠겨 있으면 아래 숫자를 받아 넣으세요.",
-  off: "AI 가 물어볼 때와, 직접 켠 세션이 끝날 때 알려 줘요. 기기 설정 「알림 소리」 를 따라요.",
-  on: "켜짐. AI 가 물어볼 때와, 직접 켠 세션이 끝날 때 알려 줘요 (같은 세션의 끝은 10 분에 한 번).",
+  home: "아이폰은 사파리 탭에선 안 돼요. 공유 → 「홈 화면에 추가」 → 홈 화면의 Collo 아이콘으로 열고 여기서 켜세요 (iOS 16.4 이상). 앱이 잠겨 있으면 아래 숫자를 받아 넣으세요.",
+  off: "AI 가 물어보거나 멈췄을 때, 직접 켠 세션이 끝날 때 알려 줘요. 기기 설정 「알림 소리」 를 따라요.",
+  on: "켜짐. AI 가 물어보거나 멈췄을 때, 직접 켠 세션이 끝날 때 알려 줘요 (같은 세션의 끝은 10 분에 한 번).",
   denied: isIos()
-    ? "알림을 막아 두었어요. 폰 설정 → 알림 → Hermes 에서 허용해 주세요."
+    ? "알림을 막아 두었어요. 폰 설정 → 알림 → Collo 에서 허용해 주세요."
     : PHONE
       ? "알림을 막아 두었어요. 크롬 주소창 왼쪽 아이콘 → 권한 → 알림을 허용해 주세요."
       : "알림을 막아 두었어요. 브라우저 주소창 왼쪽 아이콘 → 알림을 허용해 주세요.",
@@ -43,7 +43,7 @@ const canPush = () => "serviceWorker" in navigator && "PushManager" in window &&
 async function call(what: string, body?: object) {
   const r = await fetch("/api/push" + what, body ? { method: "POST", headers: H, body: JSON.stringify(body) } : { headers: H, cache: "no-store" })
   const d = await r.json().catch(() => ({}))
-  if (!r.ok || d.ok === false) throw new Error(d.error || "뇌 답 " + r.status)
+  if (!r.ok || d.ok === false) throw new Error(d.error || "PC 답 " + r.status)
   return d
 }
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -81,7 +81,7 @@ export function PushButton() {
             setSt("off")
             return setMsg("PC 쪽 알림 키가 바뀌어서 꺼졌어요. 다시 켜 주세요.")
           }
-          await call("/sub", { sub: sub.toJSON() })   // 뇌에서 지워졌어도 다시 이어짐
+          await call("/sub", { sub: sub.toJSON(), phone: PHONE })   // 뇌에서 지워졌어도 다시 이어짐
         } catch {
           /* 뇌가 꺼짐 · 잠김 = 다음에 열 때 */
         }
@@ -107,11 +107,11 @@ export function PushButton() {
       if (perm !== "granted") return setSt(perm === "denied" ? "denied" : "off")
       const reg = await navigator.serviceWorker.ready
       const { key } = await call("")
-      if (!key) throw new Error("이 뇌는 폰 알림이 없어요")
+      if (!key) throw new Error("PC 판이 낮아 폰 알림이 없어요")
       const sub =
         (await reg.pushManager.getSubscription()) ||
         (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }))
-      await call("/sub", { sub: sub.toJSON() })
+      await call("/sub", { sub: sub.toJSON(), phone: PHONE })
       setSt("on")
       setMsg("켰어요. 「시험 알림」 으로 확인해 보세요.")
     })
@@ -161,7 +161,7 @@ export function PushButton() {
           {pin && (
             <div className="rounded-md bg-muted px-3 py-2 text-center">
               <p className="font-mono text-2xl font-semibold tracking-widest">{pin.slice(0, 4) + " " + pin.slice(4)}</p>
-              <p className="text-xs text-muted-foreground">3 분 안에 홈 화면 Hermes 앱 잠금 화면에 넣기 · 한 번만</p>
+              <p className="text-xs text-muted-foreground">3 분 안에 홈 화면 Collo 앱 잠금 화면에 넣기 · 한 번만</p>
             </div>
           )}
           <div className="flex flex-wrap gap-2">

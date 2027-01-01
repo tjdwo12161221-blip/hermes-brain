@@ -86,19 +86,19 @@ def doctor(cfg, agents, hello=False, gdir=None, data=None, port_check=port_free,
     opened = lan_open(*lan) if lan else None
     if not port_check(host, port):
         if opened:                                      # 포트 씀 + 기기 문 열림 = 뇌가 켜져 있음
-            lines.append((True, "뇌 켜져 있음 (포트 %s)" % port))
+            lines.append((True, "Collo 켜져 있음 (포트 %s)" % port))
         else:
-            lines.append((False, "포트 %s 를 쓰는 중 (뇌가 켜져 있으면 정상)" % port))
+            lines.append((False, "포트 %s 를 쓰는 중 (Collo 가 켜져 있으면 정상)" % port))
     why = start_error(data)
     if why and not opened:
-        lines.append((False, "뇌가 못 켜졌어요: " + why))
+        lines.append((False, "Collo 가 못 켜졌어요: " + why))
     if ws is not None:
         lines += pc_lines(cfg, ws)
     if lan:
         if opened:
             lines.append((True, "기기 문 열림 %s:%s" % tuple(lan)))
         else:
-            lines.append((False, "같은 와이파이에서 기기 문이 안 열려요 (뇌가 켜져 있나요?)"))
+            lines.append((False, "같은 와이파이에서 기기 문이 안 열려요 (Collo 가 켜져 있나요?)"))
     if data is not None:
         fw = devfw.fw_summary(Path(data) / "fw")
         got = ["%s %s" % (c, v["ver"]) for c, v in fw.items() if v]

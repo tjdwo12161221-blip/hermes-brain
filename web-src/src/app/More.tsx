@@ -291,7 +291,7 @@ function DevicesPane() {
 
   return (
     <>
-      <Head title="실물 기기" desc="짝 맞춘 Hermes 기기" />
+      <Head title="실물 기기" desc="짝 맞춘 Collo 기기" />
       <NetWarn />
       <Group>
         {S.devices_error ? (
@@ -752,7 +752,7 @@ function KeyPane() {
       <Group>
         {ask ? (
           <div className="p-3">
-            <Confirm icon={<KeyRoundIcon />} title="키를 새로 만들까요?" desc="폰과 다른 브라우저는 로그아웃돼요. 이 브라우저는 그대로예요." yes="새로 만들기" danger busy={busy} onNo={() => setAsk(false)} onYes={renew} />
+            <Confirm icon={<KeyRoundIcon />} title="키를 새로 만들까요?" desc="폰과 다른 브라우저는 로그아웃되고 폰 알림도 끊겨요. 쓰던 폰은 다시 로그인해 기기 화면을 한 번 열면 알림이 이어져요. 이 브라우저는 그대로예요." yes="새로 만들기" danger busy={busy} onNo={() => setAsk(false)} onYes={renew} />
           </div>
         ) : (
           <Button
@@ -767,7 +767,7 @@ function KeyPane() {
           </Button>
         )}
       </Group>
-      <p className="mx-4 mb-4 text-xs break-keep text-muted-foreground [overflow-wrap:anywhere]">{done ? "새 키로 바꿨어요 · " + KEY_HOW : "링크가 샜다 싶을 때만 바꾸세요 · " + KEY_HOW}</p>
+      <p className="mx-4 mb-4 text-xs break-keep text-muted-foreground [overflow-wrap:anywhere]">{done ? "새 키로 바꿨어요 · " + KEY_HOW : "링크가 샜거나 폰을 잃어버렸을 때 바꾸세요 · " + KEY_HOW}</p>
     </>
   )
 }
