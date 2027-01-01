@@ -3,6 +3,7 @@
 POST /api/voice                    PCM16 16 kHz 모노 (90 초까지) → {"text"} 또는 {"error"} (stt.py)
 POST /api/photo?sid=&note=         JPEG → photos/YYMMDD_HHMMSS(_n).jpg + 그 세션에 tell (/api/tell 과 같은 길) → {"ok", "how", "error", "id"}
                                    sid 없음 (1.6.0) = 저장만 → {"ok", "id" (= 파일 이름 줄기)}, 나중에 /api/gal/hand 로 여러 장
+                                   note (찍은 때 · 메모) 는 옆 같은 이름 .txt. 디스크에 다 쓴 뒤 대답 (1.6.22, 기기가 이 답을 보고 카드에서 지움)
 POST /api/gal/hand {ids, sid, text?, cid?}   사진 여러 장 → 세션에 「[사진 N 장]」 + 경로들 (+ 한마디) (1.6.0)
 POST /api/recs/hand {ids, sid, text?, cid?}  녹음 여러 개 → 세션에 「[녹음 · 시각 · 길이] 경로」 (+ 한마디) (1.6.0)
 POST /api/meet/start · chunk?id=&seq= · stop {"id"}   ·   GET /api/meet/live?id=&n= (1.4.23 실시간 자막)
@@ -242,7 +243,7 @@ class Apps:
         if not data.startswith(b"\xff\xd8"):
             return 400, {"ok": False, "how": "", "error": "사진 형식이 아니에요"}
         note = " ".join(q.get("note", "").split())[:NOTE_N]
-        p = self._save_photo(data)
+        p = self._save_photo(data, "" if sid else note)
         if not sid:                                    # 저장만 (1.6.0): 여러 장 모아 /api/gal/hand
             log.info("사진 받음 %s %d 바이트 (저장만)", p.name, len(data))
             return 200, {"ok": True, "how": "", "error": None, "id": p.stem}
@@ -252,18 +253,30 @@ class Apps:
         log.info("사진 받음 %s %d 바이트 → %s", p.name, len(data), obj.get("how") or code)
         return code, dict(obj, id=p.stem)
 
-    def _save_photo(self, data):
+    def _save_photo(self, data, note=""):
         d = self.dir("photos")
         d.mkdir(parents=True, exist_ok=True)
         base = self.now().strftime("%y%m%d_%H%M%S")
         for k in range(1000):
             p = d / ("%s%s.jpg" % (base, "_%d" % k if k else ""))
             try:
-                with open(p, "xb") as f:               # 겹치면 다음 번호 (같은 초에 두 장)
-                    f.write(data)
-                return p.resolve()
+                f = open(p, "xb")                      # 겹치면 다음 번호 (같은 초에 두 장)
             except FileExistsError:
                 continue
+            try:
+                with f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                if note:
+                    with open(p.with_suffix(".txt"), "w", encoding="utf-8") as g:
+                        g.write(note)
+                        g.flush()
+                        os.fsync(g.fileno())
+            except OSError:                            # 못 다 씀 (디스크 꽉 참) = 쓰다 만 사진을 안 남김 · 기기엔 오류
+                p.unlink(missing_ok=True)
+                raise
+            return p.resolve()
         raise OSError("사진 이름이 모자라요")
 
     # ---- 회의 녹음 ----

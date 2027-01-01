@@ -134,6 +134,22 @@ def test_photo_to_session(t):
         (409, {"ok": False, "how": "error", "error": "없는 세션이에요", "id": "261218_100000_2"})
 
 
+def test_photo_moved_keeps_note(t, monkeypatch):
+    # 1.6.22 기기 카드가 꽉 차 옮긴 옛 사진 (세션 없음 · pc=1): 찍은 때 · 메모 = 옆 .txt, 디스크에 다 쓴 뒤 대답 (기기가 답을 보고 카드에서 지움)
+    import hermes.devapps as da
+    synced = []
+    monkeypatch.setattr(da.os, "fsync", lambda fd, real=da.os.fsync: (synced.append(1), real(fd))[1])
+    q = "/api/photo?" + urllib.parse.urlencode({"pc": "1", "note": "찍은 때 261207_110000 · 칠판"})
+    got = t.web("POST", q, raw=JPG, ctype="image/jpeg")
+    assert got == (200, {"ok": True, "how": "", "error": None, "id": "261218_100000"})
+    assert (t.data / "photos" / "261218_100000.jpg").read_bytes() == JPG
+    assert (t.data / "photos" / "261218_100000.txt").read_text(encoding="utf-8") == "찍은 때 261207_110000 · 칠판"
+    assert len(synced) >= 2
+    got = t.web("POST", "/api/photo?pc=1", raw=JPG, ctype="image/jpeg")                # 메모 없음 = .txt 없음
+    assert got[1]["id"] == "261218_100000_1" and not (t.data / "photos" / "261218_100000_1.txt").exists()
+    assert t.brain.told() == []
+
+
 def test_photo_checks(t):
     for q, raw, ct, code in (("?sid=a..b", JPG, "image/jpeg", 400),
                              ("?sid=echo:1", b"GIF89a", "image/jpeg", 400), ("?sid=echo:1", JPG, "image/png", 415),
