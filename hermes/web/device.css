@@ -857,7 +857,7 @@ body.locked > :not(#locked) { display: none !important }
 .what .wl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #b3b3b9 }
 .what .wl.rm { color: #ff6b62 } .what .wl.add { color: #4cd964 }
 #scr.light .what .wh, #scr.light .what .wl { color: #3a3a3c } #scr.light .what .wl.rm { color: #d70015 } #scr.light .what .wl.add { color: #248a3d }
-.mv.cap { background: none; box-shadow: none; border-radius: 0; justify-content: flex-start; align-items: stretch; text-align: left; gap: 12px; padding: 14px 22px 12px }
+.mv.cap { background: none; box-shadow: none; border-radius: 0; justify-content: flex-start; align-items: stretch; text-align: left; gap: 12px; padding: 14px 22px 12px } .mv.cap .lv i { position: static }   /* 1.6.21 키캡 (.cap i) 모양이 소리 크기 막대에 붙던 것 */
 .mv.cap .mtop { display: flex; align-items: center; gap: 10px }
 .mv.cap .mtop .dot { color: #ff5a4f; font-size: 16px }
 .mv.cap .mtop .t { font-size: 24px; font-weight: 700 }

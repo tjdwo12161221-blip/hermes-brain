@@ -100,6 +100,8 @@ def t2(pg, fx, run, shot):
     ev("meetStart()")
     run.wait("!!meet && cur().v === 'meet' && !!meet.id", "회의 녹음 화면")
     run.wait("(document.getElementById('meetNote') || {}).innerText.includes('1.5초 누르면 끝')", "안내 = 1.5초 누르면 끝")
+    ev("document.getElementById('meetLv').style.width = '60%'")
+    run.need(ev("document.getElementById('meetLv').getBoundingClientRect().height") < 12, "소리 막대 = 얇은 줄 (키캡 모양이 안 붙음)")
     ks.press("C")
     run.need(ev("!!meet") and "1.5초" in ev(TOAST), "짧게 = 안 끝남 %r" % ev(TOAST))
     ks.down("C")
