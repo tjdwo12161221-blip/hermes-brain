@@ -84,8 +84,8 @@ def test_new_session_can_retry_right_after_failure(tmp_path):
 @pytest.mark.parametrize("raw, has", [
     ("Claude AI usage limit reached|1797811800", "사용 한도"),
     ("You've hit your limit · resets 3pm (Asia/Seoul)", "사용 한도"),
-    ("Invalid API key · Please run /login", "/login"),
-    ('API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired"}}', "/login"),
+    ("Invalid API key · Please run /login", "「로그인」"),
+    ('API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired"}}', "「로그인」"),
     ('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', "바빠"),
     ("API Error: Connection error.", "인터넷"),
     ("Prompt is too long", "너무 길어"),
@@ -226,7 +226,7 @@ def test_doctor_says_logged_out(tmp_path):
     a.key = "claude"
     line = next(x for x in setup.doctor(c, [a], gdir=tmp_path / "g", data=tmp_path, port_check=lambda h, p: True)
                 if x[1].startswith("claude"))
-    assert line[0] is False and "/login" in line[1]
+    assert line[0] is False and "「로그인」" in line[1]
     a = make_p(tmp_path, FakeRun([(1, "모르는 출력", "")]))            # 확실할 때만 말함
     a.key = "claude"
     assert (True, "claude: 준비됨") in setup.doctor(c, [a], gdir=tmp_path / "g", data=tmp_path, port_check=lambda h, p: True)

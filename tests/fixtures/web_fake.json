@@ -140,6 +140,7 @@
       "error": "",
       "keys": true
     },
+    "login": null,
     "mail": {
       "on": true,
       "addr": "me@example.com",
@@ -254,6 +255,21 @@
         "added": null
       }
     ]
+  },
+  "POST /api/web/login_start": {
+    "ok": true,
+    "login": {
+      "key": "claude2",
+      "name": "회사",
+      "url": "https://claude.ai/oauth/authorize?code=true&client_id=demo&state=demo"
+    }
+  },
+  "POST /api/web/login_code": {
+    "ok": true,
+    "key": "claude2",
+    "email": "work@example.com",
+    "plan": "team",
+    "same": null
   },
   "POST /api/web/phone": {
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 29 29\"><path d=\"M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4z\"/></svg>",

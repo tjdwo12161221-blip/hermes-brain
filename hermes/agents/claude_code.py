@@ -511,8 +511,7 @@ class ClaudeCodeAgent(Agent):
         return d.get("loggedIn") if isinstance(d, dict) and isinstance(d.get("loggedIn"), bool) else None
 
     def login_fix(self):
-        return "로그인이 필요해요 → PowerShell 에서 %sclaude 를 켜고 /login" % (
-            "$env:CLAUDE_CONFIG_DIR = '%s'; " % self._cdir if self._cdir else "")
+        return "로그인이 필요해요 → 제어 앱 「AI · 계정」 에서 「로그인」"
 
     def status(self):
         if not self.exe():

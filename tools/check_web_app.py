@@ -73,6 +73,7 @@ class Fake:
             stt = fx.get("GET /api/web/state", {}).get("stt") or {}
             self.env_key = stt.get("key") == "env"             # PC 환경 변수 키가 있는 PC 흉내 (지우면 env 로 돌아감)
             self.check = {"ok": True, "error": ""}             # stt_check 답 (장면에서 바꿈)
+            self.signed = {}                                   # login_code 답에서 바꿀 칸
             self.refuse = {}                                   # {POST 이름: 오류 글} = 400
             self.rec_code, self.rec_n = 0, 0                   # 녹음 올리기 답 (0 = 보통) · 온 횟수
 
@@ -96,6 +97,18 @@ class Fake:
             if self.expires:
                 r["expires_s"] = self.expires
             return r
+        if name == "login_start":                              # 앱에서 클로드 로그인 (1.6.14)
+            a = self.agent(d.get("key")) if d.get("key") else None
+            r = copy.deepcopy(self.fx["POST /api/web/login_start"])
+            r["login"].update(key=d.get("key") or "", name=(a or {}).get("name") or "계정 3")
+            st["login"] = r["login"]
+            return r
+        if name == "login_code":
+            cur, st["login"] = st.get("login"), None
+            return dict(self.fx["POST /api/web/login_code"], key=(cur or {}).get("key") or "claude3", **self.signed)
+        if name == "login_stop":
+            st["login"] = None
+            return {"ok": True}
         if name == "unpair":
             st["devices"] = [x for x in st["devices"] if x["name"] != d.get("name")]
         elif name == "gemini":
@@ -171,6 +184,8 @@ def serve(fake, web_dir):
                     name = u.path[len("/api/web/"):]
                     fake.posts.append((name, body))
                     if name in fake.refuse:                    # 장면에서 정한 실패
+                        if name == "login_code":               # 코드가 틀리면 그 로그인은 끝남
+                            fake.state["login"] = None
                         return self._json(400, {"error": fake.refuse[name]})
                     return self._json(200, fake.post(name, body))
                 v = fake.fx.get("%s %s" % (method, u.path))
@@ -395,6 +410,56 @@ def pc_main(r, scheme):
         dlg.get_by_role("button", name="더하기").click()
         side = next(f["dir"] for f in r.fake.fx["GET /api/web/accounts"]["found"] if not f.get("added"))
         g.post("account_add", {"dir": side, "name": "side"})
+        dlg.wait_for(state="detached")
+
+        # 앱에서 로그인 (1.6.14): 다시 로그인 → 주소 · 코드 → 같은 계정 알림 → 다른 계정으로 다시 → 틀린 코드 → 다시 하기 → 됨
+        def link():
+            a = dlg.get_by_role("link", name=re.compile("클로드 로그인 화면 열기"))
+            a.wait_for()
+            if (a.get_attribute("href"), a.get_attribute("target")) != (r.fake.fx["POST /api/web/login_start"]["login"]["url"], "_blank"):
+                r.fail(g.name, "로그인 주소 · 새 창이 아님")
+        p.get_by_role("button", name=re.compile("회사.*메뉴")).click()
+        p.get_by_role("menuitem", name="다시 로그인").click()
+        g.post("login_start", {"key": "claude2"})
+        link()
+        g.no_overflow("로그인 창")
+        g.shot("login")
+        go = dlg.get_by_role("button", name="로그인", exact=True)
+        if go.is_enabled():
+            r.fail(g.name, "코드가 비었는데 로그인 단추가 눌림")
+        r.fake.signed = {"email": "main@example.com", "plan": "max", "same": "메인"}
+        dlg.get_by_label("나온 코드 붙여 넣기").fill("demo-code-1234#state")
+        go.click()
+        g.post("login_code", {"code": "demo-code-1234#state"})
+        dlg.get_by_text("「메인」 과 같은 계정이에요").wait_for()
+        g.shot("login_same")
+        r.fake.signed = {}
+        dlg.get_by_role("button", name="다른 계정으로 다시").click()
+        link()
+        r.fake.refuse["login_code"] = "코드가 안 맞아요 · 로그인 화면을 다시 열어 새 코드를 받아 주세요"
+        g.allow = re.compile("Failed to load resource")          # 일부러 틀린 코드 = 400 한 번
+        dlg.get_by_label("나온 코드 붙여 넣기").fill("wrong-code-1234#state")
+        go.click()
+        dlg.get_by_text("코드가 안 맞아요").wait_for()
+        dlg.get_by_role("button", name="다시 하기").wait_for()
+        g.shot("login_bad")
+        r.fake.refuse.pop("login_code")
+        dlg.get_by_role("button", name="다시 하기").click()
+        link()
+        p.reload()                                             # 클로드 화면에 다녀오는 사이 이 화면이 새로 켜짐 → 이어서
+        link()
+        dlg.get_by_label("나온 코드 붙여 넣기").fill("demo-code-1234#state")
+        go.click()
+        dlg.get_by_text("work@example.com").wait_for()
+        g.shot("login_done")
+        dlg.get_by_role("button", name="닫기").click()
+        dlg.wait_for(state="detached")
+        p.get_by_role("button", name=re.compile("클로드 계정 더하기")).click()
+        p.get_by_role("button", name="새 계정 로그인").click()
+        g.post("login_start", {})
+        link()
+        dlg.get_by_role("button", name="취소").click()
+        g.post("login_stop", {})
         dlg.wait_for(state="detached")
 
         # 기기 「새 세션」 칸은 1.3 에서 뺌 → 고르는 줄도 없어야 함
@@ -660,7 +725,16 @@ def rough(r, scheme, size):
         g.go("기기에 보일 세션")
         p.get_by_text("없는 AI").wait_for()
         see("로그인 필요", "로그인 안 된 계정 표시")
-        see("PowerShell 에서 claude 를 켜고 /login", "로그인하는 법")
+        check(p.get_by_role("button", name="로그인", exact=True).locator("visible=true").count() == 1, "로그인 안 된 계정 줄에 「로그인」 단추")
+        check(not p.get_by_text(re.compile("claude 를 켜고")).count(), "로그인을 명령으로 시키지 않음")
+        p.get_by_role("button", name="로그인", exact=True).locator("visible=true").click()      # 폰 폭에서도 창이 들어오나 (1.6.14)
+        dlg = p.get_by_role("dialog")
+        dlg.get_by_role("link", name=re.compile("클로드 로그인 화면 열기")).wait_for()
+        g.no_overflow("로그인 창")
+        g.touch("로그인 창", "[role=dialog]")
+        g.shot("login")
+        dlg.get_by_role("button", name="취소").click()
+        dlg.wait_for(state="detached")
         see("설치 안 됨", "없는 AI = 설치 안 됨")
         see("이 PC 에서 클로드로 대화를 한 번 하면", "빈 세션 목록 = 다음 할 일")
         check(top_in(p, "[role=tab]", "[role=tablist]"), "「전체」 탭이 보임")

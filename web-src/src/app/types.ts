@@ -51,8 +51,24 @@ export interface WebState {
   net?: { public: boolean } // 1.6.8: 공용 네트워크 = 실물 기기가 못 붙음
   rec_watch?: { on: boolean; dir: string; err: string; last: number | null; to: string } // 1.6.7: 폰 녹음 저절로 받기
   games?: { dir: string; n: number } // 1.3: 게임 롬 폴더
+  login?: SignIn | null // 1.6.14: 지금 기다리는 클로드 로그인
   tg?: TgLink | null // 1.6.0: 받은 말 연결 (null = 이 뇌엔 없음)
   mail?: MailLink | null
+}
+
+/** 앱에서 클로드 로그인 (key "" = 새 계정). url = 클로드 로그인 화면 */
+export interface SignIn {
+  key: string
+  name: string
+  url: string
+}
+
+/** 로그인 결과. same = 같은 메일을 쓰는 다른 계정 이름 */
+export interface SignedIn {
+  key: string
+  email?: string | null
+  plan?: string | null
+  same?: string | null
 }
 
 /** 텔레 연결 단계: off · code (코드 기다림) · password (2 단계) · on · error. api_hash 원문은 안 옴 */

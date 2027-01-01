@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
-import { EllipsisIcon, PlusIcon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, CircleCheckIcon, CopyIcon, EllipsisIcon, ExternalLinkIcon, PlusIcon, TriangleAlertIcon } from "lucide-react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -13,10 +14,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { api, errText } from "./api"
-import { Cmd, Confirm, Logo, SectionTitle, StatusBadge, SWITCH_HIT } from "./bits"
+import { Confirm, Logo, SectionTitle, StatusBadge, SWITCH_HIT } from "./bits"
 import { useBrain } from "./brain"
 import { accountLine, agentTitle, isGemini, kindOf, planName, shownAgents } from "./format"
-import type { Agent, Found } from "./types"
+import type { Agent, Found, SignedIn, SignIn, WebState } from "./types"
 
 const WORD: Record<string, string> = { ready: "준비됨", missing: "설치 안 됨", nologin: "로그인 필요", logged_out: "로그인 풀림", limit: "한도", off: "꺼짐" }
 const MAIN = "claude" // 기본 로그인 계정 (뺄 수 없음)
@@ -27,6 +28,14 @@ export function Accounts() {
   const [rename, setRename] = useState<Agent | null>(null)
   const [remove, setRemove] = useState<Agent | null>(null)
   const [gemAsk, setGemAsk] = useState(false)
+  const [login, setLogin] = useState<Ask | null>(null)
+  const first = useRef(true)
+  useEffect(() => {
+    // 폰에서 클로드 화면에 다녀오는 사이 이 화면이 새로 켜졌으면 하던 로그인을 이어서 (처음 한 번만)
+    if (!S || !first.current) return
+    first.current = false
+    if (S.login) setLogin({ key: S.login.key, name: S.login.name, going: S.login })
+  }, [S])
 
   return (
     <section>
@@ -41,17 +50,18 @@ export function Accounts() {
           <>
             {shownAgents(S.agents).map((a) => (
               <div key={a.key}>
-                <AgentRow a={a} onRename={setRename} onRemove={setRemove} onGemini={() => setGemAsk(true)} gemAsk={gemAsk && isGemini(a)} />
+                <AgentRow a={a} onRename={setRename} onRemove={setRemove} onLogin={(x) => setLogin({ key: x.key, name: x.name || (x.key === MAIN ? "메인" : x.label) })} onGemini={() => setGemAsk(true)} gemAsk={gemAsk && isGemini(a)} />
                 {gemAsk && isGemini(a) && <GeminiConsent onClose={() => setGemAsk(false)} />}
                 <Separator />
               </div>
             ))}
-            <AddAccount />
+            <AddAccount onLogin={() => setLogin({ key: "", name: "" })} />
           </>
         )}
       </Card>
       <RenameAccount a={rename} onClose={() => setRename(null)} />
       <RemoveAccount a={remove} onClose={() => setRemove(null)} />
+      {login && <LoginDialog ask={login} onClose={() => setLogin(null)} />}
     </section>
   )
 }
@@ -60,12 +70,14 @@ function AgentRow({
   a,
   onRename,
   onRemove,
+  onLogin,
   onGemini,
   gemAsk,
 }: {
   a: Agent
   onRename: (a: Agent) => void
   onRemove: (a: Agent) => void
+  onLogin: (a: Agent) => void
   onGemini: () => void
   gemAsk: boolean
 }) {
@@ -82,9 +94,7 @@ function AgentRow({
   }
   if (st === "ready" && a.account?.auth === "none") {
     // 1.6.12 켜 뒀지만 이 계정 로그인이 없음 = 시키면 실패함
-    const dir = a.account.dir && a.account.dir !== "기본" ? `$env:CLAUDE_CONFIG_DIR="$HOME\\${a.account.dir}"; ` : ""
     st = "nologin"
-    fix = dir ? `PC 의 PowerShell 에서 ${dir}claude 를 켜고 /login` : "PC 의 PowerShell 에서 claude 를 켜고 /login"
   }
   const needConsent = gem && !consent
   const tone = needConsent ? "warn" : st === "ready" ? "ok" : st === "off" || !st ? "muted" : "bad"
@@ -106,6 +116,11 @@ function AgentRow({
       {word}
     </StatusBadge>
   )
+  const loginBtn = (
+    <Button className="h-11 shrink-0" onClick={() => onLogin(a)}>
+      로그인
+    </Button>
+  )
   return (
     <div className="flex min-h-16 items-center gap-3 px-4 py-2.5">
       <Logo kind={kindOf(a)} label={a.label} />
@@ -120,9 +135,15 @@ function AgentRow({
         </div>
         {line && <p className="truncate text-xs text-muted-foreground">{line}</p>}
         {fix && <p className="text-xs break-keep text-destructive [overflow-wrap:anywhere]">{fix}</p>}
-        <div className="mt-1 sm:hidden">{badge}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-2 sm:hidden">
+          {badge}
+          {st === "nologin" && loginBtn}
+        </div>
       </div>
-      <div className="hidden sm:block">{badge}</div>
+      <div className="hidden items-center gap-2 sm:flex">
+        {badge}
+        {st === "nologin" && loginBtn}
+      </div>
       {claude && (
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label={agentTitle(a) + " 메뉴"} />}>
@@ -131,6 +152,9 @@ function AgentRow({
           <DropdownMenuContent align="end" className="w-40">
             <DropdownMenuItem className="min-h-11" onClick={() => onRename(a)}>
               이름 바꾸기
+            </DropdownMenuItem>
+            <DropdownMenuItem className="min-h-11" onClick={() => onLogin(a)}>
+              다시 로그인
             </DropdownMenuItem>
             {a.key !== MAIN && (
               <DropdownMenuItem className="min-h-11" variant="destructive" onClick={() => onRemove(a)}>
@@ -244,7 +268,157 @@ function defaultName(f: Found, n: number) {
   return (s || "계정 " + n).slice(0, NAME_N)
 }
 
-function AddAccount() {
+type Ask = { key: string; name: string; going?: SignIn }
+
+/** 앱에서 클로드 로그인 (1.6.14): 클로드 화면 열기 → 승인하면 나오는 코드 붙여 넣기 → 누구로 됐는지.
+    비밀번호 · 승인은 클로드 화면에서 직접. 닫으면 기다리던 로그인도 그만둠 */
+function LoginDialog({ ask, onClose }: { ask: Ask; onClose: () => void }) {
+  const { load, loadSes } = useBrain()
+  const [cur, setCur] = useState<SignIn | null>(ask.going ?? null)
+  const [code, setCode] = useState("")
+  const [done, setDone] = useState<SignedIn | null>(null)
+  const [err, setErr] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const key = done?.key || ask.key
+  const alive = useRef(true)
+
+  async function start(k: string) {
+    setErr("")
+    setCode("")
+    setDone(null)
+    setCur(null)
+    setBusy(true)
+    try {
+      const d = await api<{ login: SignIn }>("login_start", k ? { key: k } : {})
+      if (!alive.current) return void api("login_stop", {}).catch(() => {}) // 주소를 기다리는 사이 닫음
+      setCur(d.login)
+    } catch (e) {
+      if (alive.current) setErr(errText(e))
+    }
+    setBusy(false)
+  }
+  useEffect(() => {
+    alive.current = true
+    if (!ask.going) start(ask.key)
+    return () => {
+      alive.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function send() {
+    setBusy(true)
+    setErr("")
+    try {
+      setDone(await api<SignedIn & { ok: boolean }>("login_code", { code }))
+      setCur(null)
+      await Promise.all([load(), loadSes()])
+    } catch (e) {
+      setErr(errText(e))
+      // 코드가 틀리면 클로드가 그 로그인을 끝냄 → 새 주소부터 다시
+      const st = await api<WebState>("state").catch(() => null)
+      if (st && !st.login) setCur(null)
+    }
+    setBusy(false)
+  }
+
+  function close() {
+    if (cur) api("login_stop", {}).then(load, () => {})
+    onClose()
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(cur?.url || "")
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      setErr("복사를 못 했어요 · 위 단추로 열어 주세요")
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && close()}>
+      <DialogContent showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{ask.key ? `「${ask.name}」 로그인` : "새 클로드 계정 로그인"}</DialogTitle>
+          <DialogDescription>{done ? "로그인됐어요" : "클로드 화면에서 승인하면 코드가 나와요"}</DialogDescription>
+        </DialogHeader>
+        {done ? (
+          <div className="flex flex-col gap-3">
+            <p className="flex items-center gap-2 font-medium [overflow-wrap:anywhere]">
+              <CircleCheckIcon className="size-5 shrink-0 text-success-foreground" />
+              {[done.email, planName(done.plan)].filter(Boolean).join(" · ") || "로그인 정보는 곧 보여요"}
+            </p>
+            {done.same && (
+              <Alert>
+                <TriangleAlertIcon />
+                <AlertTitle>「{done.same}」 과 같은 계정이에요</AlertTitle>
+                <AlertDescription className="break-keep">사용량을 같이 써요. 나눠 쓰려면 다른 계정으로 다시 로그인하세요.</AlertDescription>
+              </Alert>
+            )}
+          </div>
+        ) : cur ? (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <Button className="h-12 w-full" nativeButton={false} render={<a href={cur.url} target="_blank" rel="noreferrer" />}>
+                <ExternalLinkIcon /> 1. 클로드 로그인 화면 열기
+              </Button>
+              <p className="text-xs break-keep text-muted-foreground">다른 계정이 보이면 승인하지 말고 계정을 바꾸거나, 주소를 복사해 시크릿 창에 붙여 넣으세요.</p>
+              <Button variant="outline" className="h-12 self-start" onClick={copy}>
+                {copied ? <CheckIcon /> : <CopyIcon />} {copied ? "복사했어요" : "주소 복사"}
+              </Button>
+            </div>
+            <Field>
+              <FieldLabel htmlFor="login-code">2. 나온 코드 붙여 넣기</FieldLabel>
+              <Input
+                id="login-code"
+                className="h-12"
+                value={code}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="코드"
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && code.trim() && !busy && send()}
+              />
+            </Field>
+          </div>
+        ) : (
+          busy && (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner /> 로그인 주소를 받는 중…
+            </p>
+          )
+        )}
+        {err && (
+          <p role="alert" className="text-sm break-keep text-destructive">
+            {err}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" className="h-12" onClick={close}>
+            {done ? "닫기" : "취소"}
+          </Button>
+          {cur ? (
+            <Button className="h-12" onClick={send} isLoading={busy} disabled={!code.trim()}>
+              로그인
+            </Button>
+          ) : (
+            (err || done?.same) && (
+              <Button className="h-12" onClick={() => start(key)} isLoading={busy}>
+                {done ? "다른 계정으로 다시" : "다시 하기"}
+              </Button>
+            )
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AddAccount({ onLogin }: { onLogin: () => void }) {
   const { S, act, load, loadSes } = useBrain()
   const [open, setOpen] = useState(false)
   const [found, setFound] = useState<Found[] | null>(null)
@@ -305,11 +479,20 @@ function AddAccount() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-medium text-info-foreground">클로드 계정 더하기</span>
-          <span className="block text-xs text-muted-foreground">이 PC 에 로그인된 계정을 찾아 보여 줘요</span>
+          <span className="block text-xs text-muted-foreground">여기서 바로 로그인하거나, 이 PC 에 로그인된 계정을 골라요</span>
         </span>
       </button>
       <CollapsibleContent>
         <div className="flex flex-col gap-2 px-4 pb-3 sm:pl-15">
+          <Button
+            className="h-11 self-start"
+            onClick={() => {
+              setOpen(false) // 더하고 나면 목록이 바뀌니 다시 열 때 새로 찾음
+              onLogin()
+            }}
+          >
+            <PlusIcon /> 새 계정 로그인
+          </Button>
           {err ? (
             <p className="text-sm text-destructive">{err}</p>
           ) : found === null ? (
@@ -319,12 +502,6 @@ function AddAccount() {
           ) : (
             <>
               <p className="text-xs text-muted-foreground">{fresh.length ? "찾음 · 새 클로드 로그인 " + fresh.length : "새로 찾은 클로드 로그인이 없어요"}</p>
-              {!fresh.length && (
-                <div className="flex flex-col gap-1.5 text-xs break-keep text-muted-foreground">
-                  <p>다른 계정을 쓰려면 PC 의 PowerShell 에 아래 한 줄을 붙여 넣고 그 계정으로 로그인한 다음, 이 칸을 닫았다 다시 여세요.</p>
-                  <Cmd text={`$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-${nClaude + 1}"; claude`} className="text-foreground" />
-                </div>
-              )}
               {found.map((f) => (
                 <div key={f.dir} className="flex items-center gap-3 rounded-lg bg-muted/60 px-3 py-2">
                   <div className="min-w-0 flex-1">

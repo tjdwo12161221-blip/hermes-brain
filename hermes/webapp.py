@@ -10,6 +10,8 @@ POST /api/web/pair {name, ssid, pw}        짝 키 + QR (SVG 글, 메모리에�
 POST /api/web/unpair {name} · pick {agent, id, on} · auto_sessions {on} · gemini {on, agree} · allow_all {on} · recheck
 POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 안 받음) → 다음 claudeN 어댑터를 뇌에 더함
      account_remove {key} (기본 계정 빼고) · account {key, name} · agent {key, on} · new_agent {key}
+     login_start {key} (있는 계정 다시) | {name} (새 계정) → {login: {key, name, url}} · login_code {code} → {key, email, plan,
+     same (같은 메일을 쓰는 다른 계정 이름)} · login_stop {} (1.6.14, signin.py. 상태의 login = 지금 기다리는 로그인)
      rename {agent, id, title} ("" = 원래 이름) · phone {} → 폰용 QR {svg, expires_s, hint}
      key_new {} → 웹 키 새로 (web.key 바꿈 · 이 브라우저엔 새 쿠키 · 폰 QR 코드도 버림)
 폰 QR: http://127.0.0.1:<웹 포트>/open?k=<코드> (폰이 SSH 포트 전달로 이 PC 에 닿을 때). 코드 = 새로 만든 60 초 · 한 번용
@@ -52,7 +54,7 @@ import types
 import urllib.parse
 from pathlib import Path
 
-from . import __version__, accounts, consent, devapps, gate, mdns, pair, phone, stt, titles
+from . import __version__, accounts, consent, devapps, gate, mdns, pair, phone, signin, stt, titles
 from .config import CLI, clean_text, data_dir, write_atomic
 
 log = logging.getLogger("hermes.web")
@@ -128,9 +130,13 @@ def _thread(f):
 
 
 POSTS = ("pair", "unpair", "pick", "auto_sessions", "gemini", "allow_all", "recheck",
-         "account_add", "account_remove", "account", "agent", "new_agent", "rename", "phone",
+         "account_add", "account_remove", "account", "login_start", "login_code", "login_stop", "agent", "new_agent", "rename", "phone",
          "stt_key", "stt_check", "games_open", "rec_watch", "recs_open", "net_open", "key_new", "hide",
          "tg_start", "tg_code", "tg_pw", "tg_off", "mail_set", "mail_off")
+LOGIN_ERR = {"bad": "코드가 안 맞아요 · 로그인 화면을 다시 열어 새 코드를 받아 주세요",
+             "slow": "클로드가 답이 없어요 · 처음부터 다시 해 주세요",
+             "shape": "코드 모양이 아니에요 · 클로드 화면의 코드를 통째로 복사해 주세요",
+             "busy": "지금 확인하는 중이에요", "gone": "로그인이 끝났거나 시간이 지났어요 · 처음부터 다시 해 주세요"}
 HIDE_MAX = 500                     # 첫 화면 세션 목록에서 숨긴 것 (agent:id) 최대 수
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
@@ -178,6 +184,7 @@ class Web:
         self.mem = mem if mem is not None else types.SimpleNamespace(allow_all=False)   # cli 가 Permits 와 나눠 씀
         self.spawn = spawn or _thread                  # doctor 를 띄우는 법 (시험은 그 자리에서 부름)
         self.accts = accounts                          # accounts.Accounts (없으면 계정 더하기 · 찾기 없음)
+        self.signin = signin.SignIn()                  # 앱에서 클로드 로그인 (1.6.14)
         self.clock = time.monotonic                    # 폰 코드 마감 (시험은 바꿔 끼움)
         self._lk = threading.Lock()
         self._alk = threading.Lock()                   # 계정 더하기 · 빼기 하나씩
@@ -315,6 +322,7 @@ class Web:
             "stt": stt.state(self.cfg),                         # 받아쓰기 키 (어디서만, 원문 없음) · 모델
             "rec_watch": self.apps.phone.state(),               # 폰 녹음 저절로 받기 (1.6.7)
             "games": self.apps.games_state(),                   # 롬 폴더 · 롬 수
+            "login": self.signin.state(),                       # 지금 기다리는 클로드 로그인 (1.6.14)
             "tg": self.links["tg"].state() if "tg" in self.links else None,       # 받은 말 연결 (1.6.0)
             "mail": self.links["mail"].state() if "mail" in self.links else None,
         }
@@ -446,16 +454,68 @@ class Web:
                 return 409, {"error": "찾은 계정 폴더가 아니에요 (다시 찾기 뒤에 골라 주세요)"}
             if _norm(x["dir"]) in self._dirs():
                 return 409, {"error": "이미 더한 계정이에요"}
-            key = accounts.next_key(self.cfg, self.accts.used)
-            self.cfg.set_agent(key, on=True, name=name or x["label"], dir=x["dir"])
-            try:
-                a = self.accts.make(key)
-            except Exception:
-                self.cfg.del_agent(key)
-                raise
-            self.brain.add_agent(a)
-        log.info("클로드 계정을 더했어요: %s (%s)", key, x["label"])
-        return 200, {"ok": True, "key": key}
+            return 200, {"ok": True, "key": self._acct_new(x["dir"], name or x["label"])}
+
+    def _acct_new(self, d, name):
+        """폴더 d 를 새 계정으로 (_alk 안에서만 부름) → key."""
+        key = accounts.next_key(self.cfg, self.accts.used)
+        self.cfg.set_agent(key, on=True, name=name, dir=str(d))
+        try:
+            a = self.accts.make(key)
+        except Exception:
+            self.cfg.del_agent(key)
+            raise
+        self.brain.add_agent(a)
+        log.info("클로드 계정을 더했어요: %s (%s)", key, accounts.label(d))
+        return key
+
+    def login_start(self, d):
+        key, name = d.get("key", ""), d.get("name", "")
+        if not isinstance(key, str) or not isinstance(name, str):
+            raise ValueError("본문 모양")
+        name = " ".join(name.split())
+        if len(name) > ACCT_N:
+            return 400, {"error": "계정 이름은 %d 자까지예요" % ACCT_N}
+        if key:
+            a = self.brain.agents.get(key)
+            if a is None or _kind(key, a) != "claude" or not self.accts:
+                return 404, {"error": "그런 계정 없어요"}
+            path, name = a.claude_dir(), self._acct_name(key, a)
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            if not self.accts or not self.accts.make:
+                return 404, {"error": "계정을 더할 수 없어요"}
+            self.signin.stop()                         # 그만둔 새 계정 폴더를 먼저 치움 (번호가 안 밀리게)
+            path = self.accts.new_dir()
+            name = name or "계정 %d" % (len(self._claudes()) + 1)
+        if not self.signin.start(path, accounts.login_env(path), key=key, name=name, made=not key):
+            return 502, {"error": "클로드 로그인 주소를 못 받았어요 · PC 의 클로드 코드가 옛 판이면 claude update 뒤에 다시"}
+        return 200, {"ok": True, "login": self.signin.state()}
+
+    def login_code(self, d):
+        code = d.get("code")
+        if not isinstance(code, str):
+            raise ValueError("본문 모양")
+        how, who = self.signin.send(code)
+        if how != "ok":
+            return (409 if how in ("gone", "busy") else 400), {"error": LOGIN_ERR[how]}
+        path, key = who["dir"], who["key"]
+        got = accounts.check(path, self.accts.exe(), self.accts.run)
+        self.accts.note(path, got)
+        if not key:
+            with self._alk:
+                key = self._acct_new(path, who["name"])
+        mail = (got.get("email") or "").lower()
+        same = next((self._acct_name(k, a) for k, a in self._claudes() if mail and k != key
+                     and ((self.accts.info(a.claude_dir()) or {}).get("email") or "").lower() == mail), None)
+        return 200, {"ok": True, "key": key, "email": got.get("email"), "plan": got.get("plan"), "same": same}
+
+    def login_stop(self, d):
+        self.signin.stop()
+        return 200, {"ok": True}
+
+    def _acct_name(self, key, a):
+        return str(getattr(a, "name", "") or "") or ("메인" if key == "claude" else key)
 
     def account_remove(self, d):
         key = d.get("key")

@@ -123,6 +123,14 @@ def status_env(d):
     return env
 
 
+def login_env(d):
+    """앱에서 로그인할 때의 환경 (signin). 기본 계정은 클로드가 평소 쓰는 자리 그대로 (설정 파일이 폴더 밖 홈에 있음)."""
+    env = status_env(d)
+    if not os.environ.get("CLAUDE_CONFIG_DIR") and _norm(d) == _norm(Path.home() / ".claude"):
+        del env["CLAUDE_CONFIG_DIR"]
+    return env
+
+
 def check(d, exe, run=run_cmd, timeout=STATUS_S):
     """폴더 하나의 로그인 정보. 실패해도 예외 없이 빈 값 (출력 · 오류 글은 안 남김)."""
     if not exe:
@@ -158,6 +166,7 @@ class Accounts:
         self._lk = threading.Lock()
         self._at, self._list, self._busy = None, [], False
         self._out = set()                              # 클로드가 「로그인 안 됨」 이라고 한 폴더
+        self._gen = 0                                  # note 가 바꾼 횟수 (그 전에 시작한 확인은 옛 결과)
 
     def _go(self, again):
         with self._lk:
@@ -196,6 +205,26 @@ class Accounts:
             x = next((x for x in self._list if _norm(x["dir"]) == k), None)
         return {n: x[n] for n in NONE} if x else None
 
+    def new_dir(self):
+        """새 계정 로그인 폴더를 만듦: 홈에 아직 없는 .claude-N (2 부터)."""
+        n = 2
+        while True:
+            d = self.home / (".claude-%d" % n)
+            try:
+                d.mkdir()
+                return d
+            except FileExistsError:
+                n += 1
+
+    def note(self, d, got):
+        """방금 로그인한 폴더 정보를 바로 반영 (다음 확인을 안 기다림)."""
+        k = _norm(d)
+        x = dict({"dir": str(d), "label": label(d)}, **{n: got.get(n) for n in NONE})
+        with self._lk:
+            self._list = [y for y in self._list if _norm(y["dir"]) != k] + [x]
+            self._out = self._out - {k}
+            self._gen += 1
+
     def _dirs(self):
         out, seen = [], set()
         for d in scan(self.home) + [Path(x) for x in self.extra() if x]:
@@ -207,6 +236,8 @@ class Accounts:
 
     def _scan(self):
         got, bye = [], set()
+        with self._lk:
+            gen = self._gen
         try:
             exe = self.exe()
             for d in self._dirs():
@@ -218,4 +249,8 @@ class Accounts:
             log.exception("계정 찾기 실패")
         finally:
             with self._lk:
-                self._at, self._list, self._out, self._busy = self.clock(), got, bye, False
+                self._busy = False
+                if gen != self._gen:                   # 확인하는 사이 로그인이 바뀜 = 옛 결과 → 버리고 곧 다시
+                    self._at = None
+                else:
+                    self._at, self._list, self._out = self.clock(), got, bye
