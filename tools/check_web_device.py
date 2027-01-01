@@ -30,6 +30,11 @@ import check_web as cw  # noqa: E402
 ROOT = cw.ROOT
 DEV_FX = ROOT / "web-src" / "dev" / "device_fake.json"
 TAB = '[role="tab"][data-sid="%s"]'
+# 대화 칸 맨 위 왼쪽: 세션 제목 바로 왼쪽에 그 AI 아이콘 (그림이 실제로 뜨고 · 제목과 같은 줄) (1.6.18)
+HEAD_ICON = """(() => { const h = document.querySelector('[data-slot=panel-title]'), i = document.querySelector('[data-slot=panel-icon] img');
+  if (!h || !i || !i.complete || !i.naturalWidth) return false;
+  const a = i.getBoundingClientRect(), b = h.getBoundingClientRect();
+  return a.width >= 20 && a.right <= b.left && b.left - a.right < 16 && Math.abs((a.top + a.bottom - b.top - b.bottom) / 2) < 14 })()"""
 SNAP = "window.HermesDevice.snapshot()"
 UNDO_S = 3.6                                         # 기기 보내기 막대 3 초 + 여유
 PORTS = range(47660, 47670)
@@ -259,6 +264,7 @@ def check_page(pg, fx, run, size, shot):
     pg.locator(TAB % sid_a).click()
     run.wait("window.HermesDevice.snapshot().current === %s" % json.dumps(sid_a), "탭 → 기기 칸 (Hermes 디자인)")
     run.wait(scr_has("Hermes 디자인"), "기기 화면 제목")
+    run.wait(HEAD_ICON, "대화 칸 머리 왼쪽 = AI 아이콘 (1.6.18)")
     run.wait("document.querySelector('[data-slot=message-list]').innerText.includes('버튼 색을 바꿨어요.')", "대화 목록 (굵게 표시 지움)")
     run.need(pg.locator("[data-slot=bottom-slot] [data-slot=working]").count() == 1, "일하는 중 표시")
     got = [r for r in run.reqs if "/api/session?id=claude%3Aaaa&n=20" in r["url"]]

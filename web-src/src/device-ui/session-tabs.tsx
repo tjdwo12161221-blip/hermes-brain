@@ -22,11 +22,11 @@ function dotOf(t: DeviceTab) {
 
 const STATE_TEXT: Record<string, string> = { working: "일하는 중", question: "답 기다림", stalled: "멈춤" }
 
-export function Logo({ kind }: { kind: string }) {
+export function Logo({ kind, className }: { kind: string; className?: string }) {
   const src = device()?.logo(kind) ?? ""
-  if (src) return <img src={src} alt="" className="size-4 shrink-0 rounded-[23%] object-contain" />
+  if (src) return <img src={src} alt="" className={cn("size-4 shrink-0 rounded-[23%] object-contain", className)} />
   return (
-    <span className="flex size-4 shrink-0 items-center justify-center rounded-[23%] bg-muted-foreground text-[10px] font-bold text-background">
+    <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-[23%] bg-muted-foreground text-[10px] font-bold text-background", className)}>
       {(kind.charAt(0) || "?").toUpperCase()}
     </span>
   )

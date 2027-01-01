@@ -211,9 +211,13 @@ export function SidePanel() {
       <Card className="h-[min(640px,78vh)] min-h-[440px] gap-0 py-0 max-md:h-auto max-md:min-h-0" data-slot="session-panel">
         <div className="flex flex-col gap-2.5 px-3 pt-3 pb-2.5">
           <div className="flex min-w-0 items-center gap-2 px-1 max-[400px]:flex-wrap max-[400px]:gap-y-1">
-            <h2 className="min-w-0 truncate text-base font-semibold max-[400px]:line-clamp-2 max-[400px]:basis-full max-[400px]:whitespace-normal" data-slot="panel-title">
-              {title}
-            </h2>
+            {/* 왼쪽 위 = 이 세션의 AI 아이콘 (기기 세션 머리와 같게, 1.6.18) */}
+            <div className="flex min-w-0 items-center gap-2 max-[400px]:basis-full" data-slot="panel-icon">
+              {tab ? <Logo kind={tab.kind} className="size-6 text-xs" /> : null}
+              <h2 className="min-w-0 truncate text-base font-semibold max-[400px]:line-clamp-2 max-[400px]:whitespace-normal" data-slot="panel-title">
+                {title}
+              </h2>
+            </div>
             {state ? <span className="shrink-0 truncate text-xs text-muted-foreground">{state}</span> : null}
             <Glance snap={snap} />
           </div>
