@@ -253,7 +253,7 @@ export function SidePanel() {
           />
         ) : null}
         {slot ? (
-          <div className="flex min-h-14 shrink-0 items-center px-3 max-md:py-1.5 md:h-12" data-slot="bottom-slot">
+          <div className="flex min-h-14 shrink-0 items-center px-3 py-1.5" data-slot="bottom-slot">
             {pending ? (
               <PendingBar pending={pending} />
             ) : line ? (

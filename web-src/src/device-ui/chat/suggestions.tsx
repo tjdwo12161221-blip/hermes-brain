@@ -2,13 +2,13 @@ import type { ComponentProps } from "react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-// shadcn.io suggestion 꼴: 옆으로 넘기는 칩 줄 (끝이 흐려짐). 칩 = Button outline sm, 폰에선 44 px.
+// shadcn.io suggestion 꼴: 칩 줄. 넘치면 줄바꿈 (후보 3 ~ 4 개가 한눈에 다 보이게). 칩 = Button outline sm, 폰에선 44 px.
 
 export function Suggestions({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       role="group"
-      className={cn("hd-noscroll flex scroll-fade-x gap-2 overflow-x-auto overscroll-x-contain", className)}
+      className={cn("flex flex-wrap gap-2 max-md:gap-1.5", className)}
       data-slot="suggestions"
       {...props}
     />

@@ -4,7 +4,8 @@
 
 보는 것: 1 처음 한 번 키 안내 (L1 = 말하기 · 아무 키 = 닫기 · 다시 열면 안 나옴 · L1 누르면 닫히고 바로 녹음) ·
 2 옆 칸에서 질문 둘에 답함 → 「고른 답」 확인 → 고치기 → 보내기 = POST /api/answer 한 번 · 확인 전엔 안 보냄 ·
-3 사진 보낼 세션 = 5 개 + 「더 보기」 → 전부 · 4 객관식으로 고른 답 = 내 말풍선 (기기 · 옆 칸) · 5 화면 글에 「뇌」 없음. CSP 위반 · 페이지 오류 0.
+3 사진 보낼 세션 = 5 개 + 「더 보기」 → 전부 · 4 객관식으로 고른 답 = 내 말풍선 (기기 · 옆 칸) · 5 화면 글에 「뇌」 없음 ·
+6 「▸ 다음」 후보 4 개 (20 자) = 기기 (세로 · 가로) 네 줄 · 옆 칸 칩 넷이 안 잘리고 다 보임. CSP 위반 · 페이지 오류 0.
 """
 import argparse
 import copy
@@ -172,6 +173,30 @@ def check_picked(pg, fx, run, shot):
     shot("p4_picked", True)
 
 
+NEXT4 = ["폰에서 새 세션 화면 먼저 써 보기", "알림 소리 두 가지 나란히 들어 보기", "첫 화면을 대화 목록으로 바꿔 보기", "이번 주에 남은 일 세 가지만 보기"]
+
+
+def check_next4(pg, fx, run, shot):
+    pg.locator(cd.TAB % wk.A).click()
+    wk.ask_on(fx, wk.A, {"id": "n4", "kind": "next", "options": NEXT4}, state="done")
+    rows = """(() => { const V = document.querySelector('#scr').getBoundingClientRect(); return [...document.querySelectorAll('#scr .hvopts.nx .hvopt')].map(e => { const r = e.getBoundingClientRect();
+        return r.top >= V.top - 1 && r.bottom <= V.bottom + 1 && r.left >= V.left - 1 && r.right <= V.right + 1 && ![e, ...e.querySelectorAll('*')].some(x => x.scrollWidth > x.clientWidth + 1) }) })()"""
+    for land in (False, True):
+        pg.evaluate("v => { land = v; layout(); draw() }", land)
+        pg.wait_for_timeout(1400)
+        run.wait("document.querySelectorAll('#scr .hvopts.nx .hvopt').length === 4", "6 기기 후보 네 줄 (가로 %s)" % land)
+        ks = Keys(pg)
+        for _ in range(6):
+            ks.press("D", wait=150)
+        run.need(pg.evaluate(rows) == [True] * 4, "6 기기 후보 네 줄이 다 보임 (가로 %s) %r" % (land, pg.evaluate(rows)))
+    pg.evaluate("land = false; layout(); draw()")
+    pg.wait_for_timeout(1400)
+    got = pg.evaluate("""(() => { const c = document.querySelector('[data-slot=bottom-slot]').getBoundingClientRect();
+        return [...document.querySelectorAll('[data-slot=prompt-card][data-kind=next] [data-slot=suggestion]')].map(e => { const r = e.getBoundingClientRect(); return [e.innerText, r.left >= c.left - 1 && r.right <= c.right + 1 && r.top >= c.top && r.bottom <= c.bottom] }) })()""")
+    run.need(got == [[x, True] for x in NEXT4], "6 옆 칸 칩 넷이 칸 안에 다 보임 %r" % got)
+    shot("p6_next4", True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -209,7 +234,7 @@ def main(argv=None):
                 pg.goto(base + "/device?chat=1")
                 run.wait("TABS.some(t => t.k === 'muse')", "세션 칸")
                 for f in (lambda: check_guide(pg, run, shot), lambda: check_review(pg, fx, run, shot),
-                          lambda: check_photo(pg, fx, run, shot), lambda: check_picked(pg, fx, run, shot)):
+                          lambda: check_photo(pg, fx, run, shot), lambda: check_picked(pg, fx, run, shot), lambda: check_next4(pg, fx, run, shot)):
                     try:
                         f()
                     except Exception as e:
