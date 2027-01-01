@@ -546,6 +546,32 @@ def check_page(pg, fx, run, size, shot):
         run.need(box["side"]["bottom"] <= box["dev"]["top"] and box["dev"]["bottom"] <= box["keys"]["top"], "폰 = 옆 칸 위 · 기기 · 키 안내 차례 (1.4.16)")
         run.need(not small_targets(pg), "44 px 안 되는 누를 곳 %r" % small_targets(pg))
     run.need(box["sw"] <= box["iw"], "가로 스크롤 (%s > %s)" % (box["sw"], box["iw"]))
+    # 탭 줄 (1.6.19): 세션이 많을 때 고른 세션이 물으면 맨 앞으로 · 답하면 제자리로 → 탭 수도 고른 탭도 그대로지만 줄이 따라가야 함
+    ids = ["claude:m%d" % i for i in range(9)]
+    st["sessions"] += [{"id": i, "agent": "claude", "acct": "", "title": "많은 세션 %d 번" % (k + 1), "state": "done", "note": "", "text": "끝났어요.",
+                        "ask": "해 줘", "age": 900 + k, "since": None, "ch": 1} for k, i in enumerate(ids)]
+    for i in ids:
+        fx["GET /api/session"][i] = {"id": i, "more": False, "feed": [{"me": "해 줘", "items": [{"t": "끝났어요.", "final": True}]}]}
+    st["v"] = "fake-many"
+    last = ids[-1]
+    run.wait("document.querySelectorAll('#hd-side [role=tab]').length === 12", "세션 열한 개", 8000)
+    pg.evaluate("i => window.HermesDevice.select(i)", last)
+    seen = """(() => { const t = document.querySelector('[role=tab][data-sid="%s"]'), l = t && t.closest('[role=tablist]');
+      if (!t || t.getAttribute('aria-selected') !== 'true') return false; const a = t.getBoundingClientRect(), b = l.getBoundingClientRect();
+      return l.scrollWidth > l.clientWidth && a.left >= b.left - 1 && a.right <= b.right + 1 })()""" % last
+    at = "[...document.querySelectorAll('#hd-side [role=tab]')].findIndex(t => t.dataset.sid === '%s')" % last
+    run.wait(at + " === 11 && " + seen, "맨 끝 세션 고름 → 탭이 보임")
+    row = next(x for x in st["sessions"] if x["id"] == last)
+    row.update(state="question", req={**fx["ask"]["req"], "id": last + ":q"})
+    st["v"] = "fake-many-ask"
+    run.wait(at + " <= 3", "물어보는 세션 = 앞쪽 탭 (먼저 묻던 세션 다음)")
+    run.wait(seen, "맨 앞으로 간 고른 탭이 보임 (1.6.19)", 2500)
+    shot("18_tabs_ask")
+    row.pop("req")
+    row.update(state="done")
+    st["v"] = "fake-many-done"
+    run.wait(at + " === 11", "답한 뒤 제자리")
+    run.wait(seen, "제자리로 간 고른 탭이 보임 (1.6.19)", 2500)
     other = sorted({urllib.parse.urlsplit(r["url"]).path for r in run.reqs} - set(cw_api()))
     run.need(not other, "약속 밖 /api 요청 %r" % other)
 

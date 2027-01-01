@@ -33,9 +33,10 @@ export function Logo({ kind, className }: { kind: string; className?: string }) 
 }
 
 export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: boolean; onNew: (on: boolean) => void }) {
-  // 폰처럼 좁으면 탭이 몇 개만 보임 → 고른 탭이 바뀌면 그 탭을 화면 안으로 (탭 줄만 옆으로 밀림)
+  // 폰처럼 좁으면 탭이 몇 개만 보임 → 고른 탭이 바뀌거나 탭 차례가 바뀌면 (묻는 세션 = 맨 앞) 그 탭을 화면 안으로 (탭 줄만 옆으로 밀림)
   const list = useRef<HTMLDivElement>(null)
   const cur = isNew || !snap.current ? "" : snap.current
+  const order = snap.tabs.map((t) => t.id).join("\n")
   useEffect(() => {
     const el = list.current?.querySelector<HTMLElement>(`[data-sid="${CSS.escape(cur)}"]`)
     const box = list.current
@@ -43,7 +44,7 @@ export function SessionTabs({ snap, isNew, onNew }: { snap: DeviceSnap; isNew: b
     const l = el.offsetLeft - box.offsetLeft
     if (l < box.scrollLeft || l + el.offsetWidth > box.scrollLeft + box.clientWidth)
       box.scrollTo({ left: Math.max(0, l - 8), behavior: "smooth" })
-  }, [cur, snap.tabs.length])
+  }, [cur, order])
   return (
     <div className="flex min-w-0 items-center gap-1">
       <Tabs
