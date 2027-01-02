@@ -183,7 +183,8 @@
         "picked": true,
         "state": "working",
         "name": "",
-        "hidden": false
+        "hidden": false,
+        "color": "orange"
       },
       {
         "agent": "claude",
@@ -194,7 +195,8 @@
         "picked": true,
         "state": "question",
         "name": "",
-        "hidden": false
+        "hidden": false,
+        "color": "blue"
       },
       {
         "agent": "claude2",
@@ -205,7 +207,8 @@
         "picked": true,
         "state": "done",
         "name": "설계 검토",
-        "hidden": false
+        "hidden": false,
+        "color": "green"
       },
       {
         "agent": "claude2",
@@ -216,7 +219,8 @@
         "picked": false,
         "state": "done",
         "name": "",
-        "hidden": false
+        "hidden": false,
+        "color": "orange"
       }
     ]
   },

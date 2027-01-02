@@ -343,7 +343,7 @@ def test_picked_row_and_detail_from_transcript(tmp_path):
     assert [r["id"] for r in a.sessions()] == [brain]              # 고르기 전엔 안 보임
     a.pick(PC, True)
     rows = {r["id"]: r for r in a.sessions()}
-    assert set(rows[PC]) == set(rows[brain])                       # 행 칸 = runner.rows() 와 같은 모양
+    assert set(rows[PC]) - {"picked"} == set(rows[brain])                       # 행 칸 = runner.rows() 와 같은 모양
     r = rows[PC]
     assert (r["title"], r["state"], r["note"], r["text"], r["ask"], r["since"]) == \
         ("PC 에서 붙인 이름", "done", "둘째 답", "둘째\n답", "둘째 질문", None)

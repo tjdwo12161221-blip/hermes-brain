@@ -453,7 +453,7 @@ const MUSE = (() => {
     const T = tabNow(), s = sess(), [txt, col] = stateText(s);
     if (M.osid !== T.sid) { M.osid = T.sid; M.off = 0; M.osel = 0; M.fsel = -1; M.akey = ""; M.ain = 0; M.bsel = false }
     const box = el("div", "mu v2"), hd = el("div", "muhd"), av = el("div", "muav hvai ai-" + T.ai);
-    av.appendChild(hvLogoEl(T)); hd.appendChild(av); hd.appendChild(el("div", "mun", (s && s.title) || T.n));   // 01/02 안 자른 이름, 두 줄까지
+    av.appendChild(hvLogoEl(T)); hd.appendChild(av); if (s) av.appendChild(sesDot(s)); hd.appendChild(el("div", "mun", (s && s.title) || T.n));   // 01/02 안 자른 이름, 두 줄까지
     const st = el("div", "must"); st.appendChild(el("i")); st.appendChild(document.createTextNode(txt)); hd.appendChild(st);
     box.style.setProperty("--muc", col); box.appendChild(hd); v.appendChild(box);
     const b2 = el("div", "mu2"); box.appendChild(b2);
@@ -1953,11 +1953,15 @@ function toastEl() {
   w.appendChild(el("div", "tt", t)); if (s) w.appendChild(el("div", "ts", s)); if (code) w.appendChild(el("div", "tc", code));
   b.appendChild(w); return b;
 }
-// 불빛 (01/02 「가」): 주황 하나 · 깜빡임 없음. 1 · 2 · 3 = 앞 세션 칸 셋, 켜짐 = 나를 기다림 (물음 · 안 본 새 답 · 1.6.26 오류로 멈춤, 10 분까지), 일하는 중 = 꺼짐. 끝 불빛 = 그 뒤 세션들의 물음 · 멈춤도 대신. L1 = 앱 칸 새 소식 · 회의 녹음 중
+// 1.6.28 세션마다 색 (뇌 = 키만, 없거나 모르는 키 = 주황): 앞 불빛 셋 · 세션 칸 머리 로고 귀퉁이 점 · 잠금 · 충전 중 카드 점
+const SES_COLOR = { orange: "#e8590c", blue: "#2f6fed", green: "#2e9e5b", purple: "#8b5cf6", pink: "#e64980", yellow: "#f2b705" };
+function sesColor(s) { const k = s && s.color; return Object.hasOwn(SES_COLOR, k) ? SES_COLOR[k] : SES_COLOR.orange }
+function sesDot(s) { const d = el("i", "sesd"); d.style.backgroundColor = sesColor(s); return d }
+// 불빛 (01/02 「가」): 그 세션의 색 (1.6.28) · 깜빡임 없음. 1 · 2 · 3 = 앞 세션 칸 셋, 켜짐 = 나를 기다림 (물음 · 안 본 새 답 · 1.6.26 오류로 멈춤, 10 분까지), 일하는 중 = 꺼짐. 끝 불빛 = 그 뒤 세션들의 물음 · 멈춤도 대신 (그 세션의 색). L1 = 주황, 앱 칸 새 소식 · 회의 녹음 중
 const LED_N = 3;                                      // 앞 구멍 가운데 불빛 수 (실물 = 앞 셋 + L1)
 function leds() {
   const L = TABS.filter(t => t.sid).map(t => find(t.sid)), ask = s => !!s && (s.state === "question" || stopLed(s));
-  for (let i = 1; i <= LED_N; i++) { const h = $("h" + i), s = L[i - 1], on = ask(s) || (!!s && unseen(s)) || (i === LED_N && L.slice(LED_N).some(ask)); if (h) h.className = "abs hole led" + (on ? " on" : "") }
+  for (let i = 1; i <= LED_N; i++) { const h = $("h" + i), s = L[i - 1], x = ask(s) || (!!s && unseen(s)) ? s : i === LED_N ? L.slice(LED_N).find(ask) : null; if (!h) continue; h.className = "abs hole led" + (x ? " on" : ""); if (x) h.style.setProperty("--sc", sesColor(x)) }
   const k = $("kL1"); if (k) k.className = "abs" + (l1Led() ? " on" : "") + (k.dataset.down ? " down" : "");
 }
 function tabNews(t) {
@@ -3545,7 +3549,7 @@ function lockEl(all) {
   const ck = el("div", "lclock"); ck.appendChild(el("span", null, String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"))); lk.appendChild(ck);
   const box = el("div", "lcards"); box.appendChild(el("div", "lmore")); box.dataset.n = W.length; lk.appendChild(box);
   W.slice(0, all ? 4 : 3).forEach(([k, s]) => {
-    const c = el("div", "lc"), t = el("div", "lt"); t.appendChild(el("em", k === "물음" ? "q" : null, k)); t.appendChild(el("b", null, s.title || "세션")); c.appendChild(t); c.appendChild(el("p", null, lockText(s))); box.appendChild(c) });
+    const c = el("div", "lc"), t = el("div", "lt"); t.appendChild(sesDot(s)); t.appendChild(el("em", k === "물음" ? "q" : null, k)); t.appendChild(el("b", null, s.title || "세션")); c.appendChild(t); c.appendChild(el("p", null, lockText(s))); box.appendChild(c) });
   return lk;
 }
 function lockFit(lk) {                               // 글자 크게 · 가로: 시계 = 폭에 맞춤, 카드 = 시계에 안 닿는 만큼만 (나머지는 「외 N」)

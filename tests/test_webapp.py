@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from hermes import accounts, consent, local, pair, webapp
+from hermes.colors import Colors
 from hermes.config import Config
 from hermes.permit import Permits
 from hermes.titles import Titles
@@ -50,9 +51,9 @@ class FakeClaude(FakeAgent):
 
 
 class FakeBrain:
-    def __init__(self, agents, titles=None):
+    def __init__(self, agents, titles=None, colors=None):
         self.agents = {a.key: a for a in agents}
-        self.titles = titles
+        self.titles, self.colors = titles, colors
 
     def status(self, key):
         return self.agents[key].st
@@ -124,7 +125,7 @@ def app(tmp_path):
         login(home / n)
     claude = FakeClaude(cdir=home / ".claude")
     brain = FakeBrain([claude, FakeAgent("gemini", "제미나이", ("off", "동의 필요")), FakeAgent("echo", "따라 말하기")],
-                      titles=Titles(tmp_path / "titles.json"))
+                      titles=Titles(tmp_path / "titles.json"), colors=Colors(tmp_path / "colors.json"))
     made = []
 
     def make(k):
@@ -406,7 +407,7 @@ def test_sessions_and_pick(app):
     assert code == 200 and app.claude.limit == 40
     assert d["sessions"] == [{"agent": "claude", "id": "11111111-2222-3333-4444-555555555555", "title": "로그인 화면 고치기",
                               "cwd": "C:\\work\\shop-app", "mtime": 1700000000, "picked": False, "state": "done",
-                              "name": "", "hidden": False}]
+                              "name": "", "hidden": False, "color": "orange"}]
     sid = d["sessions"][0]["id"]
     assert app.jcall("POST", "/api/web/pick", {"id": sid, "on": True}) == (200, {"ok": True})
     assert app.claude.picks == [(sid, True)]

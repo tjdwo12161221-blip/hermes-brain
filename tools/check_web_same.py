@@ -8,7 +8,8 @@ k1 설정 값 좌우 · k2 키 이름 · k3 화면 키 오래 · k4 한글 숫�
 k9 「새 녹음」 먼저 · k10 카메라 3 분 · k11 물음이 열린 세션 · k15 게임 켜는 중 · k16 뷰어 2 배 · k17 알림 끔 ·
 n1 잠금 화면 (아이폰식 · 두 줄 카드) · n2 충전 중 화면 (모든 세션) · n3 화면 어둡게 · n4 답한 뒤 다음 물음으로 ·
 n5 화면 모드 · n6 보내기 · 저장 실패 = 짧게 두 번 · n7 오류로 멈춘 세션 (불빛 · 잠금 카드) · n8 끝 불빛 = 그 뒤 세션들 ·
-n9 멈춤 불빛 = 10 분 뒤 저절로 꺼짐 (카드는 남음) · n10 화면을 한 번도 안 누름 = 진동 안 부름.
+n9 멈춤 불빛 = 10 분 뒤 저절로 꺼짐 (카드는 남음) · n10 화면을 한 번도 안 누름 = 진동 안 부름 ·
+n11 세션마다 색 (불빛 · 세션 칸 점 · 잠금 · 충전 중 카드 점 · 깜빡임 없음).
 """
 import copy
 import json
@@ -864,7 +865,60 @@ def n10(pg, fx, run, shot):
     run.need(ev("(window.__vib || []).length") == 1, "누른 뒤 = 진동")
 
 
-ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10)}
+
+def n11(pg, fx, run, shot):
+    """세션마다 색 (1.6.28): 앞 불빛 셋 = 그 세션의 색 · 끝 불빛이 뒤 세션을 대신하면 그 세션의 색 · 색 없음 · 모르는 키 = 주황 · L1 = 주황."""
+    ev = pg.evaluate
+    rgb = {"orange": ORANGE, "blue": "rgb(47, 111, 237)", "green": "rgb(46, 158, 91)", "purple": "rgb(139, 92, 246)", "pink": "rgb(230, 73, 128)", "yellow": "rgb(242, 183, 5)"}
+    lit = """[1, 2, 3].map(i => { const h = document.getElementById('h' + i), s = getComputedStyle(h);
+      return h.classList.contains('on') ? [s.backgroundColor, s.boxShadow.includes(s.backgroundColor), s.animationName] : null })"""
+    on = lambda c: [rgb[c], True, "none"]                                                            # noqa: E731
+    dot = """(q) => [...document.querySelectorAll('#scr ' + q + ' .sesd')].map(e => { const s = getComputedStyle(e); return [s.backgroundColor, e.offsetWidth, e.offsetHeight, s.animationName] })"""
+    why = "클로드 로그인이 풀렸어요"
+    work = lambda n, c: ("c:%d" % n, "세션 %d" % n, "working", {"since": 60, "color": c})                # noqa: E731
+    q = lambda n, t, c: ("c:%d" % n, t, "question", {"req": ask("q:%d" % n, "표는 어디에 둘까요?"), "color": c})   # noqa: E731
+    crowd(pg, fx, run, [q(1, "견적 비교", "blue"), ("c:2", "위키 정리", "done", {"text": "표를 고쳤어요.", "color": "green"}), ("c:3", "배포 준비", "stalled", {"note": why, "color": "pink"})])
+    pg.wait_for_timeout(600)
+    run.need(ev(lit) == [on("blue"), on("green"), on("pink")], "물음 · 새 답 · 멈춤 = 세션 색 %r" % ev(lit))
+    run.need(ev(dot, ".muhd") == [[rgb["blue"], 12, 12, "none"]], "세션 칸 점 %r" % ev(dot, ".muhd"))
+    both(pg, shot, "n11_led")
+    ev("devStat.battery = 76; devStat.charging = LINK.chg = false; seen.clear(); hvScreen()")
+    run.need(ev(dot, ".lock .lc") == [[rgb[c], 10, 10, "none"] for c in ("blue", "green", "pink")], "잠금 카드 점 %r" % ev(dot, ".lock .lc"))
+    both(pg, shot, "n11_lock")
+    for c, t in (("purple", "보라"), ("yellow", "노랑"), (None, "색 없음"), ("red", "모르는 키"), ("constructor", "이상한 키")):
+        crowd(pg, fx, run, [work(1, "blue"), work(2, "green"), work(3, "pink"), work(4, "orange"), ("c:5", "세션 5", "stalled", {"note": why, "color": c})])
+        pg.wait_for_timeout(600)
+        run.need(ev(lit) == [None, None, on(c if c in rgb else "orange")], "끝 불빛 = 뒤 세션의 색 (%s) %r" % (t, ev(lit)))
+        if c == "purple":
+            shot("n11_last")
+    s = fx["GET /api/state"]["sessions"]                      # 셋째 세션도 물으면 제 색이 먼저
+    s[2].update(state="stalled", note=why)
+    w.bump(fx, "n11a")
+    run.wait("data.v === %s" % json.dumps(fx["GET /api/state"]["v"]), "n11a", 9000)
+    pg.wait_for_timeout(600)
+    run.need(ev(lit) == [None, None, on("pink")], "셋째 제 색이 먼저 %r" % ev(lit))
+    s[2].update(color="blue")                                 # 폰 앱에서 바꿈 → 바로
+    w.bump(fx, "n11b")
+    run.wait("data.v === %s" % json.dumps(fx["GET /api/state"]["v"]), "n11b", 9000)
+    pg.wait_for_timeout(600)
+    run.need(ev(lit) == [None, None, on("blue")], "바꾼 색이 바로 %r" % ev(lit))
+    crowd(pg, fx, run, [q(1, "견적 비교", "yellow"), ("c:2", "위키 정리", "done", {"text": "", "ask": "", "old": 1, "color": "green"}), work(3, "purple"), ("c:4", "배포 준비", "stalled", {"note": why, "color": "pink"})])
+    ev("BOARD.manual = true; draw()")
+    run.need([x[0] for x in ev(dot, ".lock.all .lc")] == [rgb["yellow"], rgb["pink"], rgb["purple"]], "충전 중 카드 점 %r" % ev(dot, ".lock.all .lc"))
+    pg.wait_for_timeout(600)
+    both(pg, shot, "n11_board")
+    fx["GET /api/session"]["c:2"]["feed"] = []
+    ev("BOARD.manual = false; stack[0].tab = 1; feeds['c:2'] = { feed: [], more: false }; draw()")
+    run.need(ev("document.querySelector('#scr .mu').classList.contains('hvempty')") and ev(dot, ".muhd")[0][:3] == [rgb["green"], 20, 20], "빈 세션 칸 점 %r" % ev(dot, ".muhd"))
+    both(pg, shot, "n11_empty")
+    ev("stack[0].tab = 0; land = true; layout(); draw()")
+    pg.wait_for_timeout(1500)
+    run.need(ev(dot, ".muhd")[0][:3] == [rgb["yellow"], 12, 12], "가로 세션 칸 점")
+    shot("n11_land")
+    ev("land = false; layout(); draw()")
+
+
+ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11)}
 
 
 def main(argv=None):

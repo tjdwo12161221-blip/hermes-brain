@@ -27,7 +27,7 @@ body { font-family: -apple-system, "Pretendard", "Noto Sans KR", "Malgun Gothic"
 #pad[data-dir="C"] #padc { filter: brightness(.78) }
 .hole { border-radius: 50%; background: #1a1a1b; box-shadow: inset 0 0 calc(var(--k) * .3px) #000 }
 .hole.led { transition: background-color .4s, box-shadow .4s }
-.hole.led.on { background: #e8590c; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) #e8590c }
+.hole.led.on { background: var(--sc, #e8590c); box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) var(--sc, #e8590c) }   /* --sc = 세션 색 (1.6.28) */
 .cap { border-radius: calc(var(--k) * 1.6px); background: linear-gradient(180deg, #f2f2ef, #c4c4bf); box-shadow: 0 calc(var(--k) * .5px) 0 #8d8d88, inset 0 0 0 1px #a9a9a4;
        display: flex; align-items: center; justify-content: center; transition: transform .05s }
 .cap i { position: absolute; left: 14%; right: 14%; top: 10%; bottom: 20%; border-radius: calc(var(--k) * 1.4px); background: linear-gradient(180deg, #e2e2de, #f4f4f1) }
@@ -355,6 +355,7 @@ body.dim #scrwrap { filter: brightness(.12) }   /* 오래 안 만짐 = 화면 �
 #scr .lock .lcards { position: absolute; left: 14px; right: 14px; bottom: 26px } #scr .lock .lmore { margin-bottom: 6px; text-align: center; font-size: 15px; color: var(--lg) }
 #scr .lock .lc { margin-top: 8px; padding: 11px 18px 12px; border-radius: 20px; background: var(--lc) } #scr .lock .lc:nth-child(2) { margin-top: 0 }
 #scr .lock .lt { display: flex; align-items: center; gap: 9px } #scr .lock .lt em { flex: none; font-size: 13.5px; font-weight: 700; font-style: normal; color: var(--lg) } #scr .lock .lt em.q { color: #e8590c }
+#scr .lock .lt .sesd { flex: none; width: 10px; height: 10px; border-radius: 50% }   /* 세션 색 (1.6.28) */
 #scr .lock .lt b, #scr .lock .lc p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis } #scr .lock .lt b { min-width: 0; font-size: 19px; font-weight: 700 }
 #scr .lock .lc p { margin-top: 4px; font-size: 15.5px; opacity: .82 }
 #scr .lock.dim { background: #000 } #scr .lock.dim > * { display: none !important }   /* 60 초 뒤 = 화면 꺼짐 */
@@ -783,6 +784,9 @@ html #scr.hvnone[data-app="vm"] .recb .rl { font-size: 20px; font-weight: 700 }
 #scr .mu .muhd:has(.hvai) .mun { min-width: 0; flex: 1 1 auto; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; word-break: keep-all }
 #scr .mu:not(.hvempty) .muhd .muav.hvai { width: 36px; height: 36px }   /* 머리 = 제목 글자 크기 */
 #scr .mu.v2.hvempty .muav.hvai { width: 96px; height: 96px }
+#scr .mu .muav.hvai { overflow: visible } #scr .mu .muav.hvai img { border-radius: 23% }
+#scr .mu .muav .sesd { position: absolute; right: -5px; bottom: -5px; width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg) }   /* 세션 색 (1.6.28) */
+#scr .mu.v2.hvempty .muav .sesd { right: -7px; bottom: -7px; width: 20px; height: 20px; box-shadow: 0 0 0 3px var(--bg) }
 #scr .mu.busy .muav.hvai b, #scr .mu:not(.hvempty) .muav.hvai b { font-size: 22px }
 #scr .mu .hvaitag { align-self: center; flex: none; margin-left: 6px; padding: 2px 8px; border-radius: 9px; font-size: 13px; font-weight: 700; color: #fff; background: var(--aic, #636366) }
 #scr .mu .ai-claude, #scr .mu .ai-claude ~ .hvaitag { --aic: #d97757 }

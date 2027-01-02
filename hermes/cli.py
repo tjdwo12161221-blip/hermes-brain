@@ -34,6 +34,7 @@ from .agents import pc_hook
 from .agents.claude_code import ClaudeCodeAgent
 from .agents.echo import EchoAgent
 from .agents.gemini_agy import GeminiAgyAgent
+from .colors import Colors
 from .sessions import Brain
 from .titles import Titles
 
@@ -129,7 +130,7 @@ def start(cfg, host=None, port=None):
     writer = permit_writer(url, key)
     agents = build_agents(cfg, writer)
     brain = Brain(agents, cfg, permits=permits, titles=Titles(config.data_dir() / "titles.json"), apps=appask.AppAsk(),
-                  outbox_file=config.data_dir() / "outbox.json")
+                  outbox_file=config.data_dir() / "outbox.json", colors=Colors(config.data_dir() / "colors.json"))
     brain.viewer = viewer.Viewer(brain, config.data_dir() / "view", lambda: cfg.get("view_servers"))    # 답 속 PDF · HTML · 그림 → 쪽 그림 (1.4)
     plugins.load([REPO_PLUGINS, config.data_dir() / "plugins"], brain)
     box = msgs.Msgs(brain)                             # 받은 말 · 답장 준비 (1.6.0)

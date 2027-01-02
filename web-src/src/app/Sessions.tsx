@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { PencilIcon, SearchIcon } from "lucide-react"
+import { CheckIcon, PencilIcon, SearchIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -8,11 +8,13 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { api, errText } from "./api"
-import { Logo, SectionTitle, STATE_WORD, StateBadge, SWITCH_HIT, TAB_HIT } from "./bits"
+import { Logo, SectionTitle, SES_COLOR, STATE_WORD, StateBadge, SWITCH_HIT, TAB_HIT } from "./bits"
 import { useBrain } from "./brain"
 import { ago, folder, kindOf } from "./format"
 import type { Agent, Session } from "./types"
@@ -131,7 +133,11 @@ export function Sessions() {
                 </div>
               )}
               <div className="flex min-h-16 items-center gap-3 px-4 py-2" title={s.title || ""}>
-                <Logo kind={kindOf(byKey[s.agent || "claude"]) || "claude"} />
+                {on ? (
+                  <ColorPick s={s} title={title} kind={kindOf(byKey[s.agent || "claude"]) || "claude"} />
+                ) : (
+                  <Logo kind={kindOf(byKey[s.agent || "claude"]) || "claude"} />
+                )}
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate font-medium">{title}</span>
@@ -170,6 +176,49 @@ export function Sessions() {
       <p className="mt-2 px-1 text-xs text-muted-foreground">켠 세션만 기기 목록에 보여요. 하나 끄면 그 자리는 비워 두고, 그 뒤에 새로 말을 건 세션만 저절로 켜져요. 끈 세션은 여기서 켜야 다시 보여요. 연필 = 기기에 보일 이름 · 목록에서 숨기기.</p>
       <RenameSession s={edit} onClose={() => setEdit(null)} />
     </section>
+  )
+}
+
+/** 켠 세션의 색: 로고 귀퉁이 점 (기기 세션 칸과 같은 자리) → 누르면 여섯 색 */
+function ColorPick({ s, title, kind }: { s: Session; title: string; kind: string }) {
+  const { flash, loadSes } = useBrain()
+  const [open, setOpen] = useState(false)
+  const [want, setWant] = useState<string | null>(null) // 보낸 뒤 목록에 올 때까지
+  const cur = SES_COLOR.find((c) => c.key === (want ?? s.color)) || SES_COLOR[0]
+  async function set(color: string) {
+    setOpen(false)
+    if (!color || color === cur.key) return
+    setWant(color)
+    try {
+      await api("color", { agent: s.agent || "claude", id: s.id, color })
+      s.color = color
+    } catch (e) {
+      flash(errText(e))
+    }
+    setWant(null)
+    loadSes()
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button variant="ghost" size="icon" className="-m-1.5 size-11 shrink-0" aria-label={"색 (" + cur.label + "): " + title} />}>
+        <span className="relative">
+          <Logo kind={kind} />
+          <span className="absolute -right-1 -bottom-1 size-3.5 rounded-full ring-2 ring-card" style={{ background: cur.hex }} />
+        </span>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto">
+        <PopoverTitle className="truncate px-1">세션 색</PopoverTitle>
+        <ToggleGroup spacing={0} value={[cur.key]} onValueChange={(v) => set(String(v[0] || ""))} aria-label="세션 색">
+          {SES_COLOR.map((c) => (
+            <ToggleGroupItem key={c.key} value={c.key} className="size-11 rounded-lg! p-0!" aria-label={c.label}>
+              <span className="flex size-7 items-center justify-center rounded-full text-white" style={{ background: c.hex }}>
+                {c.key === cur.key && <CheckIcon className={cn("size-4", c.key === "yellow" && "text-black")} strokeWidth={3} />}
+              </span>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </PopoverContent>
+    </Popover>
   )
 }
 

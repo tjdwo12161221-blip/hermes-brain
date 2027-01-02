@@ -129,11 +129,13 @@ class Fake:
             st["new_agent"] = d.get("key")
         elif name == "account" and self.agent(d.get("key")):
             self.agent(d["key"])["name"] = d.get("name")
-        elif name in ("pick", "rename"):
+        elif name in ("pick", "rename", "color"):
             for s in self.fx["GET /api/web/sessions"]["sessions"]:
                 if s["id"] == d.get("id"):
                     if name == "pick":
                         s["picked"] = bool(d.get("on"))
+                    elif name == "color":
+                        s["color"] = d.get("color")
                     else:
                         s["name"] = d.get("title") or ""
         return {"ok": True}
@@ -487,6 +489,21 @@ def pc_main(r, scheme):
         p.get_by_role("searchbox", name="세션 검색").fill("")
         p.get_by_role("switch", name="기기에 보이기: 병원 프로그램").click()
         g.post("pick", {"agent": "claude2", "id": "44444444-4444-4444-8444-444444444444", "on": True})
+
+        # 세션 색 (1.6.28): 켠 세션만 · 로고 점 → 여섯 색
+        n = p.get_by_role("button", name=re.compile(r"^색 ")).count()
+        if n != 4:
+            r.fail(g.name, "켠 세션마다 색 단추 %d" % n)
+        p.get_by_role("button", name="색 (파랑): 배포").click()
+        box = p.locator("[data-slot=popover-content]")
+        box.wait_for()
+        p.wait_for_timeout(250)
+        if box.get_by_role("button").count() != 6 or box.locator("[aria-pressed=true]").get_attribute("aria-label") != "파랑":
+            r.fail(g.name, "여섯 색 · 지금 색 표시")
+        g.shot("ses_color")
+        box.get_by_role("button", name="보라").click()
+        g.post("color", {"agent": "claude", "id": "22222222-2222-4222-8222-222222222222", "color": "purple"})
+        p.get_by_role("button", name="색 (보라): 배포").wait_for()
 
         # 실물 기기: 끊기 (두 번) · 더하기 → 짝 QR → 연결됨
         p.get_by_role("button", name=re.compile("^실물 기기")).click()

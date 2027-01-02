@@ -362,6 +362,7 @@ class ClaudeCodeAgent(Agent):
         for sid in self._shown():
             r = self._pc_row(sid, runs.get(sid), now)
             if r:
+                r["picked"] = True                           # 뇌가 색을 줌 (sessions.Brain.state, 기기로는 안 나감)
                 if sid not in picked:
                     r["auto"] = True                         # 저절로 뜬 것 (폰 알림은 질문만)
                 rows.append(r)

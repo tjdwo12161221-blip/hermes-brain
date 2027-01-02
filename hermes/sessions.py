@@ -63,9 +63,10 @@ def _thread(f):
 
 class Brain:
     def __init__(self, agents, cfg, clock=time.time, spawn=None, permits=None, titles=None, apps=None,
-                 outbox_file=None):
+                 outbox_file=None, colors=None):
         self.agents = {a.key: a for a in agents}
         self.cfg, self.clock, self.permits, self.titles, self.apps = cfg, clock, permits, titles, apps
+        self.colors = colors                           # 세션마다 색 (1.6.28, colors.Colors)
         self.spawn = spawn or _thread                  # 상태 확인을 띄우는 법 (시험은 그 자리에서 부름)
         for a in agents:
             self._hook(a)
@@ -194,6 +195,11 @@ class Brain:
                     if ob:
                         r["outbox"] = ob
                     rows.append(r)
+        picked = [r["id"] for r in rows if r.pop("picked", False)]
+        if self.colors:                                # 고른 PC 세션 = 저절로 하나씩, 나머지 (기기에서 연 것 · 상태 줄) = 주황
+            self.colors.give(picked)
+            for r in rows:
+                r["color"] = self.colors.get(r["id"])
         rows.sort(key=lambda r: (ORDER.get(r.get("state"), 3), r.get("age") or 0))
         self._channels(rows)
         rows = rows[:MAX_ROWS]
@@ -208,7 +214,7 @@ class Brain:
         rang = self.rang
         mg = self.msgs.state() if self.msgs else None
         sig = json.dumps([allow_all, rang and rang["at"], mg and mg[0]["v"]] + [(r["id"], r.get("state"), r.get("note"), (r.get("req") or {}).get("id"),
-                                         r.get("title"), r.get("acct"), r.get("bell"), r.get("ch"),
+                                         r.get("title"), r.get("acct"), r.get("bell"), r.get("ch"), r.get("color"),
                                          [(m["mid"], m["st"]) for m in r.get("outbox") or ()]) for r in rows], ensure_ascii=False)
         out = {"v": hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12], "now": float(self.clock()),
                "allow_all": allow_all, "sessions": rows}

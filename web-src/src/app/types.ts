@@ -112,6 +112,7 @@ export interface Session {
   picked: boolean
   state?: string
   name?: string
+  color?: string // 세션 색 키 (bits.tsx SES_COLOR)
   hidden?: boolean // 첫 화면 목록에서 숨김 (기록 · 기기 목록은 그대로)
 }
 

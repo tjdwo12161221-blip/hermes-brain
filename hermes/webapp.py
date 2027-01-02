@@ -4,7 +4,7 @@ GET  /open?k=<웹 키>                        키가 맞으면 쿠키를 주고 
 GET  /  · /web/app.js · /web/app.css       화면 (hermes/web 안 정해진 파일만, 키 없이도 줌. web-src 에서 빌드)
 GET  /device · /web/device.js · /web/device.css · /web/device-ui.js · /web/device-ui.css   가상 기기 화면 (파일이 없는 판이면 404)
 GET  /api/web/state                        상태 한 번에 (device = 가상 기기 화면이 있나 · new_agent · AI 마다 kind · name · account)
-GET  /api/web/sessions                     켜진 클로드 계정 모두의 PC 세션 최근 목록 (agent = 계정 key · name = 바꾼 이름)
+GET  /api/web/sessions                     켜진 클로드 계정 모두의 PC 세션 최근 목록 (agent = 계정 key · name = 바꾼 이름 · color = 세션 색 키)
 GET  /api/web/accounts                     찾은 클로드 로그인 폴더 {found: [{dir, label, email, plan, expires, added}], busy}
 POST /api/web/pair {name, ssid, pw}        짝 키 + QR (SVG 글, 메모리에만)
 POST /api/web/unpair {name} · pick {agent, id, on} · auto_sessions {on} · gemini {on, agree} · allow_all {on} · recheck
@@ -12,7 +12,7 @@ POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 �
      account_remove {key} (기본 계정 빼고) · account {key, name} · agent {key, on} · new_agent {key}
      login_start {key} (있는 계정 다시) | {name} (새 계정) → {login: {key, name, url}} · login_code {code} → {key, email, plan,
      same (같은 메일을 쓰는 다른 계정 이름)} · login_stop {} (1.6.14, signin.py. 상태의 login = 지금 기다리는 로그인)
-     rename {agent, id, title} ("" = 원래 이름) · phone {} → 폰용 QR {svg, expires_s, hint}
+     rename {agent, id, title} ("" = 원래 이름) · color {agent, id, color} (colors.KEYS 하나, 1.6.28) · phone {} → 폰용 QR {svg, expires_s, hint}
      key_new {} → 웹 키 새로 (web.key 바꿈 · 이 브라우저엔 새 쿠키 · 폰 QR 코드도 버림)
 폰 QR: http://127.0.0.1:<웹 포트>/open?k=<코드> (폰이 SSH 포트 전달로 이 PC 에 닿을 때). 코드 = 새로 만든 60 초 · 한 번용
   (늘 쓰는 웹 키 아님), /open 이 웹 키처럼 받고 바로 버림. 코드는 QR 그림 안에만 (응답 글 · 로그에 안 남김).
@@ -54,7 +54,7 @@ import types
 import urllib.parse
 from pathlib import Path
 
-from . import __version__, accounts, consent, devapps, gate, mdns, pair, phone, signin, stt, titles
+from . import __version__, accounts, colors, consent, devapps, gate, mdns, pair, phone, signin, stt, titles
 from .config import CLI, clean_text, data_dir, write_atomic
 
 log = logging.getLogger("hermes.web")
@@ -131,7 +131,7 @@ def _thread(f):
 
 
 POSTS = ("pair", "unpair", "pick", "auto_sessions", "gemini", "allow_all", "recheck",
-         "account_add", "account_remove", "account", "login_start", "login_code", "login_stop", "agent", "new_agent", "rename", "phone",
+         "account_add", "account_remove", "account", "login_start", "login_code", "login_stop", "agent", "new_agent", "rename", "color", "phone",
          "stt_key", "stt_check", "games_open", "rec_watch", "recs_open", "net_open", "key_new", "hide",
          "tg_start", "tg_code", "tg_pw", "tg_off", "mail_set", "mail_off")
 LOGIN_ERR = {"bad": "코드가 안 맞아요 · 로그인 화면을 다시 열어 새 코드를 받아 주세요",
@@ -334,7 +334,7 @@ class Web:
         t = getattr(self.brain, "titles", None)
         hid = set(self.cfg.get("hidden_sessions") or [])
         home = os.path.normcase(str(Path.home())).rstrip("\\/")
-        out = []
+        out, shown = [], []
         for key, a in self._claudes():
             if not hasattr(a, "history") or not self.cfg.agent(key).get("on"):
                 continue
@@ -345,6 +345,13 @@ class Web:
                 if os.path.normcase(str(row.get("cwd") or "")).rstrip("\\/") == home:
                     row["cwd"] = ""                    # 홈 폴더 = 모든 줄이 같은 이름 → 안 보임
                 out.append(row)
+                if r.get("picked"):
+                    shown.append("%s:%s" % (key, r.get("id")))
+        cs = getattr(self.brain, "colors", None)       # 세션 색 (1.6.28). 관제탑은 여기만 읽어서 여기서도 줌
+        if cs:
+            cs.give(shown)
+        for row in out:
+            row["color"] = cs.get("%s:%s" % (row["agent"], row["id"])) if cs else colors.KEYS[0]
         return out
 
     def accounts_list(self):
@@ -580,6 +587,17 @@ class Web:
         if t is None or key not in self.brain.agents:
             return 404, {"error": "이름을 바꿀 수 없어요"}
         t.set("%s:%s" % (key, sid), title)
+        return 200, {"ok": True}
+
+    def color(self, d):
+        """세션 색 바꾸기 (1.6.28)."""
+        key, sid, color = d.get("agent"), d.get("id"), d.get("color")
+        if not all(isinstance(x, str) for x in (key, sid, color)) or not LOCAL_ID.match(sid) or ".." in sid or color not in colors.KEYS:
+            raise ValueError("본문 모양")
+        cs = getattr(self.brain, "colors", None)
+        if cs is None or key not in self.brain.agents:
+            return 404, {"error": "색을 바꿀 수 없어요"}
+        cs.set("%s:%s" % (key, sid), color)
         return 200, {"ok": True}
 
     def hide(self, d):

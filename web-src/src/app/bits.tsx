@@ -26,6 +26,16 @@ export function Logo({ kind, label, className }: { kind?: string; label?: string
   )
 }
 
+/** 세션 색 (1.6.28): 뇌 colors.KEYS · 가짜 기기 SES_COLOR 와 같은 차례 · 같은 값 */
+export const SES_COLOR = [
+  { key: "orange", label: "주황", hex: "#E8590C" },
+  { key: "blue", label: "파랑", hex: "#2F6FED" },
+  { key: "green", label: "초록", hex: "#2E9E5B" },
+  { key: "purple", label: "보라", hex: "#8B5CF6" },
+  { key: "pink", label: "분홍", hex: "#E64980" },
+  { key: "yellow", label: "노랑", hex: "#F2B705" },
+]
+
 export function SectionTitle({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
     <div className="mb-2 flex items-baseline justify-between gap-3 px-1">

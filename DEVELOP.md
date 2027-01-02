@@ -45,7 +45,7 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `webpush.py` | 폰 알림 (웹 푸시): 멈췄을 때 (한도 · 로그인 · 오류) 와 폰 녹음이 끊겼을 때만. 폰 앱이 `GET /api/web/notes` 로 받아 가는 동안 폰 크롬 (`/api/push/sub` 의 `phone: true`) 은 쉼, 15 초 안에 안 받아 가면 크롬으로 (1.6.15) |
 | `update.py` | `hermes update`: 깃허브 태그로 바꾸기 + 펌웨어 받기 |
 | `setup.py` · `winsetup.py` · `winjob.py` · `mdns.py` | doctor · 윈도우 설정 (방화벽 · 자동 시작) · 자식 프로세스 같이 끄기 · 사내망 알림 |
-| `accounts.py` · `titles.py` · `consent.py` · `plugins.py` | 클로드 계정 여럿 · 세션 이름 · 제미나이 동의 · 덧붙이기 |
+| `accounts.py` · `titles.py` · `colors.py` · `consent.py` · `plugins.py` | 클로드 계정 여럿 · 세션 이름 · 세션 색 · 제미나이 동의 · 덧붙이기 |
 
 ## 기기 문 계약 (`gate.py`)
 
