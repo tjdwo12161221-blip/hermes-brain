@@ -312,6 +312,11 @@ def check_page(pg, fx, run, size, shot):
     shot("3_rec")
 
     # 녹음 카드 → 상세 (GET /api/rec) → L 길게 = 한마디 → 넘기기 화면 (세션 고르기 → 0.7 초 길게) → POST /api/recs/hand (1.6)
+    run.need(pg.evaluate("!!homeItems()[cur().sel].meetItem"), "들어오면 「새 녹음」 이 골라짐")
+    for _ in range(8):                                  # 01/02 「새 녹음」 단추에서 첫 카드까지 올라감
+        if pg.evaluate("cur().sel === homeItems().findIndex(x => x.rec)"):
+            break
+        run.key("ArrowUp", 200)
     run.key("Enter", 400)
     run.wait(scr_has("세션에 넘기기") + " && !" + scr_has("받아 적은 글"), "녹음 카드 상세 (세션에 넘기기 · 받아 적은 글 없음)")
     shot("4_rec_card")
@@ -393,6 +398,8 @@ def check_page(pg, fx, run, size, shot):
 
     # 갤러리 칸 (사진 하나) → 크게 → 메뉴 → 세션으로 보내기 → 세션 고르기 → POST /api/photo?sid=
     run.key("ArrowRight", 800)
+    run.need(not pg.evaluate("document.querySelectorAll('#scr .galgrid').length"), "갤러리 첫 화면 = 「열기」 (사진은 들어가야)")
+    run.key("Enter", 400)
     run.wait("document.querySelectorAll('#scr .galgrid img').length === 1 && " + scr_has("갤러리"), "갤러리 (사진 한 장)")
     shot("9_gal")
     run.key("Enter", 400)

@@ -34,8 +34,7 @@ def _webapp_consts():
 webapp = _webapp_consts()
 
 SIZES = {"pc": (1280, 900), "phone": (412, 915), "small": (344, 882)}
-SEEN = "localStorage.setItem('keysSeen', '1');"          # 처음 한 번 키 안내 (1.6.15) 는 본 것으로 — 안내 자체는 check_web_pick.py 가 봄
-INIT = "try { " + SEEN + " } catch (e) {}\n" + """window.__csp = [];
+INIT = """window.__csp = [];
 document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + (e.lineNumber || '')));"""
 
 

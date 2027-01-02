@@ -225,10 +225,10 @@ def check_msgs(pg, fx, run, shot, phone):
     run.wait(cd.scr_has("1:35"), "3 이름 없는 녹음 = 시각 · 길이")
     run.need(pg.evaluate("homeItems().filter(x => x.rec).length") == 2, "3 녹음 둘")
     for _ in range(4):
-        it = pg.evaluate("(() => { const L = homeItems(); return (L[stack[0].sel] || {}).rec ? 1 : 0 })()")
+        it = pg.evaluate("(() => { const L = homeItems(); return stack[0].sel === L.findIndex(x => x.rec) ? 1 : 0 })()")
         if it:
             break
-        run.key("ArrowDown", 200)
+        run.key("ArrowUp", 200)                          # 들어오면 「새 녹음」 단추 (01/02) → 첫 카드로 올라감
     run.key("h", 400)
     run.key("ArrowDown", 250)
     run.key("h", 400)
@@ -255,6 +255,7 @@ def check_msgs(pg, fx, run, shot, phone):
     run.key("Enter", 900)
     run.wait("GAL.list.length >= 2", "4 사진 두 장")
     go_tab(run, "gal")
+    run.key("Enter", 400)
     run.wait("document.querySelectorAll('#scr .galgrid img').length >= 2", "4 갤러리")
     run.key("h", 400)
     run.key("ArrowRight", 300)

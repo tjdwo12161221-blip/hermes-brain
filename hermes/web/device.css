@@ -1,7 +1,7 @@
 /* tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 시안 sha256 8248d4a56e56 */
 @layer properties, theme, base, hermes-device, components, utilities;
 @layer hermes-device {
-:where(#p2-devbox), :where(#p2-devbox) *, :where(#p2-devbox) ::before, :where(#p2-devbox) ::after { all: revert }
+:where(#p2-devbox), :where(#p2-devbox) :where(:not(.sic.gal *)), :where(#p2-devbox) ::before, :where(#p2-devbox) ::after { all: revert }   /* .sic.gal = 갤러리 첫 화면 그림 (되돌리면 svg 모양 값이 지워짐) */
 :where(#p2-devbox) :where(button, input, textarea) { font: inherit; color: inherit; letter-spacing: inherit }
 :root { --sab: env(safe-area-inset-bottom, 0px) }
 @media (prefers-color-scheme: dark) { :root { color-scheme: dark } }
@@ -26,9 +26,8 @@ body { font-family: -apple-system, "Pretendard", "Noto Sans KR", "Malgun Gothic"
 #padc { border-radius: 50%; pointer-events: none; background: radial-gradient(circle at 40% 35%, #f7f7f6, #a9aaac) }
 #pad[data-dir="C"] #padc { filter: brightness(.78) }
 .hole { border-radius: 50%; background: #1a1a1b; box-shadow: inset 0 0 calc(var(--k) * .3px) #000 }
-.hole.led.on { background: #fffef4; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) rgba(255,255,240,.9) }
-.hole.led.blink { animation: blink 1s steps(2, start) infinite; background: #fffef4; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) rgba(255,255,240,.9) }
-@keyframes blink { 50% { background: #1a1a1b; box-shadow: none } }
+.hole.led { transition: background-color .4s, box-shadow .4s }
+.hole.led.on { background: #e8590c; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) #e8590c }
 .cap { border-radius: calc(var(--k) * 1.6px); background: linear-gradient(180deg, #f2f2ef, #c4c4bf); box-shadow: 0 calc(var(--k) * .5px) 0 #8d8d88, inset 0 0 0 1px #a9a9a4;
        display: flex; align-items: center; justify-content: center; transition: transform .05s }
 .cap i { position: absolute; left: 14%; right: 14%; top: 10%; bottom: 20%; border-radius: calc(var(--k) * 1.4px); background: linear-gradient(180deg, #e2e2de, #f4f4f1) }
@@ -135,9 +134,6 @@ body.dim #below { opacity: .2 }
 .ctx .me2 { font-size: 17px; line-height: 1.35; color: #8f8f95; margin: 2px 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
 .fh { padding: 8px 16px 2px; font-size: 16px; color: #8f8f94; font-weight: 600 }
 .help { padding: 14px 16px } .help .hr { display: flex; flex-direction: column; margin-bottom: 12px } .help .hr b { font-size: 19px; color: #f2f2f4 } .help .hr span { font-size: 17px; color: #9a9aa0; margin-top: 2px }
-.help.first { cursor: pointer } .help.first .hf { font-size: 26px; font-weight: 800; margin: 2px 0 14px } .help.first .hr { margin-bottom: 14px } .help.first .hr b { font-size: 21px } .help.first .hr span { font-size: 19px }
-.help.first .hx { margin-top: 22px; font-size: 17px; line-height: 1.4; color: #9a9aa0 }
-.help.first .hr:nth-child(2) { margin: 0 -6px 16px; padding: 10px 12px; border-radius: 14px; background: rgba(232,89,12,.16) }
 .op.set.edit { box-shadow: inset 0 0 0 3px #4c8dff } .op.set.edit .sv { color: #1f4fa8; font-weight: 800 }
 .sum .off { color: #ff6b81 }
 .top .tr { display: flex; align-items: center; gap: 10px; min-width: 0 } .top .tr .sum { min-width: 0; overflow: hidden; white-space: nowrap }
@@ -156,11 +152,6 @@ body.dim #below { opacity: .2 }
 .op.set .sv { font-size: 20px; font-weight: 600; color: #8fb8ff; white-space: nowrap } .op.set.sel .sv { color: #1f4fa8 }
 .tag.go { color: #8fd19e; border-color: #2f5a3a } .it.sel .tag.go { color: #1f6b33; border-color: #7cc28e }
 .sum .rc { color: #8fd19e } .sum .mt { color: #ff5a4f }
-.hole.led.c-q { background: #ff3b30; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) rgba(255,59,48,.9); animation: blink 1.6s steps(2, start) infinite }
-.hole.led.c-st { background: #ff9500; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) rgba(255,149,0,.9); animation: blink .6s steps(2, start) infinite }
-.hole.led.c-wk { background: #0a84ff; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) rgba(10,132,255,.9) }
-.hole.led.c-dn { background: #30d158; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) rgba(48,209,88,.9) }
-.hole.led.rec { background: #ff3b30; box-shadow: 0 0 calc(var(--k) * 1.2px) calc(var(--k) * .4px) rgba(255,59,48,.9) }
 .it.meet::before { background: #ff3b30 } .it.meet.on::before { animation: hvpulse 1.6s ease-in-out infinite } .it.meet.on .tt { color: #ff6b61 } .it.meet.on.sel .tt { color: #c0201a }
 .mv { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 0 20px }
 .mv .t { font-size: 64px; font-weight: 800; color: #ff5a4f; font-variant-numeric: tabular-nums } .mv .s { font-size: 21px; color: #b3b3b9; line-height: 1.4 } .mv .lv { width: 70%; height: 8px; border-radius: 4px; background: #222 } .mv .lv i { display: block; height: 100%; border-radius: 4px; background: #ff5a4f; width: 0 }
@@ -195,13 +186,11 @@ body.dim #below { opacity: .2 }
 .a-cl { --ac: #e8590c; --ad: #9a4a12 }
 #kL1 { pointer-events: none; border: solid rgba(214,210,202,.92); border-width: calc(var(--k) * 1.3px) 0 0 calc(var(--k) * 1.3px);
        border-top-left-radius: calc(var(--k) * 4.8px); transition: transform .05s }
-#kL1 i { position: absolute; left: calc(var(--k) * -1.3px); top: calc(var(--k) * -1.3px); right: 0; bottom: 0; opacity: 0; border: solid var(--l1c, #fff);
+#kL1 i { position: absolute; left: calc(var(--k) * -1.3px); top: calc(var(--k) * -1.3px); right: 0; bottom: 0; opacity: 0; transition: opacity .4s; border: solid #e8590c;
          border-width: calc(var(--k) * 1.3px) 0 0 calc(var(--k) * 1.3px); border-top-left-radius: calc(var(--k) * 4.8px);
-         filter: drop-shadow(0 0 calc(var(--k) * 1.2px) var(--l1c, #fff)) }
-#kL1.on i { opacity: 1 } #kL1.blink i { animation: l1blink 2s steps(2, start) infinite } #kL1.breathe i { animation: l1breathe 3s ease-in-out infinite }
+         filter: drop-shadow(0 0 calc(var(--k) * 1.2px) #e8590c) }
+#kL1.on i { opacity: 1 }
 #kL1.down { transform: translate(calc(var(--k) * .35px), calc(var(--k) * .35px)) }
-@keyframes l1blink { 0% { opacity: 1 } 50% { opacity: 0 } }
-@keyframes l1breathe { 0%, 100% { opacity: .2 } 50% { opacity: 1 } }
 .l1hit { touch-action: none }
 .tabs { position: absolute; left: 0; right: 0; top: 40px; height: 58px; display: flex; gap: 3px; padding: 4px 6px; border-bottom: 1px solid #1c1c1f }
 .tabs .tb { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; border-radius: 10px }
@@ -366,10 +355,10 @@ body.dim #below { opacity: .2 }
 #scr .lock .lclock { position: absolute; left: 0; right: 0; top: 182px; text-align: center; font-size: 118px; font-weight: 800; line-height: 1; letter-spacing: -4px; color: rgba(255,255,255,.96); font-variant-numeric: tabular-nums; white-space: nowrap }
 #scr .lock .lhint { position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; font-size: 18px; color: rgba(255,255,255,.42) }
 #scr .lock .lbar { position: absolute; left: 120px; right: 120px; bottom: 12px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.55) }
-#scr .lock.dim { filter: brightness(.4) } #scr .lock.dim .lhint, #scr .lock.dim .lbar { display: none }
 #scr.light .lock { color: #000; background: radial-gradient(120% 80% at 50% 0%, #fff 0%, #eef0f5 55%, #e1e4ec 100%) }
 #scr.light .lock .ldate { color: rgba(0,0,0,.72) } #scr.light .lock .lclock { color: rgba(0,0,0,.9) }
 #scr.light .lock .lhint { color: rgba(0,0,0,.4) } #scr.light .lock .lbar { background: rgba(0,0,0,.45) }
+#scr .lock.dim { background: #000 } #scr .lock.dim > * { display: none !important }   /* 60 초 뒤 = 화면 꺼짐 */
 #scr.light[data-v="read"], #scr.light[data-v="rec"], #scr.light[data-v="att"] { background: #fff }
 #scr.light .sh, #scr.light .mh, #scr.light .ctx { border-bottom-color: var(--sep) }
 #scr.light .sh .tt, #scr.light .mh .mt, #scr.light .ctx .qq, #scr.light .choices .qq { color: #000 }
@@ -667,13 +656,10 @@ body.land .cap b { display: inline-block; transform: rotate(-90deg) }
 #scr.land .mu .muhd { width: 168px; justify-content: center; border-bottom: 0; border-right: 1px solid var(--sep) }
 #scr.land .mu .muav { width: 96px; height: 96px }
 #scr.land .mu .mupair { margin: 18px 14px 0 }
-#kL1.mupulse i { opacity: 1; animation: l1breathe 1.57s ease-in-out infinite }
 html, body { touch-action: pan-y } #dev { touch-action: none }
 #below, #start { display: none !important }
 #dev.hvbuzz { animation: hvbuzz .09s linear 7 }
 @keyframes hvbuzz { 25% { translate: -3px 1px } 50% { translate: 3px -1px } 75% { translate: -2px 0 } }
-@keyframes hvblink { 50% { opacity: .08 } }
-@keyframes hvbreathe { 0%, 100% { opacity: .2 } 50% { opacity: 1 } }
 #scr .mu .hvtm { flex: none; margin: 10px 14px 0; padding: 8px 14px; border-radius: 14px; background: var(--cell); display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 17px; color: var(--tx2) }
 #scr .mu .hvtm span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 #scr .mu .hvtm b { flex: none; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tx) }
@@ -765,14 +751,14 @@ html #scr .view .it.sel, html #scr .view .op.sel:not(.allow):not(.deny) { backgr
 html #scr[data-app="star"] .view .it.gi.sel .sic { box-shadow: 0 2px 6px rgba(0,0,0,.16) }
 html #scr[data-app="star"] .view .sinfo { background: var(--cell) }
 html #scr.light .galgrid .gc.sel::after { border-color: var(--blue) }
-html #scr[data-hk="cam"] .view .sgrid { display: flex; justify-content: center; padding: 172px 0 0 }
-html #scr[data-hk="cam"] .view .it.gi { gap: 16px; padding: 0 }
-html #scr[data-hk="cam"] .view .it.gi.sel { background: transparent !important; box-shadow: none }
-html #scr[data-hk="cam"] .view .sic { width: 132px; height: 132px; border-radius: 50% }
-html #scr[data-hk="cam"] .view .sic svg { width: 132px; height: 132px }
-html #scr[data-hk="cam"] .view .it.gi.sel .sic { box-shadow: 0 0 0 4px var(--bg), 0 0 0 7px var(--blue) }
-html #scr[data-hk="cam"] .view .gi .sl { font-size: 20px; font-weight: 700 }
-html #scr[data-hk="cam"] .view .sinfo { display: none }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .sgrid { display: flex; justify-content: center; padding: 172px 0 0 }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .it.gi { gap: 16px; padding: 0 }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .it.gi.sel { background: transparent !important; box-shadow: none }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .sic { width: 132px; height: 132px; border-radius: 50% }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .sic svg { width: 132px; height: 132px }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .it.gi.sel .sic { box-shadow: 0 0 0 4px var(--bg), 0 0 0 7px var(--blue) }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .gi .sl { font-size: 20px; font-weight: 700 }
+html #scr:is([data-hk="cam"], [data-hk="gal"]) .view .sinfo { display: none }
 html #scr[data-hk="game"] .view .sgrid { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 4px }
 html #scr[data-hk="game"] .view .it.gi { flex-direction: row; gap: 14px; padding: 10px 14px; border-radius: 16px; background: var(--cell) }
 html #scr[data-hk="game"] .view .sic { width: 44px; height: 44px; border-radius: 11px; font-size: 22px; box-shadow: none }
@@ -801,7 +787,7 @@ html #scr.hvnone[data-app="vm"] .recb .rl { font-size: 20px; font-weight: 700 }
 #scr .mu .muav.hvai.ai-claude { background: transparent }
 #scr .mu .muav.hvai.ai-gemini img { padding: 16% }
 #scr .mu .muav.hvai b { color: #fff; font-weight: 800; font-size: 30px; letter-spacing: -.5px }
-#scr .mu .muhd:has(.hvai) .mun { min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#scr .mu .muhd:has(.hvai) .mun { min-width: 0; flex: 1 1 auto; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; word-break: keep-all }
 #scr .mu:not(.hvempty) .muhd .muav.hvai { width: 36px; height: 36px }   /* 머리 = 제목 글자 크기 */
 #scr .mu.v2.hvempty .muav.hvai { width: 96px; height: 96px }
 #scr .mu.busy .muav.hvai b, #scr .mu:not(.hvempty) .muav.hvai b { font-size: 22px }
@@ -925,6 +911,7 @@ body.locked > :not(#locked) { display: none !important }
 .xops .op.xr.go .sl { font-weight: 800 } .xops .op.xr.red .sl { color: #ff453a; font-weight: 800 }
 .xops .op.xr .hvhb { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: #0a84ff; animation-name: hvhb; animation-timing-function: linear; animation-fill-mode: forwards }
 /* 1.6.20 목록이 아닌 화면의 길게 막대: 사진을 보낼 세션 줄 (파랑) · 회의 녹음 끝내기 (화면 맨 아래 빨강) */
+html #scr .view .camops .op.op.asks { color: #8e8e93 !important; font-weight: 600 }
 .camops .op.hcr { position: relative; overflow: hidden; display: flex; align-items: baseline } .camops .op.hcr .lh { margin-left: auto; padding-left: 10px; font-size: 20px; font-weight: 600; color: #1f4fa8; white-space: nowrap }
 .camops .op .hvhb, .mv .hvhb { position: absolute; left: 0; bottom: 0; height: 5px; width: 0; background: #0a84ff; animation-name: hvhb; animation-timing-function: linear; animation-fill-mode: forwards }
 .mv .hvhb { height: 8px; background: #ff453a } .mv .s[hidden] { display: none }

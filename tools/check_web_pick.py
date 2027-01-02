@@ -2,7 +2,7 @@
 
   py tools/check_web_pick.py --out <캡처 폴더> [--sizes phone390,pc]
 
-보는 것: 1 처음 한 번 키 안내 (L1 = 말하기 · 아무 키 = 닫기 · 다시 열면 안 나옴 · L1 누르면 닫히고 바로 녹음) ·
+보는 것: 1 처음 온 브라우저에도 키 안내가 안 뜸 (01/02 뺌) ·
 2 옆 칸에서 질문 둘에 답함 → 「고른 답」 확인 → 고치기 → 보내기 = POST /api/answer 한 번 · 확인 전엔 안 보냄 ·
 3 사진 보낼 세션 = 5 개 + 「더 보기」 → 전부 · 4 객관식으로 고른 답 = 내 말풍선 (기기 · 옆 칸) · 5 화면 글에 「뇌」 없음 ·
 6 「▸ 다음」 후보 4 개 (20 자) = 기기 (세로 · 가로) 네 줄 · 옆 칸 칩 넷이 안 잘리고 다 보임. CSP 위반 · 페이지 오류 0.
@@ -21,7 +21,6 @@ import check_web_walkie as wk  # noqa: E402
 
 SIZES = {"phone390": (390, 844), "pc": (1280, 900), "small": (344, 882)}
 CARD = "document.querySelector('[data-slot=prompt-card][data-kind=ask]')"
-GUIDE = "cur().v === 'help' && !!cur().first"
 MORE = "claude:more%d"
 
 
@@ -37,35 +36,12 @@ def photos(run):
 
 
 def check_guide(pg, run, shot):
-    """context 는 INIT 의 keysSeen 없이 열림 = 처음 온 브라우저"""
-    ev, ks = pg.evaluate, Keys(pg)
-    run.wait(GUIDE, "1 처음 = 키 안내")
-    t = pg.locator("#scr .help").inner_text()
-    run.need(all(x in t for x in ("L1", "누른 채 말하기", "위아래", "좌우", "뒤로")), "1 안내 글 %r" % t)
-    run.need(ev("(() => { const h = document.querySelector('#scr .help'), v = h.closest('.view') || h.parentNode; return h.scrollHeight <= v.clientHeight + 1 })()"), "1 안내가 한 화면에 다 들어감")
-    shot("p1_guide")
-    ks.press("C", wait=300)
-    run.need(not ev(GUIDE) and ev("stack.length") == 1, "1 가운데 = 닫기")
-    pg.reload()
-    run.wait("TABS.some(t => t.k === 'muse')", "1 다시 열기")
+    """새 context = 처음 온 브라우저. 키 안내 없이 바로 첫 세션 칸"""
+    ev = pg.evaluate
+    run.wait("TABS.some(t => t.k === 'muse')", "1 세션 목록")
     pg.wait_for_timeout(700)
-    run.need(not ev(GUIDE), "1 두 번째엔 안 나옴")
-    for k in ("U", "D", "L", "R", "kVoice"):
-        ev("stack = [stack[0], { v: 'help', first: true }]; draw()")
-        tab = ev("stack[0].tab || 0")
-        ks.press(k, wait=250)
-        run.need(ev("stack.length") == 1 and ev("stack[0].tab || 0") == tab, "1 안내에서 %s = 닫기만" % k)
-    ev("stack = [stack[0], { v: 'help', first: true }]; draw()")
-    pg.locator("#scr .help").click()
-    pg.wait_for_timeout(200)
-    run.need(ev("stack.length") == 1, "1 화면을 눌러도 닫힘")
-    ev("stack = [stack[0], { v: 'help', first: true }]; draw()")
-    ks.down("l1a")
-    pg.wait_for_timeout(700)
-    run.need(ev("cur().v") == "voice", "1 안내에서 L1 = 닫히고 바로 녹음 %r" % ev("cur().v"))
-    ev("voiceCancel = true")
-    ks.up(400)
-    ev("recStop && rec && recStop(); stack = [stack[0]]; draw()")
+    run.need(ev("cur().v") == "home" and ev("stack.length") == 1, "1 처음 = 안내 없이 첫 화면 (%s)" % ev("cur().v"))
+    shot("p1_first")
 
 
 def check_review(pg, fx, run, shot):
@@ -219,7 +195,7 @@ def main(argv=None):
                 w, h = SIZES[size]
                 ctx = b.new_context(viewport={"width": w, "height": h}, device_scale_factor=2, has_touch=size != "pc", is_mobile=size != "pc")
                 ctx.grant_permissions(["camera", "microphone"], origin=base)
-                ctx.add_init_script(cw.INIT.replace(cw.SEEN, ""))
+                ctx.add_init_script(cw.INIT)
                 pg = ctx.new_page()
                 pg.set_default_timeout(6000)
                 errs, run = [], cd.Run(pg, size)

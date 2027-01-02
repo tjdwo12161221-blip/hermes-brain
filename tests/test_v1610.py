@@ -12,7 +12,7 @@ def test_screen_off_only_screen_key():
     assert JS.count("sleeping = true") == 1                 # 화면이 꺼지는 길은 sleepNow 하나 (누른 채 꺼진 키를 가려냄)
     assert "function keyLive(at) { return !sleeping && at === offN }" in JS
     assert JS.count("scrKey.down()") == 2 and JS.count("scrKey.up()") == 2      # 화면 키 · PC Esc 가 같은 길
-    assert "if (sleeping) pocket()" in JS                   # 길게 = 안 켜고 진동
+    assert "if (this.was && sleeping) { this.held = true; pocket() }" in JS                   # 길게 = 안 켜고 진동
 
 
 def test_screen_key_words():

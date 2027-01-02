@@ -248,7 +248,7 @@ def t8(pg, fx, run, shot):
     ks.press("kVoice")
     run.need(ev(SAID) and not ev("!!pendingSend"), "취소 = 말한 글 화면")
     txt = ev("document.querySelector('#scr .vc').innerText")
-    run.need("말한 글" in txt and voice in txt and "가운데 = 다시 넣기 · 아래 키 = 버리기" in txt, "말한 글 화면 글 %r" % txt)
+    run.need("말한 글" in txt and voice in txt and "가운데 = 다시 넣기 · 뒤로 키 = 버리기" in txt, "말한 글 화면 글 %r" % txt)
     shot("8_said")
     ks.press("L")
     ks.press("R")

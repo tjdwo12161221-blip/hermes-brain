@@ -378,7 +378,7 @@ def filein(c):                                       # 1.6.5 폰 녹음 파일 �
     c.go(2)
     c.shot("card")
     c.need("강남 회의" in p.locator("#scr").inner_text(), "기기 녹음 칸에 보임")
-    c.need(p.evaluate("!!homeItems()[cur().sel].rec"), "돌아오면 방금 넣은 녹음이 골라져 있음")
+    c.need(p.evaluate("!!homeItems()[cur().sel].meetItem"), "녹음 칸에 들어오면 「새 녹음」 이 골라져 있음")
 
 
 def library(c):                                      # 1.6.6 녹음 목록: 듣기 · 이름 · 보내기 · 다시 보내기
