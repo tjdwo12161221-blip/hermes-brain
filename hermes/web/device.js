@@ -820,8 +820,14 @@ function trackSess(d) {
 // 1.6.26 오류 · 한도 · 로그인으로 멈춘 세션 (note "멈춤" = 내가 멈추기를 누름 → 아님 · 「알림 끄기」 한 것도 아님). 다시 일하면 본 것 · 끈 것을 잊음 (같은 까닭으로 또 멈춰도 알게)
 function errStop(s) { return !!s && s.state === "stalled" && s.note !== "멈춤" && !acked.has(qkey(s)) }
 function stopNew(s) { return errStop(s) && !seen.has(qkey(s)) }
-const STOPK = new Map();
-function stopTrack(s) { if (s.state === "stalled") { STOPK.set(s.id, qkey(s)); return } const k = STOPK.get(s.id); if (k) { STOPK.delete(s.id); seen.delete(k); acked.delete(k) } }
+// 1.6.27 멈춤 불빛은 기기가 그 멈춤을 처음 안 때부터 10 분 뒤 저절로 꺼짐 (잠금 · 충전 중 화면의 카드는 그대로). 다시 일하다 또 멈추거나 까닭이 바뀌면 새로 10 분
+const STOPK = new Map(), STOP_LED_MS = 10 * 60 * 1000;   // 세션 → {k: qkey, at: 처음 안 때}
+function stopTrack(s) {
+  const x = STOPK.get(s.id), k = qkey(s);
+  if (s.state === "stalled") { if (!x || x.k !== k) STOPK.set(s.id, { k, at: Date.now() }); return }
+  if (x) { STOPK.delete(s.id); seen.delete(x.k); acked.delete(x.k) }
+}
+function stopLed(s) { const x = errStop(s) && STOPK.get(s.id); return !!x && Date.now() - x.at < STOP_LED_MS }
 function unseen(s) { return (s.state === "question" || s.state === "done") && !seen.has(qkey(s)) }
 function stallItems(s) {
   if (s.state !== "stalled" || s.req) return [];
@@ -1947,10 +1953,10 @@ function toastEl() {
   w.appendChild(el("div", "tt", t)); if (s) w.appendChild(el("div", "ts", s)); if (code) w.appendChild(el("div", "tc", code));
   b.appendChild(w); return b;
 }
-// 불빛 (01/02 「가」): 주황 하나 · 깜빡임 없음. 1 · 2 · 3 = 앞 세션 칸 셋, 켜짐 = 나를 기다림 (물음 · 안 본 새 답 · 1.6.26 오류로 멈춤), 일하는 중 = 꺼짐. 끝 불빛 = 그 뒤 세션들의 물음 · 멈춤도 대신. L1 = 앱 칸 새 소식 · 회의 녹음 중
+// 불빛 (01/02 「가」): 주황 하나 · 깜빡임 없음. 1 · 2 · 3 = 앞 세션 칸 셋, 켜짐 = 나를 기다림 (물음 · 안 본 새 답 · 1.6.26 오류로 멈춤, 10 분까지), 일하는 중 = 꺼짐. 끝 불빛 = 그 뒤 세션들의 물음 · 멈춤도 대신. L1 = 앱 칸 새 소식 · 회의 녹음 중
 const LED_N = 3;                                      // 앞 구멍 가운데 불빛 수 (실물 = 앞 셋 + L1)
 function leds() {
-  const L = TABS.filter(t => t.sid).map(t => find(t.sid)), ask = s => !!s && (s.state === "question" || errStop(s));
+  const L = TABS.filter(t => t.sid).map(t => find(t.sid)), ask = s => !!s && (s.state === "question" || stopLed(s));
   for (let i = 1; i <= LED_N; i++) { const h = $("h" + i), s = L[i - 1], on = ask(s) || (!!s && unseen(s)) || (i === LED_N && L.slice(LED_N).some(ask)); if (h) h.className = "abs hole led" + (on ? " on" : "") }
   const k = $("kL1"); if (k) k.className = "abs" + (l1Led() ? " on" : "") + (k.dataset.down ? " down" : "");
 }
@@ -2004,7 +2010,8 @@ function hap(name, rep, why) {
   if (name !== "dir" && name !== "click") { HAPLOG.push({ name, rep, why: why || "", t: Date.now() }); if (HAPLOG.length > 40) HAPLOG.shift() }
   let vib = h.vib; for (let k = 1; k < rep; k++) vib = vib.concat(vib.length % 2 ? [HAP_GAP] : [], h.vib);
   if (vib.length % 2 === 0) vib = vib.slice(0, -1);
-  if (navigator.vibrate) { try { navigator.vibrate(vib.map((ms, i) => i % 2 ? ms : Math.max(4, Math.round(ms * g)))) } catch (e) {} return }
+  if (navigator.vibrate) { const ua = navigator.userActivation; if (ua && !ua.hasBeenActive) return;   // 1.6.27 아직 화면을 한 번도 안 누름 = 브라우저가 진동을 막고 오류를 남김 → 안 부름
+    try { navigator.vibrate(vib.map((ms, i) => i % 2 ? ms : Math.max(4, Math.round(ms * g)))) } catch (e) {} return }
   if (IOS_HAP) iosHap(vib);
 }
 const IOS_HAP = !navigator.vibrate && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));

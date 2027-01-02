@@ -1,6 +1,7 @@
 """답 속 파일 보기에서 막는 것 (01/02): 경로 모양 · AI 글에 나온 것만 · 잠금 · 그린 것 정리. 엣지는 흉내."""
 import json
 import os
+import subprocess
 import threading
 from pathlib import Path
 
@@ -149,3 +150,75 @@ def test_old_edge_profiles(tmp_path, monkeypatch):
     monkeypatch.setattr(viewer.tempfile, "gettempdir", lambda: str(tmp_path))
     viewer.Viewer(None, tmp_path / "view")
     assert [(tmp_path / n).exists() for n in ("hermes-edge-old", "hermes-edge-new", "other")] == [False, True, True]
+
+
+def test_longer_name_is_not_the_shorter_one(d):
+    """글에 a.html 만 나왔는데 a.htm 을 열지 못하게 (앞머리만 같은 경로)."""
+    (d / "쪽.htm").write_text("x")
+    say = lambda t, p: viewer._said({"feed": [{"items": [{"t": t}]}]}, p)      # noqa: E731
+    p = str(d / "쪽.htm")
+    assert viewer.Viewer(Brain("만든 파일: %sl" % p), d / "view").open("claude:a", p)[0] == 404
+    for t in ("%sl", "%s2", "%s_old", "%s.bak", "%s-2.pdf"):
+        assert not say(t % p, p), t
+        assert say((t % p) + " · " + p, p), t              # 뒤에 제대로 나오면 됨
+    for t in ("%s", "`%s`", "%s를 봐 주세요", "%s.", "%s. Next", "%s, 그리고", "%s)", "%s\n", "**%s**"):
+        assert say(t % p, p), t
+
+
+@pytest.mark.parametrize("got", ["My-Files", " My-Files "])
+def test_one_server_as_text(tmp_path, got):
+    assert viewer._names(got) == {"my-files"}
+    assert viewer._path_ok(NAS, got) and not viewer._path_ok(r"\\m\s\a.pdf", got)     # 글자 하나 = 서버 이름 아님
+
+
+def test_odd_servers_open_nothing():
+    for x in (None, 3, True, {"my-files": 1}, "", " ", [["my-files"]]):
+        assert viewer._names(x) == set() and not viewer._path_ok(NAS, x), x
+
+
+@pytest.mark.skipif(os.name != "nt", reason="윈도우 드라이브")
+def test_mapped_drive_needs_listed_server(monkeypatch):
+    dev = {"Z:": r"\Device\LanmanRedirector\;Z:000000000001a2b3\My-Files\공유", "Y:": r"\Device\Mup\;LanmanRedirector\;Y:01\My-Files\공유",
+           "X:": r"\??\UNC\My-Files\공유", "W:": r"\??\Z:\안", "V:": "\\??\\V:\\", "C:": r"\Device\HarddiskVolume3"}
+    monkeypatch.setattr(viewer, "_device", lambda x: dev.get(x, ""))
+    monkeypatch.setattr(viewer, "_remote", lambda d: d == "U:")
+    for x in "ZYXW":
+        assert not viewer._reach_ok(x + r":\a.pdf", ()), x
+        assert not viewer._reach_ok(x + r":\a.pdf", ["other"]), x
+        assert viewer._reach_ok(x + r":\a.pdf", ["my-files"]), x
+    assert not viewer._reach_ok(r"V:\a.pdf", ["my-files"])              # 저를 가리키는 드라이브 = 끝없이 안 돎
+    assert not viewer._reach_ok(r"U:\a.pdf", ["my-files"])              # 어느 서버인지 모르는 네트워크 드라이브
+
+
+def junction(at, to):
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(to)], check=True, capture_output=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="윈도우 링크")
+def test_link_to_unlisted_server(d, monkeypatch):
+    real = d / "진짜"
+    real.mkdir()
+    pdf(real / "a.pdf")
+    junction(d / "이음", real)
+    p = str(d / "이음" / "a.pdf")
+    v = viewer.Viewer(Brain(p), d / "view")
+    assert v.open("claude:a", p)[0] == 200                              # 이 PC 안 = 그대로 됨
+    to = []
+    link = viewer._link
+    monkeypatch.setattr(viewer, "_link", lambda x: to[0] if x.endswith("이음") else link(x))
+    names = []
+    w = viewer.Viewer(Brain(p), d / "view2", lambda: names)
+    for to[:] in ([r"\\My-Files\공유"], [r"\\?\UNC\My-Files\공유"]):
+        names[:] = []
+        assert w.open("claude:a", p)[0] == 404
+        assert viewer._reach_ok(p, ["my-files"])
+
+
+def test_utf16_html_phone_copy(tmp_path):
+    for enc, bom in (("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")):
+        for html in ("<html><head><title>가</title></head><body>안녕하세요</body></html>", "안녕하세요"):
+            (tmp_path / "a.html").write_bytes(bom + html.encode(enc))
+            raw = viewer.page_copy(tmp_path / "a.html", tmp_path / "b.html", True).read_bytes()
+            t = raw.decode("utf-8")
+            assert "안녕하세요" in t and t.count("@page{size:96mm") == 1 and "\x00" not in t
+            assert viewer.page_copy(tmp_path / "a.html", tmp_path / "b.html", False).read_bytes() == bom + html.encode(enc)

@@ -2,6 +2,8 @@
 import glob
 import http.server
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -128,3 +130,60 @@ def test_endless_script_cleans_up(box, monkeypatch):
     monkeypatch.setattr(viewer, "EDGE_S", 6)
     assert box.draw("<script>for(;;);</script>") is None
     assert glob.glob(str(tmp / "hermes-edge-*")) == [] and list((box.d / "view").iterdir()) == []
+
+
+def test_utf16_page_phone_width(box):
+    f = box.doc / "16.html"
+    f.write_bytes(b"\xff\xfe" + "<!doctype html><html><head><meta charset=utf-16></head><body>안녕하세요</body></html>".encode("utf-16-le"))
+    import pypdfium2 as pdfium
+    viewer.print_html(viewer.page_copy(f, box.d / "c.html", True), box.d / "c.pdf", box.doc)
+    doc = pdfium.PdfDocument(str(box.d / "c.pdf"))
+    try:
+        assert "안녕하세요" in doc[0].get_textpage().get_text_range() and abs(doc.get_page_size(0)[0] - 272) < 2
+    finally:
+        doc.close()
+
+
+def test_link_inside_folder_not_followed(box):
+    """글 폴더 안 이음 (junction) 으로 딴 폴더 · 서버의 그림을 못 가져옴."""
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(box.doc / "이음"), str(box.out)], check=True, capture_output=True)
+    _, c, _ = box.draw('<img src="이음/b.png"><img src="빨강 1.png">')
+    assert c.get(BLUE, 0) == 0 and c.get(RED, 0) > 1000
+
+
+def edges(tag):
+    """명령줄에 tag 가 든 엣지 수."""
+    ps = "@(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | ? { $_.CommandLine -like '*%s*' }).Count" % tag
+    return int(subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=60).stdout.strip() or 0)
+
+
+def until(fn, s=15):
+    end = time.monotonic() + s
+    while time.monotonic() < end:
+        if fn():
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def test_edge_ends_with_the_brain(box):
+    """인쇄하는 사이 뇌가 꺼져도 (끝없는 스크립트) 엣지가 안 남음."""
+    tmp = box.d / "left-edge"
+    tmp.mkdir()
+    (tmp / "a.html").write_text("<script>for(;;);</script>")
+    code = ("import sys, tempfile\nfrom pathlib import Path\nfrom hermes import viewer\nd = Path(sys.argv[1])\ntempfile.tempdir = str(d)\n"
+            "viewer.EDGE_S = 60\nviewer.print_html(d / 'a.html', d / 'a.pdf', d)\n")
+    pr = subprocess.Popen([getattr(sys, "_base_executable", None) or sys.executable, "-c", code, str(tmp)], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    # 진짜 파이썬으로 (venv 의 python.exe 는 저를 끄면 자식까지 같이 꺼 줘서 시험이 안 됨)
+    tag = tmp.parent.name + "\\" + tmp.name
+    try:
+        assert until(lambda: edges(tag) > 3, 30)
+        time.sleep(4)                                    # 쪽을 받아 스크립트가 돌 때까지 (그 전에 끄면 못 받은 채 저절로 끝남)
+        assert edges(tag) > 3
+        pr.kill()
+        pr.wait(10)
+        assert until(lambda: edges(tag) == 0)
+    finally:
+        pr.kill()
+        ps = "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | ? { $_.CommandLine -like '*%s*' } | %% { Stop-Process -Force -Id $_.ProcessId }" % tag
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=60)

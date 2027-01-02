@@ -7,7 +7,8 @@
 k1 설정 값 좌우 · k2 키 이름 · k3 화면 키 오래 · k4 한글 숫자 · k5 긴 이름 두 줄 · k6 말하는 중 화면 키 · k7 받은 말에 L1 · k8 끊긴 때 사진 L1 ·
 k9 「새 녹음」 먼저 · k10 카메라 3 분 · k11 물음이 열린 세션 · k15 게임 켜는 중 · k16 뷰어 2 배 · k17 알림 끔 ·
 n1 잠금 화면 (아이폰식 · 두 줄 카드) · n2 충전 중 화면 (모든 세션) · n3 화면 어둡게 · n4 답한 뒤 다음 물음으로 ·
-n5 화면 모드 · n6 보내기 · 저장 실패 = 짧게 두 번 · n7 오류로 멈춘 세션 (불빛 · 잠금 카드) · n8 끝 불빛 = 그 뒤 세션들.
+n5 화면 모드 · n6 보내기 · 저장 실패 = 짧게 두 번 · n7 오류로 멈춘 세션 (불빛 · 잠금 카드) · n8 끝 불빛 = 그 뒤 세션들 ·
+n9 멈춤 불빛 = 10 분 뒤 저절로 꺼짐 (카드는 남음) · n10 화면을 한 번도 안 누름 = 진동 안 부름.
 """
 import copy
 import json
@@ -812,7 +813,58 @@ def n8(pg, fx, run, shot):
     run.need(ev("TABS.filter(t => t.sid).slice(0, 4).every(t => find(t.sid).state === 'question')") and ev(LEDS) == [1, 1, 1], "물음은 앞으로 옴 = 셋 다 %r" % ev(LEDS))
 
 
-ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17, n1, n2, n3, n4, n5, n6, n7, n8)}
+def n9(pg, fx, run, shot):
+    """멈춤 불빛 = 기기가 안 때부터 10 분. 잠금 · 충전 중 화면의 카드는 그대로 · 다시 일하다 또 멈추면 새로 10 분 · 끝 불빛도."""
+    ev = pg.evaluate
+    why = "클로드 로그인이 풀렸어요"
+    skip = "(m) => { const t = window.__now || (window.__now = Date.now); window.__add = (window.__add || 0) + m * 60000; Date.now = () => t.call(Date) + window.__add; leds() }"
+    card = "lockCards(%s).filter(c => c[0] === '멈춤').map(c => c[1].id)"
+    work = lambda n: ("c:%d" % n, "세션 %d" % n, "working", {"since": 60})                            # noqa: E731
+    for name, rows, on in (("앞 불빛", [("c:9", "도면", "stalled", {"note": why}), work(2)], [1, 0, 0]),
+                           ("끝 불빛", [work(1), work(2), work(3), work(4), ("c:9", "도면", "stalled", {"note": why})], [0, 0, 1])):
+        crowd(pg, fx, run, rows)
+        s = next(x for x in fx["GET /api/state"]["sessions"] if x["id"] == "c:9")
+
+        def to(tag, **kw):
+            s.update(kw)
+            w.bump(fx, tag)
+            run.wait("data.v === %s" % json.dumps(fx["GET /api/state"]["v"]), tag, 9000)
+        run.need(ev(LEDS) == on, "%s: 멈춤 = 켜짐 %r" % (name, ev(LEDS)))
+        ev("seen.add(qkey(find('c:9'))); draw()")
+        ev(skip, 9.5)
+        to("n9a", title="도면 2")                            # 그 사이 새 상태가 와도 시각은 그대로
+        run.need(ev(LEDS) == on, "%s: 열어 봄 · 9 분 30 초 = 그대로 켜짐" % name)
+        ev("seen.clear()")
+        ev(skip, 0.5)
+        run.need(ev(LEDS) == [0, 0, 0], "%s: 10 분 = 꺼짐 %r" % (name, ev(LEDS)))
+        run.need(ev(card % "") == ["c:9"] and ev(card % "true") == ["c:9"], "%s: 카드는 그대로 (잠금 %r · 충전 %r)" % (name, ev(card % ""), ev(card % "true")))
+        to("n9b", state="working", note="", since=5)
+        to("n9c", state="stalled", note=why, since=None)
+        run.need(ev(LEDS) == on, "%s: 또 멈춤 = 새로 켜짐" % name)
+        ev(skip, 9.5)
+        run.need(ev(LEDS) == on, "%s: 새로 10 분" % name)
+        ev(skip, 1)
+        run.need(ev(LEDS) == [0, 0, 0], "%s: 또 10 분 = 꺼짐" % name)
+    crowd(pg, fx, run, [("c:1", "견적", "question", {"req": ask("q:1", "물음")}), work(2)])
+    ev(skip, 30)
+    run.need(ev(LEDS) == [1, 0, 0], "물음 불빛 = 안 꺼짐")
+
+
+def n10(pg, fx, run, shot):
+    """못 보낸 말이 남은 채 새로 엶 → 저절로 다시 보냄. 아직 화면을 안 눌렀으면 진동을 안 부름 (브라우저가 막고 오류를 남김), 누른 뒤엔 부름."""
+    ev = pg.evaluate
+    pg.add_init_script("""Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({ hasBeenActive: !!window.__tap, isActive: false }) });
+      Object.defineProperty(navigator, 'vibrate', { configurable: true, writable: true, value: v => { (window.__vib = window.__vib || []).push(v); return true } })""")
+    crowd(pg, fx, run, FIVE)
+    ev("localStorage.setItem('hermesOutq', JSON.stringify([{ cid: 'n10cid', path: '/api/tell', sid: 'c:1', label: '가', body: { sid: 'c:1', text: '가', cid: 'n10cid' } }]))")
+    pg.goto(run.base + "/device")
+    run.wait("HAPLOG.length && !OUTQ.list.length", "쌓인 말을 보냄", 9000)
+    run.need(ev("!window.__vib"), "안 눌렀음 = 진동 안 부름 %r" % ev("window.__vib || 0"))
+    ev("window.__tap = true; hap('tick')")
+    run.need(ev("(window.__vib || []).length") == 1, "누른 뒤 = 진동")
+
+
+ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10)}
 
 
 def main(argv=None):

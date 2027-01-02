@@ -5,18 +5,22 @@
   GET /api/view/page?id=<보기 id>&n=<1부터>&w=<360|720|1080> → image/jpeg
 경로는 그 세션의 최근 AI 글 (/api/session) 에 글자 그대로 나온 것 · AI 가 보낸 파일만 엶 (기기가 아무 파일이나 못 열게. 사용자 말은 안 봄).
   드라이브 절대 경로만. 서버 공유 (\\\\서버\\…) 는 설정 config.json 의 view_servers 에 적은 서버만 (없으면 안 엶).
+  드라이브 글자로 이어 둔 서버 폴더 · 서버로 가는 링크도 같음 (1.6.27, _reach_ok).
 HTML = 엣지 headless 로 PDF 인쇄 → PDF 와 같게. 늘 사본을 인쇄하고, 인터넷 · 이 PC 안 주소 · 딴 폴더에는 못 닿음 (OnlyThisPage).
   그린 결과는 자료 폴더 view/ 에 (최근 KEEP 개 · MAX_CACHE 까지). 원본은 읽기만.
 1.4.18+: &fit=phone 이면 HTML 을 폰 폭 종이 (96 × 160 mm) 로 인쇄 → 글이 좁은 폭에 맞춰 다시 흘러 폰 · 기기 화면에서 읽힘.
 """
+import ctypes
 import hashlib
 import http.server
 import json
 import logging
+import ntpath
 import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -52,10 +56,21 @@ EDGES = (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
          r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")
 
 
+def _in(path, t):
+    """글 t 에 path 가 끝까지 나오나. 뒤에 글자가 더 붙은 딴 이름 (a.htm ← a.html · a.pdf ← a.pdf.bak) 은 아님, 한글 조사는 됨."""
+    return re.search(re.escape(path) + r"(?![A-Za-z0-9_]|[.\-][A-Za-z0-9_])", t) is not None
+
+
 def _said(d, path):
     """AI 글 (items 의 t) 에 그 경로가 그대로 있나 · AI 가 보낸 파일 (files) 인가. 사용자 말 (me) 은 안 봄 = 기기가 제 말에 경로를 적어 보내도 못 엶."""
-    return any(path in (f.get("files") or ()) or any(path in str(it.get("t") or "") for it in f.get("items") or ())
+    return any(path in (f.get("files") or ()) or any(_in(path, str(it.get("t") or "")) for it in f.get("items") or ())
                for f in (d or {}).get("feed") or ())
+
+
+def _names(servers):
+    """설정 view_servers → 서버 이름들 (소문자). 글자 하나로 적었으면 서버 하나, 그 밖의 모양 = 없음."""
+    servers = [servers] if isinstance(servers, str) else servers if isinstance(servers, (list, tuple)) else ()
+    return {x.strip().lower() for x in servers if isinstance(x, str) and x.strip(" .?")}
 
 
 def _path_ok(path, servers=()):
@@ -63,7 +78,65 @@ def _path_ok(path, servers=()):
     q = path.replace("/", "\\")
     if re.match(r"[A-Za-z]:\\", q):
         return True
-    return q.startswith("\\\\") and q[2:].split("\\")[0].lower() in {x.lower() for x in servers if isinstance(x, str) and x.strip(" .?")}
+    return q.startswith("\\\\") and q[2:].split("\\")[0].lower() in _names(servers)
+
+
+def _device(drive):
+    """「Z:」 가 가리키는 것 (윈도우 장치 이름, 접속 안 함). 모르면 ""."""
+    buf = ctypes.create_unicode_buffer(4096)
+    return buf.value if ctypes.windll.kernel32.QueryDosDeviceW(drive, buf, 4096) else ""
+
+
+def _remote(drive):
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == 4             # DRIVE_REMOTE
+
+
+def _link(p):
+    """p 가 링크 (심볼릭 · 이음) 면 가리키는 곳, 아니면 None. 따라가지 않음. 없는 파일 = OSError."""
+    st = os.lstat(p)
+    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1):
+        return os.readlink(p)
+    return None
+
+
+def _plain(p):
+    r"""\\?\C:\… · \\?\UNC\서버\… · \??\… → 보통 모양."""
+    m = re.match(r"(?:\\\\\?\\|\\\?\?\\)(UNC\\)?", p, re.I)
+    return p if not m else ("\\\\" if m[1] else "") + p[m.end():]
+
+
+def _reach_ok(path, servers=()):
+    """드라이브 글자 (net use · subst) 와 링크를 한 칸씩 풀어 봐도 이 PC 안이거나 적어 둔 서버인가. 모르는 서버에는 손대지 않음."""
+    q = path.replace("/", "\\")
+    if os.name != "nt":
+        return _path_ok(q, servers)
+    for _ in range(40):                                  # 서로 가리키는 링크 = 끝없이 안 돎
+        q = ntpath.normpath(q)
+        if not _path_ok(q, servers):
+            return False
+        if q.startswith("\\\\"):
+            return True                                  # 적어 둔 서버 = 그 안은 서버를 믿음
+        drive, rest = q[:2].upper(), q[3:]
+        dev = _device(drive)
+        m = re.search(r"\\;[A-Z]:[^\\]*\\(.+)", dev, re.I)   # \Device\…\;Z:<세션>\서버\공유 = 네트워크 드라이브
+        if m or dev.startswith("\\??\\"):                # 뒤엣것 = subst
+            q = ("\\\\" + m[1] if m else _plain(dev)).rstrip("\\") + "\\" + rest
+            continue
+        if _remote(drive):
+            return False
+        at, parts = drive + "\\", [x for x in rest.split("\\") if x]
+        for i, x in enumerate(parts):
+            at = ntpath.join(at, x)
+            try:
+                to = _link(at)
+            except (OSError, ValueError):
+                return False
+            if to and not re.match(r"\\\\\?\\Volume\{", to, re.I):   # 폴더에 붙인 이 PC 의 디스크 = 링크 아님
+                q = ntpath.join(ntpath.dirname(at), _plain(to), *parts[i + 1:])
+                break
+        else:
+            return True
+    return False
 
 
 def edge():
@@ -71,9 +144,11 @@ def edge():
 
 
 def page_copy(p, out, narrow):
-    """인쇄할 사본 (원본은 안 건드림). narrow = 폰 폭 @page 를 끼움 (글자 인코딩은 원본 그대로)."""
+    """인쇄할 사본 (원본은 안 건드림). narrow = 폰 폭 @page 를 끼움 (글자 인코딩은 원본 그대로, UTF-16 만 UTF-8 로)."""
     raw, out = Path(p).read_bytes(), Path(out)
     if narrow:
+        if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):        # UTF-16 (메모장 「유니코드」) 에는 그대로 못 끼움 → UTF-8 로 (BOM 이 글 속 meta 보다 앞섬)
+            raw = b"\xef\xbb\xbf" + raw.decode("utf-16", "replace").encode("utf-8", "replace")
         m = HEAD_RE.search(raw) or HTML_RE.search(raw)
         raw = raw[:m.end()] + NARROW_HEAD + raw[m.end():] if m else NARROW_HEAD + raw
     out.write_bytes(raw)
@@ -98,6 +173,8 @@ class OnlyThisPage(http.server.BaseHTTPRequestHandler):
                     pass
             else:
                 f, ct = self.server.folder.joinpath(*rel), TYPES.get(os.path.splitext(rel[-1])[1].lower())
+                if any(_link(self.server.folder.joinpath(*rel[:i + 1])) for i in range(len(rel))):   # 링크 = 딴 폴더 · 서버로 나감
+                    return self.send_error(403)
                 if not ct or not f.is_file() or f.stat().st_size > MAX_B:
                     return self.send_error(404)
                 b = f.read_bytes()
@@ -112,6 +189,25 @@ class OnlyThisPage(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+
+def _leash(pr):
+    """이 프로세스와 그 자식을 줄 하나 (윈도우 Job) 로 묶음 → 줄을 놓으면 (뇌가 꺼져도) 모두 끝남. 못 묶으면 None."""
+    if os.name != "nt" or not getattr(pr, "_handle", None):
+        return None
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = ctypes.c_void_p
+    job = k.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    info = (ctypes.c_uint64 * 18)()                      # JOBOBJECT_EXTENDED_LIMIT_INFORMATION (64 비트 = 144 바이트)
+    info[2] = 0x2000                                     # LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not (k.SetInformationJobObject(ctypes.c_void_p(job), 9, info, ctypes.sizeof(info))
+            and k.AssignProcessToJobObject(ctypes.c_void_p(job), ctypes.c_void_p(int(pr._handle)))):
+        log.warning("엣지를 못 묶었어요 (%d)", ctypes.get_last_error())
+        k.CloseHandle(ctypes.c_void_p(job))
+        return None
+    return lambda: k.CloseHandle(ctypes.c_void_p(job))
 
 
 class OneDoor(http.server.ThreadingHTTPServer):
@@ -153,9 +249,11 @@ def print_html(src, out, folder):
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",      # WebRTC 가 프록시를 비켜 UDP 로 나가지 않게. 엣지 159 는 이 인자를 안 들음 (01/02 재 봄)
             "--user-data-dir=" + prof, "--no-pdf-header-footer", "--virtual-time-budget=5000",
             "--print-to-pdf=" + str(out), "http://%s/page" % sv.host]
+    let_go = None
     try:
         pr = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        let_go = _leash(pr)
         try:
             pr.wait(EDGE_S)
         except subprocess.TimeoutExpired:                # 이 엣지와 그 자식만 끔
@@ -171,6 +269,8 @@ def print_html(src, out, folder):
     finally:
         sv.shutdown()
         sv.server_close()
+        if let_go:
+            let_go()
         _drop(prof)
     if not out.is_file() or not out.stat().st_size:
         raise RuntimeError("HTML 을 PDF 로 못 바꿨어요")
@@ -192,10 +292,13 @@ class Viewer:
         kind = KINDS.get(os.path.splitext(path)[1].lower())
         if not kind:
             return 415, {"error": "PDF · HTML · 그림만 열어요"}
-        if not _path_ok(path, self.servers() or ()):
+        servers = self.servers() or ()
+        if not _path_ok(path, servers):
             return 404, {"error": "열 수 없는 경로예요"}
         if not sid or not any(_said(self.brain.session(sid, n), path) for n in (1, 30)):   # 대개 마지막 차례 → 없으면 30 차례까지
             return 404, {"error": "이 세션 답에 나온 파일이 아니에요"}
+        if not _reach_ok(path, servers):
+            return 404, {"error": "파일이 없거나 열 수 없는 경로예요"}
         p = Path(path.replace("/", os.sep))
         try:
             st = p.stat()

@@ -139,3 +139,36 @@ def test_key_kept(tmp_path):
     p, _, _ = _push(tmp_path)
     k = p.public()
     assert len(wp.unb64u(k)) == 65 and wp.Push(FakeBrain(), tmp_path).public() == k
+
+
+def _stalled(**kw):
+    return dict({"id": "claude:b", "title": "새 일", "state": "stalled", "note": "한도를 다 썼어요", "age": 3}, **kw)
+
+
+def _second_look(tmp_path, rows):
+    p, sent, t = _push(tmp_path)
+    p.add(_sub())
+    p.brain.rows = rows
+    assert p.tick() == 0
+    return p, sent, t
+
+
+def test_new_session_that_stalls_before_first_seen(tmp_path):
+    # 만들자마자 한도로 멈춘 세션 = 「일하는 중」 을 한 번도 못 봄 → 그래도 알림. 오래전에 멈춘 것이 목록에 새로 들어온 것은 안 보냄
+    a = {"id": "claude:a", "state": "working", "age": 1}
+    p, sent, t = _second_look(tmp_path, [a])
+    p.brain.rows = [_stalled(), a]
+    assert p.tick() == 1 and len(sent) == 1
+    assert p.tick() == 0
+    p.brain.rows = [_stalled(id="claude:old", age=7200), _stalled(id="claude:noage", age=None), _stalled(id="claude:me", note="멈춤"), _stalled(), a]
+    assert p.tick() == 0 and len(sent) == 1
+
+
+def test_error_after_my_stop(tmp_path):
+    # 내가 멈춘 세션에 다시 시켰는데 바로 오류 (사이의 「일하는 중」 을 못 봄) = 알림
+    p, sent, t = _second_look(tmp_path, [_stalled(note="멈춤")])
+    assert p.tick() == 0
+    p.brain.rows = [_stalled()]
+    assert p.tick() == 1 and len(sent) == 1
+    p.brain.rows = [_stalled(note="멈춤")]
+    assert p.tick() == 0 and len(sent) == 1

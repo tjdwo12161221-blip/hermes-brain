@@ -46,6 +46,7 @@ EVERY = 5                                               # 상태 보는 간격 (
 REPEAT_S = 600                                          # 같은 세션의 멈춤은 10 분 안에 다시 안 보냄
 LATE_GAP_S, LATE_S = 30, 3600                           # 못 간 알림 (인터넷 끊김 · 푸시 서버 사정) 다시 보내는 간격 · 이만큼 지나면 그만
 TITLE_N, BODY_N = 40, 110
+NEW_S = 60                                              # 처음 보는 세션이 이미 멈춰 있을 때, 멈춘 지 이 안이면 알림 (더 오래된 것 = 옛 멈춤)
 NOTE_MAX = 50                                           # 폰 앱이 가져갈 알림을 들고 있는 수
 APP_S = 7 * 86400                                       # 앱이 이만큼 안 오면 듣는 앱이 없는 것으로 봄 (글은 TTL 지난 것을 안 줌)
 APP_SAVE_S = 300                                        # 앱이 온 때를 파일에 적는 간격 (뇌를 다시 켜도 앱이 붙기 전 알림을 모으게)
@@ -348,11 +349,12 @@ class Push:
             sid = r.get("id")
             if not isinstance(sid, str):
                 continue
-            st = cur[sid] = r.get("state")
+            st = cur[sid] = STOPPED if r.get("note") == STOPPED else r.get("state")   # 사람이 「멈추기」 를 누름 = 알릴 것 없음 · 그 뒤 오류는 새 멈춤
             was = (self._prev or {}).get(sid)
-            if (self._prev is None or (was is None and not sid.endswith(":_")) or was == st or st != "stalled"
-                    or r.get("note") == STOPPED):    # 사람이 「멈추기」 를 누름 = 알릴 것 없음
+            if self._prev is None or was == st or st != "stalled":
                 continue
+            if was is None and not sid.endswith(":_") and not (isinstance(r.get("age"), (int, float)) and r["age"] <= NEW_S):
+                continue                                 # 1.6.27 처음 보는 세션 = 방금 멈춘 것만 (만들자마자 한도에 걸리면 「일하는 중」 을 못 봄)
             if now - self._sent.get(sid, -1e9) < REPEAT_S:
                 continue
             self._sent[sid] = now
