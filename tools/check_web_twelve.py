@@ -62,7 +62,7 @@ def t1(pg, fx, run, shot):
     run.need(ev("unseen(find(%s))" % json.dumps(A)), "손을 안 댄 동안 = 아직 안 본 것")
     ev("autoOff = Date.now() + 200")
     run.wait("sleeping", "시간이 되면 다시 꺼짐", 3000)
-    run.need(len(ev("hvLockNews()")) >= 1 and ev("hvUnseen(%s)" % json.dumps(A)) == 1, "잠금 화면 「새 답」 줄에 남음")
+    run.need(["새 답"] == ev("lockCards().filter(c => c[1].id === %s).map(c => c[0])" % json.dumps(A)) and ev("hvUnseen(%s)" % json.dumps(A)) == 1, "잠금 화면 「새 답」 카드에 남음")
     shot("1_lock_news")
     # 또 켜졌을 때: 아무 키나 누르면 안 끔 · 그때부터 본 것
     state(pg, fx, run, A, state="working")

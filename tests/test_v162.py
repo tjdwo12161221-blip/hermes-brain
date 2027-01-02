@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from hermes import stt, webpush
+from hermes import stt
 from hermes.agents import claude_code as cc
 from tests.test_claude_code import FakeRun, make, pc_log, proj, talk
 from tests.test_stt import Fake, cfg, keyed, ok, pcm  # noqa: F401
@@ -93,16 +93,3 @@ def test_auto_limit_keeps_what_you_were_reading(tmp_path, monkeypatch):
         pc_log(tmp_path, talk(d), sid=ID % i, age=100 + i)
     got = [r["id"] for r in a.sessions()]
     assert len(got) == 8 and ID % 5 not in got
-
-
-def test_auto_done_is_quiet_question_rings(tmp_path):
-    class Brain:
-        rows = []
-
-        def state(self):
-            return {"sessions": self.rows}
-    p = webpush.Push(Brain(), tmp_path)
-    w = [{"id": "c:1", "state": "working", "auto": True}, {"id": "c:2", "state": "working"}]
-    assert p.events(w) == []
-    assert [r["id"] for r in p.events([dict(r, state="done") for r in w])] == ["c:2"]
-    assert [r["id"] for r in p.events([dict(w[0], state="question", req={"id": "q"})])] == ["c:1"]

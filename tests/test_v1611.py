@@ -8,8 +8,7 @@ from hermes import webpush as wp
 from tests.test_webapp import app  # noqa: F401  (시험 틀)
 from tests.test_webpush import FakeBrain, _push, _sub
 
-ASK = {"id": "claude:a", "title": "주문", "state": "question",
-       "req": {"id": "claude:a:q-1", "kind": "ask", "questions": [{"q": "어느 쪽으로 할까요?"}]}}
+STOP = {"id": "claude:a", "title": "주문", "state": "stalled", "note": "한도를 다 썼어요"}
 WORK = {"id": "claude:a", "title": "주문", "state": "working"}
 
 
@@ -19,11 +18,11 @@ def test_app_gets_same_notes_without_push(tmp_path):
     assert d["items"] == [] and d["next"] == 0 and d["run"]
     p.brain.rows = [WORK]
     assert p.tick() == 0                                 # 처음 한 번은 보기만
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     assert p.tick() == 1 and not sent                    # 웹 푸시 구독이 없어도 됨
     d2 = p.notes(d["run"], d["next"])
     assert d2["next"] == 1 and d2["run"] == d["run"]
-    assert d2["items"] == [{"n": 1, "at": 1000, "t": "주문", "b": "질문 · 어느 쪽으로 할까요?", "sid": "claude:a", "u": "/device?sid=claude%3Aa"}]
+    assert d2["items"] == [{"n": 1, "at": 1000, "t": "주문", "b": "멈춤 · 한도를 다 썼어요", "sid": "claude:a", "u": "/device?sid=claude%3Aa"}]
     assert p.notes(d["run"], 0)["items"] == d2["items"]  # 답을 못 받았으면 같은 자리로 다시
     assert p.notes(d["run"], 1)["items"] == []
 
@@ -32,7 +31,7 @@ def test_nobody_listening_keeps_nothing(tmp_path):
     p, sent, t = _push(tmp_path)
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     assert p.tick() == 0 and not p._notes                # 듣는 앱도 구독도 없음 = 안 봄
     p.notes()
     t.now += wp.APP_S + 1                                # 앱이 오래 안 옴 → 다시 안 모음
@@ -41,13 +40,12 @@ def test_nobody_listening_keeps_nothing(tmp_path):
     assert p.tick() == 0 and not p._notes
 
 
-def test_bell_and_stopped_recording_reach_app(tmp_path):
+def test_stopped_recording_reaches_app(tmp_path):
     p, sent, t = _push(tmp_path)
     p.notes()
-    p.ring({"id": "claude:a", "title": "주문", "state": "done", "note": "됨"})
     p.brain.devapps = type("A", (), {"stalled": lambda self: {"m1": 5}})()
     p.stall([])
-    assert [x["sid"] for x in p.notes(p.run, 0)["items"]] == ["claude:a", "meet"]
+    assert [x["sid"] for x in p.notes(p.run, 0)["items"]] == ["meet"]
 
 
 def test_alert_setting_off(tmp_path):
@@ -55,7 +53,7 @@ def test_alert_setting_off(tmp_path):
     p.notes()
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.set, p.brain.rows = {"alerts": "off"}, [ASK]
+    p.brain.set, p.brain.rows = {"alerts": "off"}, [STOP]
     assert p.tick() == 0 and p.notes(p.run, 0)["items"] == []
 
 
@@ -65,7 +63,7 @@ def test_push_and_app_together(tmp_path):
     p.notes()
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     assert p.tick() == 1 and len(sent) == 1 and len(p.notes(p.run, 0)["items"]) == 1
 
 
@@ -130,17 +128,17 @@ def test_test_note_counts_only_live_app(tmp_path):
 
 
 def test_restart_before_app_comes_back(tmp_path):
-    """뇌를 다시 켜고 앱이 붙기 전에 끝난 것도 앱이 받음."""
+    """뇌를 다시 켜고 앱이 붙기 전에 멈춘 것도 앱이 받음."""
     p, sent, t = _push(tmp_path)
     old = p.notes()
     q, _, t2 = _push(tmp_path)                           # 같은 자료 폴더로 새로 켬
     t2.now = t.now + 60
     q.brain.rows = [WORK]
     q.tick()
-    q.brain.rows = [dict(WORK, state="done", note="됨")]
+    q.brain.rows = [STOP]
     assert q.tick() == 1
     d = q.notes(old["run"], old["next"])
-    assert d["run"] != old["run"] and [x["b"] for x in d["items"]] == ["끝 · 됨"]
+    assert d["run"] != old["run"] and [x["b"] for x in d["items"]] == ["멈춤 · 한도를 다 썼어요"]
 
 
 def test_app_back_after_hours_gets_recent_only(tmp_path):
@@ -162,7 +160,7 @@ def test_slow_push_server_does_not_delay_app(tmp_path):
     p.tick()
     seen = []
     p.post = lambda *a: seen.append(len(p._notes)) or 201
-    p.brain.rows = [ASK, dict(WORK, id="claude:b", state="done", note="됨")]
+    p.brain.rows = [STOP, dict(STOP, id="claude:b")]
     assert p.tick() == 2 and seen == [2, 2]              # 앱 몫을 먼저 다 넣고 푸시 서버로
 
 
@@ -174,7 +172,7 @@ def test_same_words_as_push(tmp_path, monkeypatch):
     monkeypatch.setattr(p, "send", lambda s, obj: pushed.append(obj) or 201)
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     p.tick()
     app_obj = p.notes(p.run, 0)["items"][0]
     assert pushed == [{k: app_obj[k] for k in ("t", "b", "sid")}]

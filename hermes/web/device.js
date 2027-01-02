@@ -45,6 +45,7 @@ const SETTINGS = [
   { key: "haptic", label: "진동", opts: [[0, "끔"], [1, "약하게"], [2, "보통"], [3, "세게"]], def: 2 },
   { key: "hapWheel", label: "방향 누름 톡", opts: [[true, "켬"], [false, "끔"]], def: true },
   { key: "hapCh", label: "채널 진동", opts: [[true, "켬"], [false, "끔"]], def: true },          // 1.5 세션마다 다른 진동 (ch 1~4)
+  { key: "dimMin", label: "화면 어둡게", opts: [[10, "10분 뒤"], [30, "30분 뒤"], [0, "안 함"]], def: 10 },
   { key: "board", label: "충전 중 상태판", opts: [[true, "켬"], [false, "끔"]], def: true },
   { key: "_help", label: "조작 안내", action: () => { stack.push({ v: "help" }); draw() } },
 ];
@@ -344,6 +345,10 @@ const MUSE = (() => {
       return { me: plain(t.me), a, raw, sum, mid: mid.length ? plain(mid[mid.length - 1].t) : "", fl: Array.isArray(t.files) ? t.files : [] };   // fl = 1.4.20 앱이 보낸 파일
     });
   }
+  function line(raw) {                                            // 답 한 줄 (잠금 화면 카드): 「▸ 요약:」 줄 (맨 끝 것) → 없으면 첫 글줄
+    const a = plain(raw).replace(/^[ \t]*▸\s*다음\s*[:：][^\n]*\n?/gm, "").replace(DOC_RX, p => p.split(/[\\/]/).pop()), sm = [...a.matchAll(SUM_RE)].pop();
+    return sm ? sm[1].trim() : (a.split("\n").find(x => x.trim()) || "").trim();
+  }
   function files(s) {
     const L = turns(s), e = L[L.length - 1], F = e && (e.raw || e.fl.length) ? docFiles([e.raw].concat(e.fl).join("\n")) : [], k = (s ? s.id : "") + "|" + F.map(f => f.path).join("|");
     if (M.fkey !== k) { M.fkey = k; M.fsel = -1 }
@@ -580,7 +585,7 @@ const MUSE = (() => {
     const i = Math.max(0, Math.min(O.list.length - 1, M.osel)), it = O.list[i];
     return sends(s, it) ? { s, it, i, red: !!O.danger && it.act !== "deny" } : null;
   }
-  return { here, view, roll, click, hold, talk: () => false, turns, opts, files, pick, unsent, sentOk, sentTrack, sent, stateText, sends, target };
+  return { here, view, roll, click, hold, talk: () => false, turns, opts, files, pick, isSent, line, unsent, sentOk, sentTrack, sent, stateText, sends, target };
 })();
 const BODY = { w: 70.22, h: 78.18 };
 const WIN = { x: 4.50, y: 3.80, w: 38.22, h: 66.78 };
@@ -621,7 +626,7 @@ function sqSent(o, code, ok) {
 function sqFlush() { const ks = Object.keys(SQ).filter(k => SQ[k].wait && !SQ[k].n); if (ks.length) sqSend(ks) }
 async function loadSettings() {
   if (DEMO) return;
-  try { const r = await fetch("/api/settings", { cache: "no-store" }); if (r.ok) { const d = await r.json(); if (d && Object.keys(d).length) { Object.assign(PCS, d); for (const k of Object.keys(d)) if (!(SQ[k] && (SQ[k].n || SQ[k].wait)) && SETC.edit !== k) S[k] = d[k]; Object.assign(S, { theme: "light", dimMin: 0 }); saveLocal(); layout(); draw() } } } catch (e) {}
+  try { const r = await fetch("/api/settings", { cache: "no-store" }); if (r.ok) { const d = await r.json(); if (d && Object.keys(d).length) { Object.assign(PCS, d); for (const k of Object.keys(d)) if (!(SQ[k] && (SQ[k].n || SQ[k].wait)) && SETC.edit !== k) S[k] = d[k]; S.theme = "light"; saveLocal(); layout(); draw() } } } catch (e) {}
 }
 function setSetting(k, v) {
   S[k] = v; saveLocal(); layout(); draw();
@@ -726,7 +731,7 @@ function layout() {
   skin(k);
 }
 const ST = { question: "질문 대기", stalled: "멈춤", working: "작업 중", done: "다 됨" };
-let data = null, prev = null, lastInput = Date.now(), lastChange = Date.now();
+let data = null, prev = null, lastInput = Date.now();
 let stack = [{ v: "home", sel: 0 }];
 let banner = null, bannerT = null, toastT = null, toastK = 0, sleeping = false, sleepAt = 0, autoOff = 0, offN = 0;   // offN = 화면이 꺼진 횟수 (누른 채 꺼진 키를 가려냄)
 const LOCK_DIM_MS = 60000;                                           // 잠금 화면 60 초 뒤 = 화면 꺼짐 (.lock.dim, 01/02)
@@ -804,7 +809,7 @@ function whatBox(box, what) {                       // 허락 물음의 바뀔 �
   what.slice(1).forEach(x => { x = String(x); w.appendChild(el("div", "wl" + (x[0] === "−" ? " rm" : x[0] === "+" ? " add" : ""), x)) });
   box.appendChild(w);
 }
-async function bellSet(s) {                          // 끝나면 알림 켜고 끄기 → 뇌가 끝날 때 기기 진동 + 폰 알림
+async function bellSet(s) {                          // 끝나면 알림 켜고 끄기 → 뇌가 끝날 때 기기 진동
   const on = !s.bell; s.bell = on; tick(); toast(on ? "끝나면 알려 줄게요" : "끝나면 알림 끔"); draw();
   if (DEMO) return;
   try { const r = await fetch("/api/bell", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: s.id, on }) }); const j = await r.json(); if (!j.ok) throw j.error }
@@ -986,7 +991,7 @@ function line2(s) {
   if (s.state === "question") return s.note || "질문 있음"; if (s.state === "stalled") return s.note || "멈춤"; return s.note || "다 됨" }
 function draw() {
   const scr = $("scr"), c = cur();
-  scr.classList.toggle("light", S.theme !== "dark" && !(game && c.v === "game") && c.v !== "cam" && c.v !== "photo"); scr.dataset.v = c.v; delete scr.dataset.app;
+  scr.classList.toggle("light", S.theme !== "dark" && (boardOn() || (sleeping && !game) || (!(game && c.v === "game") && c.v !== "cam" && c.v !== "photo"))); scr.dataset.v = c.v; delete scr.dataset.app;
   if (game && c.v === "game") { gameDraw(scr); leds(); return }
   scr.textContent = "";
   if (camStream && !stack.some(x => x.v === "cam")) camStop();
@@ -1400,13 +1405,7 @@ function draw() {
   if (banner) { const b = el("div", "ban " + banner.state); b.appendChild(el("div", "k", ST[banner.state])); b.appendChild(el("div", "t", banner.title)); b.appendChild(el("div", "h", "가운데 = 열기 · Esc = 닫기")); scr.appendChild(b) }
   if (toastT && !pendingSend) scr.appendChild(toastEl());
   BOARD.shown = boardOn();
-  if (BOARD.shown) scr.appendChild(boardEl());
-  else if (sleeping) {
-    const lk = el("div", "lock" + (Date.now() - sleepAt >= LOCK_DIM_MS ? " dim" : ""));
-    lk.appendChild(el("div", "ldate", (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + "일월화수목금토"[d.getDay()] + "요일"));
-    lk.appendChild(el("div", "lclock", String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")));
-    const news = hvLockNews(); if (news.length) { const nb = el("div", "hvlock"); nb.appendChild(el("div", "ln", news.join(" · "))); nb.appendChild(el("div", "lc", "새 답 " + news.length)); lk.appendChild(nb) } if (devStat.battery != null) { const bt = el("div", "hvbat"), ic = el("i"); ic.appendChild(el("u")); ic.firstChild.style.width = Math.max(8, devStat.battery) + "%"; bt.appendChild(document.createTextNode(devStat.battery + "%")); bt.appendChild(ic); lk.appendChild(bt) } lk.appendChild(el("div", "lhint", "화면 키 = 열기")); lk.appendChild(el("div", "lhint sm", "화면 키 길게 = 답 기다리는 수만큼 진동")); lk.appendChild(el("div", "lbar")); scr.appendChild(lk);
-  }
+  if (BOARD.shown || sleeping) { const lk = lockEl(BOARD.shown); scr.appendChild(lk); lockFit(lk) }
   leds();
 }
 function recWhen(c) { const t = new Date(c.at), d = new Date(), same = t.toDateString() === d.toDateString(); return (same ? "" : (t.getMonth() + 1) + "/" + t.getDate() + " ") + String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0") }
@@ -1753,6 +1752,7 @@ function stopSession(s) { queueSend({ stop: true, sid: s.id, msg: "멈추기 · 
 function queueSend(p) {
   if (HD.panel) p.panel = true;
   if (pendingSend) flushSend();
+  nextAsk(p);
   const m = p.msg.length > 30 ? p.msg.slice(0, 29) + "…" : p.msg;
   if (p.home) stack = [stack[0]];
   else if (!p.stop && !p.allSeen && !p.stay) {
@@ -1765,9 +1765,25 @@ function queueSend(p) {
   send.t = setTimeout(flushSend, UNDO_MS); send.i = setInterval(draw, 250);
   tick(); draw();
 }
+// 01/02 물음에 답하면 확인 글 (「보냄」 1.5 초 · 되돌리기 띠 3 초) 이 사라질 때 다음 물음 세션으로. 갈 곳은 답한 순간의 탭 줄에서 오른쪽 (없으면 맨 왼쪽부터): 답하면 줄이 다시 섞임
+let NQ = null;
+function askOpen(sid) { const s = queue().find(x => x.id === sid); return !!s && !(s.req && MUSE.isSent(s.req)) }
+function askNext(sid) { const L = TABS.filter(t => t.sid).map(t => t.sid), i = L.indexOf(sid); return L.slice(i + 1).concat(L.slice(0, Math.max(0, i))).find(askOpen) || "" }
+function nextAsk(p) {
+  NQ = null; if (p.panel || p.stop || p.allSeen || (p.body && p.body.again) || !(p.r || p.tell) || !queue().some(x => x.id === p.sid)) return;
+  NQ = { p, from: p.sid, to: askNext(p.sid), at: Date.now() + (p.now ? 1500 : 0) };
+}
+function nqTick() {
+  const n = NQ; if (!n) return;
+  if (sleeping || BOARD.shown || game || !MUSE.here() || tabNow().sid !== n.from) { NQ = null; return }   // 그새 다른 곳으로 감 · 화면 꺼짐
+  if (pendingSend || Date.now() <= n.at || l1.down || HC.on || keyHeld()) return;   // 누르던 키의 뗌이 다음 물음에 안 먹게
+  NQ = null; const to = askOpen(n.to) ? n.to : askNext(n.from); if (to) hvSlide(1, 0, () => hvGo(to));
+}
+setInterval(nqTick, 100);
+function keyHeld() { return !!$("pad").dataset.dir || ["kEsc", "kVoice"].some(id => $(id).classList.contains("down")) }
 function flushSend() { const p = pendingSend; if (!p) return; pendingSend = null; clearTimeout(send.t); clearInterval(send.i); doSend(p) }
 function cancelSend() {
-  const p = pendingSend; pendingSend = null; clearTimeout(send.t); clearInterval(send.i); beep([392], 0.08, 0.12);
+  const p = pendingSend; pendingSend = null; NQ = null; clearTimeout(send.t); clearInterval(send.i); beep([392], 0.08, 0.12);
   if (p && (p.draft || p.dfix)) { stack = [stack[0]]; stack.push({ v: "draft", id: p.draft || p.dfix, sel: 0 }) }
   else if (p && p.rec) { stack = [stack[0]]; openRec(p.rec) }
   else if (p && p.sid && find(p.sid)) { stack = [stack[0]]; hvGo(p.sid) }
@@ -1807,7 +1823,7 @@ async function doSend(p) {
     if (p.hand && p.hand.done) p.hand.done();
     edge(); toast("못 보냄 · 다시 붙으면 보냄"); draw(); return;
   }
-  if (!ok) { edge(); if (p.hand && p.hand.fail) p.hand.fail(); MUSE.unsent(p); if ((p.tell || p.cut) && !p.rid) hdBack(p, err || "못 보냈어요"); toast(err || "못 보냈어요"); draw(); return }
+  if (!ok) { if (NQ && NQ.p === p) NQ = null; edge(); if (p.hand && p.hand.fail) p.hand.fail(); MUSE.unsent(p); if ((p.tell || p.cut) && !p.rid) hdBack(p, err || "못 보냈어요"); toast(err || "못 보냈어요"); draw(); return }
   obMark(p.sid, how, mid); MUSE.sentOk(p);
   if (p.hand && p.hand.done) p.hand.done();
   if (p.tell && !p.dfix && p.text && p.text.length <= 80) PHR.last = p.text;   // 자주 쓰는 말에 「방금 보낸 말 넣기」
@@ -2119,7 +2135,8 @@ function sleepNow() {
   sleeping = true; autoOff = 0; offN++; sleepAt = Date.now(); draw(); clearTimeout(sleepNow.t); sleepNow.t = setTimeout(draw, LOCK_DIM_MS + 50);
 }
 // 1.6.10 꺼진 화면 = 화면 키만. 키마다 누를 때 keyAt() 을 적어 두고 길게 · 반복 · 뗌은 keyLive() 일 때만 씀 → 꺼진 채 누른 키 (−1) · 누른 채 꺼진 키는 끝까지 버림
-function keyAt() { if (!sleeping) autoOff = 0; return sleeping ? -1 : offN }   // 켜진 화면의 키 = 손을 댐 (1.6.20)
+function undim() { document.body.classList.remove("dim") }              // 어두울 때 누른 키 = 그대로 먹고 밝아짐
+function keyAt() { if (!sleeping) { autoOff = 0; lastInput = Date.now(); undim() } return sleeping ? -1 : offN }   // 켜진 화면의 키 = 손을 댐 (1.6.20)
 function keyLive(at) { return !sleeping && at === offN }
 // 1.6.12 누른 순간의 자리 (깊이 · 화면 · 세션). 누르고 있는 사이 다른 화면 · 세션으로 바뀌면 가운데 누름은 버림 (옆 세션 멈추기 막음)
 function keySpot() { const c = cur(), T = tabNow(); return [stack.length, c.v, c.k || "", c.id || c.sid || "", c.v === "home" ? (T.sid || T.k) : ""].join("|") }
@@ -2217,7 +2234,7 @@ function side(d) {
 const l1 = { down: false };
 function l1Down() {
   if (game) { $("kL1").dataset.down = "1"; leds(); gameSpeed(); return }
-  if (l1.down || sleeping) return;
+  if (l1.down || sleeping) return; lastInput = Date.now(); undim();
   if (cur().v === "photo" && devLink() === "off") { input(); $("kL1").dataset.down = "1"; edge(); toast("지금은 사진 메모를 못 붙여요"); return }   // 01/02 끊긴 때
   l1.down = true; l1.t = Date.now(); $("kL1").dataset.down = "1"; leds();
   l1.held = heldVoice(cur()); if (!l1.held) hap("tick"); if (MUSE.talk(true)) return;
@@ -2849,7 +2866,7 @@ function meetWhy(m) {                                // 지금 소리가 안 담
 }
 function meetTick() {
   const m = meet; if (!m) return; const t = meetClock(), now = Date.now();
-  [$("meetT"), $("meetBig")].forEach(e => { if (e) e.textContent = (e.id === "meetT" ? "● " : "") + t });
+  [$("meetT"), $("meetBig"), $("meetLock")].forEach(e => { if (e) e.textContent = (e.id === "meetT" ? "● " : e.id === "meetLock" && !e.dataset.short ? "녹음 " : "") + t });
   const lv = $("meetLv"); if (lv) lv.style.width = Math.min(100, m.lv * 260) + "%";
   const ag = document.querySelector(".it.meet.on .ag"); if (ag) ag.textContent = t;
   if (now - m.last > 1000) m.lv = 0;
@@ -3087,15 +3104,14 @@ async function poll() {
       const before = new Map(prev.sessions.map(s => [s.id, s.state])), rank = { question: 3, stalled: 2, done: 1 };
       let pick = null; for (const s of d.sessions) { const w = before.get(s.id); if (w && w !== s.state && rank[s.state] && (!pick || rank[s.state] > rank[pick.state])) pick = s }
       const pr = new Set((prev.recs || []).filter(c => c.status === "ready").map(c => c.id)), newRec = (d.recs || []).some(c => c.status === "ready" && !pr.has(c.id));
-      data = d; prev = d; lastChange = Date.now();
+      data = d; prev = d;
       if (newRec && S.alerts !== "off" && !meet) { beep([523, 784], 0.1, 0.18); hap("double"); wakeScreen() }
       if (pick && pick.id !== rung && S.alerts !== "off" && !(S.alerts === "important" && pick.state === "done")) { alertFor(pick); return }
     }
-    if (!prev) lastChange = Date.now();
     prev = d; data = d; usageAlert(); remindTick(); saidTick(); if (OUTQ.list.length && !DEMO) outqFlush(); if (cur().v !== "voice") draw(); else leds(); hvTry();
     if (cur().v === "read" && (poll.n = (poll.n || 0) + 1) % 2 === 0) fetchFeed(cur().id);
   } catch (e) { linkOk(false); if (data && cur().v !== "voice") draw() }
-  document.body.classList.toggle("dim", S.dimMin > 0 && Date.now() - Math.max(lastInput, lastChange) > S.dimMin * 60 * 1000);
+  document.body.classList.toggle("dim", S.dimMin > 0 && !game && Date.now() - lastInput > S.dimMin * 60 * 1000);
 }
 // 1.6.20 꺼진 화면을 알림이 켬 = 15 초 뒤 다시 끔 (위 키로 끈 것과 같음 · 자리 그대로). 그 사이 아무 키나 누르면 안 끔 · 또 온 알림 = 그때부터 15 초 · 게임 중엔 안 끔
 const AUTO_OFF_MS = 15000;
@@ -3123,7 +3139,6 @@ $("cp").onclick = () => { $("cr").value = (parseFloat($("cr").value) + 0.01).toF
 $("co").onclick = () => { K = parseFloat($("cr").value); try { localStorage.setItem("pxPerMm", K) } catch (e) {} $("cal").style.display = "none"; layout(); draw() };
 $("cc").onclick = () => { $("cal").style.display = "none"; layout(); draw() };
 $("calopen").onclick = e => { e.preventDefault(); openCal() };
-S.dimMin = 0;
 addEventListener("pointerdown", () => { autoOff = 0; if (!audio) try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume() } catch (e) {} }, true);
 const hvIsMuse = i => TABS[i].k === "muse";
 function hvLayer0() {
@@ -3170,7 +3185,6 @@ function hvHead(scr, view) {
   if (p) hd.appendChild(el("div", "hvpill", p));
   scr.insertBefore(hd, view);
 }
-function hvLockNews() { return TABS.filter(t => t.k === "muse" && hvUnseen(t.sid)).map(t => t.n) }   // 잠금 화면 = 새 답 온 세션 이름들
 function hvScreen(off) {
   if (sleeping && !off) {
     if (HV.jump != null && !game && !heldVoice(cur()) && !isCut(cur())) { const i = TABS.findIndex(t => t.k === "muse" && t.sid === HV.jump), h = stack[0]; if (i >= 0) { h.tab = i; h.key = null; h.sel = 0; stack = [h] } }
@@ -3468,22 +3482,36 @@ function boardOn() {
   if (BOARD.manual) return true;
   return S.board !== false && !!devStat.charging && (sleeping || (stack.length === 1 && Date.now() - lastInput > BOARD_IDLE_MS));
 }
-function boardEl() {
-  const d = new Date(), b = el("div", "board"), L = all(), rank = { question: 0, stalled: 1, working: 2, done: 3 };
-  if (devStat.battery != null) b.appendChild(el("div", "bbat", (devStat.charging ? "⚡ " : "") + devStat.battery + "%"));
-  b.appendChild(el("div", "bclock", String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")));
-  b.appendChild(el("div", "bdate", (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + "일월화수목금토"[d.getDay()] + "요일"));
-  const cnt = el("div", "bcnt");
-  [["question", "물음", "q"], ["working", "작업", "w"], ["stalled", "멈춤", "s"], ["done", "끝남", "d"]].forEach(([st, lab, k]) => {
-    const x = el("div", "bc " + k); x.appendChild(el("b", null, String(L.filter(s => s.state === st).length))); x.appendChild(el("span", null, lab)); cnt.appendChild(x) });
-  b.appendChild(cnt);
-  const rows = el("div", "brows");
-  L.filter(s => s.state !== "done" || fresh(s)).sort((a, z) => (rank[a.state] ?? 4) - (rank[z.state] ?? 4)).slice(0, 5).forEach(s => {
-    const r = el("div", "brow " + (s.state || "")); r.appendChild(el("i")); r.appendChild(el("span", null, s.title || "세션")); rows.appendChild(r) });
-  if (!rows.firstChild) rows.appendChild(el("div", "brow none", "일하는 세션 없음"));
-  b.appendChild(rows);
-  b.appendChild(el("div", "bhint", sleeping ? "충전 중 상태판 · 화면 키 = 열기" : BOARD.manual ? "아무 키 = 닫기" : "충전 중 상태판 · 아무 키 = 닫기"));
-  return b;
+// 01/02 잠금 화면 (아이폰식): 상태 줄 · 날짜 · 시계 · 아래 두 줄 카드. 충전 중 화면 (all) = 같은 모양에 카드만 모든 세션
+function lockCards(all) {                            // 묶음 안 = 탭 줄 순서
+  const L = TABS.filter(t => t.sid).map(t => find(t.sid)).filter(Boolean), pick = (k, f) => L.filter(f).map(s => [k, s]);
+  const ask = pick("물음", s => s.state === "question" && (all ? !(s.req && MUSE.isSent(s.req)) : unseen(s))), ans = pick("새 답", s => s.state === "done" && unseen(s));
+  return ask.concat(ans, all ? pick("멈춤", s => s.state === "stalled").concat(pick("일하는 중", s => s.state === "working")) : []);
+}
+function lockText(s) {
+  const r = s.req, q = r && r.questions && r.questions[0] && r.questions[0].q, note = String(s.note || "").replace(/^\s*▸\s*요약\s*[:：]\s*/, "");
+  if (s.state === "question") return r && r.kind === "perm" ? "허락 요청: " + (r.desc || r.tool || "도구 쓰기") : q || note || "질문 있음";
+  if (s.state === "done") return MUSE.line(s.text) || note || "다 됨";
+  return line2(s);
+}
+function lockEl(all) {
+  const d = new Date(), lk = el("div", "lock" + (all ? " all" : Date.now() - sleepAt >= LOCK_DIM_MS ? " dim" : "")), st = el("div", "hvsb lks"), R = statIcons(), nb = R.querySelector(".nb"), W = lockCards(all);
+  if (nb) { if (nb.dataset.brain === "off") nb.lastChild.data = "PC 끊김"; st.appendChild(nb) }
+  if (meet) { const m = el("span", "lrec"); m.appendChild(el("i")); const t = el("span", null, "녹음 " + meetClock()); t.id = "meetLock"; m.appendChild(t); st.appendChild(m) }
+  st.appendChild(R); lk.appendChild(st);
+  lk.appendChild(el("div", "ldate", (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + "일월화수목금토"[d.getDay()] + "요일"));
+  const ck = el("div", "lclock"); ck.appendChild(el("span", null, String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"))); lk.appendChild(ck);
+  const box = el("div", "lcards"); box.appendChild(el("div", "lmore")); box.dataset.n = W.length; lk.appendChild(box);
+  W.slice(0, all ? 4 : 3).forEach(([k, s]) => {
+    const c = el("div", "lc"), t = el("div", "lt"); t.appendChild(el("em", k === "물음" ? "q" : null, k)); t.appendChild(el("b", null, s.title || "세션")); c.appendChild(t); c.appendChild(el("p", null, lockText(s))); box.appendChild(c) });
+  return lk;
+}
+function lockFit(lk) {                               // 글자 크게 · 가로: 시계 = 폭에 맞춤, 카드 = 시계에 안 닿는 만큼만 (나머지는 「외 N」)
+  const ck = lk.querySelector(".lclock"), box = lk.querySelector(".lcards"), more = box.firstChild, w = lk.offsetWidth - 16;
+  const cw = ck.firstChild.offsetWidth; if (cw > w) ck.style.fontSize = Math.floor(108 * w / cw) + "px";
+  const say = () => { const n = +box.dataset.n - (box.children.length - 1); more.textContent = n ? "외 " + n : ""; more.style.display = n ? "" : "none" };
+  const mt = lk.querySelector("#meetLock"); if (mt && mt.parentNode.getBoundingClientRect().right > lk.querySelector(".dst").getBoundingClientRect().left - 6) { mt.dataset.short = 1; mt.textContent = meetClock() }   // 안 들어가면 시계만
+  say(); while (box.children.length > 1 && box.offsetTop < ck.offsetTop + ck.offsetHeight) { box.lastChild.remove(); say() }
 }
 function ptOpen() { stack.push({ v: "pt", n: 0, app: "", err: "", flash: "" }); tick(); draw() }
 function ptDraw(c, view, hint) {

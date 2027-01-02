@@ -130,7 +130,7 @@ def start(cfg, host=None, port=None):
     agents = build_agents(cfg, writer)
     brain = Brain(agents, cfg, permits=permits, titles=Titles(config.data_dir() / "titles.json"), apps=appask.AppAsk(),
                   outbox_file=config.data_dir() / "outbox.json")
-    brain.viewer = viewer.Viewer(brain, config.data_dir() / "view")    # 답 속 PDF · HTML · 그림 → 쪽 그림 (1.4)
+    brain.viewer = viewer.Viewer(brain, config.data_dir() / "view", lambda: cfg.get("view_servers"))    # 답 속 PDF · HTML · 그림 → 쪽 그림 (1.4)
     plugins.load([REPO_PLUGINS, config.data_dir() / "plugins"], brain)
     box = msgs.Msgs(brain)                             # 받은 말 · 답장 준비 (1.6.0)
     box.links = {"tg": tg.Tg(box), "mail": mail.Mail(box)}
@@ -148,9 +148,8 @@ def start(cfg, host=None, port=None):
     srv.closers = [loc]
     srv.stop_ev = threading.Event()
     addr = lambda: srv.server_address              # 주소가 바뀌면 기기 문이 옮겨 감 (1.6.8) → 그때그때 읽음
-    push = webpush.Push(brain, data)                   # 폰 알림 (1.4.12): 구독한 폰에 질문 · 멈춤 · 끝
+    push = webpush.Push(brain, data)                   # 폰 알림 (1.4.12): 구독한 폰에 멈춤 · 녹음 끊김만 (01/02)
     threading.Thread(target=push.loop, args=(srv.stop_ev,), name="hermes-push", daemon=True).start()
-    brain.on_ring = push.ring                          # 끝나면 알림 (1.4.23): 종 켠 세션이 끝나면 폰에도
     web_key = webapp.load_key(data / "web.key")       # 웹앱 키: 자료 폴더 (이 계정만 읽음) 그대로, 웹앱 「키 새로 만들기」 로만 바뀜
     loc.web = webapp.Web(brain, cfg, gdir, types.SimpleNamespace(
         host=lambda: addr()[0], port=lambda: addr()[1], mdns=mdns.host_name, fingerprint=lambda: gate.fingerprint(gdir),

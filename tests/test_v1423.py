@@ -58,32 +58,6 @@ def test_bell_rings_once_when_done(tmp_path):
     assert br.set_bell("aa:1", False) is None and "bell" not in br.state()["sessions"][0]
 
 
-def test_bell_push_skips_double(tmp_path):
-    from hermes import webpush
-    sent = []
-
-    class B:
-        full = {}
-
-        def __init__(self):
-            self.rows = [{"id": "aa:1", "state": "working", "title": "일"}]
-
-        def state(self):
-            return {"sessions": [dict(r) for r in self.rows]}
-
-        def settings(self):
-            return {"alerts": "important"}                          # 끝은 원래 안 보내는 설정이어도
-
-    b = B()
-    p = webpush.Push(b, tmp_path, clock=lambda: 100.0, post=lambda url, body, h: sent.append(url) or 201)
-    p.subs = lambda: [{"endpoint": "https://fcm.googleapis.com/x", "p256dh": "p", "auth": "a"}]
-    p.send = lambda s, obj: sent.append(obj)
-    p.tick()
-    b.rows[0]["state"] = "done"
-    p._sent[("aa:1", "done", None)] = 100.0                         # ring 이 남긴 표시 (보내기는 스레드라 따로 봄)
-    assert p.tick() == 0
-
-
 # ---- 회의 실시간 자막 ----
 
 def test_live_captions(t, monkeypatch):

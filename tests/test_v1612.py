@@ -36,6 +36,7 @@ import types                                                      # noqa: E402
 
 from hermes import webapp                                          # noqa: E402
 from tests.test_webapp import app                                  # noqa: E402,F401
+from hermes import webpush as wp  # noqa: E402
 from tests.test_webpush import APPLE, _push, _sub                  # noqa: E402
 
 HTML = {"Accept": "text/html,application/xhtml+xml"}
@@ -66,7 +67,7 @@ def test_push_kept_when_offline_and_sent_later(tmp_path):
     p.add(_sub())
     b.rows = [{"id": "claude:a", "title": "주문", "state": "working"}]
     p.tick()
-    b.rows = [{"id": "claude:a", "title": "주문", "state": "done", "note": "됨"}]
+    b.rows = [{"id": "claude:a", "title": "주문", "state": "stalled", "note": "한도"}]
     p.tick()
     assert len(sent) == 1                                         # 인터넷이 끊겨 못 감
     p.tick()
@@ -74,7 +75,7 @@ def test_push_kept_when_offline_and_sent_later(tmp_path):
     codes[APPLE] = 201
     t.now += 40
     p.tick()
-    assert len(sent) == 2                                         # 붙으면 그 「끝」 이 감
+    assert len(sent) == 2                                         # 붙으면 그 글이 감
     t.now += 40
     p.tick()
     assert len(sent) == 2                                         # 한 번만
@@ -87,19 +88,19 @@ def test_late_push_dropped_when_answered_or_old(tmp_path):
     p.add(_sub())
     b.rows = [{"id": "claude:a", "state": "working"}]
     p.tick()
-    q = {"id": "claude:a", "state": "question", "req": {"id": "claude:a:q-1", "kind": "ask", "questions": [{"q": "어느 안?"}]}}
-    b.rows = [q]
+    b.rows = [{"id": "claude:a", "state": "stalled", "note": "한도"}]
     p.tick()
-    b.rows = [{"id": "claude:a", "state": "working"}]              # PC 에서 이미 답함
+    b.rows = [{"id": "claude:a", "state": "working"}]              # PC 에서 이미 이어 감
     codes[APPLE] = 201
     t.now += 40
     p.tick()
     assert len(sent) == 1
     codes[APPLE] = 503
-    b.rows = [{"id": "claude:a", "state": "done", "note": "됨"}]
+    t.now += wp.REPEAT_S
+    b.rows = [{"id": "claude:a", "state": "stalled", "note": "한도"}]
     p.tick()
     codes[APPLE] = 201
-    t.now += 2 * 3600                                             # 너무 늦은 「끝」 은 안 보냄
+    t.now += 2 * 3600                                             # 너무 늦은 글은 안 보냄
     p.tick()
     assert len(sent) == 2
 

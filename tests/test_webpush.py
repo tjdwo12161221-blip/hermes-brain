@@ -1,6 +1,8 @@
 import json
 import types
 
+import pytest
+
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -83,15 +85,36 @@ def test_sends_on_change_not_on_first_look(tmp_path):
     assert p.tick() == 0                                 # 구독 없음 = 아무것도 안 봄
     assert p.add(_sub()) is None
     assert p.tick() == 0 and not sent                     # 처음 한 번은 보기만
-    b.rows = [{"id": "claude:a", "title": "주문", "state": "done", "note": "▸ 요약: 표 고침 · 남은 것 없음"}]
+    b.rows = [{"id": "claude:a", "title": "주문", "state": "stalled", "note": "한도를 다 썼어요"}]
     assert p.tick() == 1
     url, h = sent[-1]
     assert url == APPLE and h["Content-Encoding"] == "aes128gcm" and h["Authorization"].startswith("vapid t=")
-    assert p.line(b.rows[0])["b"] == "끝 · 표 고침 · 남은 것 없음"
+    assert p.line(b.rows[0]) == {"t": "주문", "b": "멈춤 · 한도를 다 썼어요", "sid": "claude:a"}
     assert p.tick() == 0                                 # 그대로면 안 보냄
-    b.rows = [{"id": "claude:a", "title": "주문", "state": "question",
-               "req": {"id": "claude:a:q-1", "kind": "ask", "questions": [{"q": "어느 쪽으로 할까요?"}]}}]
-    assert p.tick() == 1 and p.line(b.rows[0])["b"] == "질문 · 어느 쪽으로 할까요?"
+
+
+@pytest.mark.parametrize("row", [
+    {"state": "question", "req": {"id": "claude:a:q-1", "kind": "ask", "questions": [{"q": "어느 쪽으로 할까요?"}]}},
+    {"state": "question", "req": {"id": "claude:a:x-1", "kind": "perm", "tool": "Bash", "desc": "git push"}},
+    {"state": "done", "note": "▸ 요약: 표 고침"}])
+def test_question_and_done_stay_on_the_device(tmp_path, row):
+    # 01/02: 질문 · 허락 · 끝 = 기기가 울림. 폰은 조용 (10 분 넘게 열려 있어도), 웹 푸시 · 폰 앱 둘 다
+    p, sent, t = _push(tmp_path)
+    p.add(_sub())
+    p.notes()
+    p.brain.rows = [{"id": "claude:a", "title": "주문", "state": "working"}]
+    p.tick()
+    p.brain.rows = [dict(row, id="claude:a", title="주문")]
+    for dt in (5, 601, 3600):
+        t.now += dt
+        assert p.tick() == 0
+    assert not sent and p.notes(p.run, 0)["items"] == []
+
+
+def test_bell_does_not_ring_the_phone():
+    import inspect
+    from hermes import cli
+    assert "on_ring" not in inspect.getsource(cli.start)
 
 
 def test_follows_alert_setting(tmp_path):
@@ -100,9 +123,6 @@ def test_follows_alert_setting(tmp_path):
     p.add(_sub())
     b.rows = [{"id": "claude:a", "state": "working"}]
     p.tick()
-    b.set = {"alerts": "important"}
-    b.rows = [{"id": "claude:a", "state": "done", "note": "됨"}]
-    assert p.tick() == 0
     b.set = {"alerts": "off"}
     b.rows = [{"id": "claude:a", "state": "stalled", "note": "한도"}]
     assert p.tick() == 0 and not sent
@@ -119,47 +139,3 @@ def test_key_kept(tmp_path):
     p, _, _ = _push(tmp_path)
     k = p.public()
     assert len(wp.unb64u(k)) == 65 and wp.Push(FakeBrain(), tmp_path).public() == k
-
-
-def test_done_and_question_text(tmp_path):
-    # 1.4.15: 끝 본문 = 요약 줄, 없으면 「▸ 다음」 · 마크다운 뺀 답 앞부분 · 허락 · 여러 질문 표시
-    p, sent, t = _push(tmp_path)
-    row = {"id": "claude:a", "title": "주문", "state": "done", "note": "짧게 잘린 …",
-           "text": "**알겠어요.** 확인해 보니\n- 커밋 안 된 변경은 없어요\n\n▸ 다음: 남은 일 보기 | 멈추기"}
-    assert p.line(row)["b"] == "끝 · 알겠어요. 확인해 보니 커밋 안 된 변경은 없어요"
-    row["text"] = "▸ 요약: 표 고침 · 올림 · 남은 것 없음\n\n본문 …\n▸ 다음: 끝"
-    assert p.line(row)["b"] == "끝 · 표 고침 · 올림 · 남은 것 없음"
-    assert p.line(dict(row, text="▸ 다음: a | b"))["b"] == "끝 · 다 됐어요"
-    q = {"id": "claude:a", "state": "question", "req": {"kind": "ask", "questions": [{"q": "종류는?"}, {"q": "문구는?"}]}}
-    assert p.line(q)["b"] == "질문 · 종류는? (질문 2 개)"
-    perm = {"id": "claude:a", "state": "question", "req": {"kind": "perm", "tool": "Bash", "desc": "git push"}}
-    assert p.line(perm)["b"] == "질문 · 허락 요청: git push"
-
-
-def test_open_question_rings_once_more_after_10_min(tmp_path):
-    # 1.5.0: 질문 · 허락이 10 분 넘게 열려 있으면 물음마다 한 번 더 (그 뒤론 안 보냄, 새 물음은 다시 셈)
-    p, sent, t = _push(tmp_path)
-    b = p.brain
-    p.add(_sub())
-    b.rows = [{"id": "claude:a", "title": "주문", "state": "working"}]
-    p.tick()
-    q = {"id": "claude:a", "title": "주문", "state": "question",
-         "req": {"id": "claude:a:x-1", "kind": "perm", "tool": "Bash", "desc": "git push"}}
-    b.rows = [q]
-    assert p.tick() == 1
-    t.now += 599
-    assert p.tick() == 0
-    t.now += 2
-    assert p.tick() == 1
-    assert p.events(b.rows) == [] and p.line(dict(q, _again=True))["b"] == "다시 · 질문 · 허락 요청: git push"
-    t.now += 3600
-    assert p.tick() == 0                                 # 물음 하나에 한 번만
-    b.rows = [dict(q, req=dict(q["req"], id="claude:a:x-2"))]
-    assert p.tick() == 1                                 # 새 물음 = 처음 알림
-    t.now += 601
-    assert p.tick() == 1                                 # 그 물음도 10 분 뒤 한 번 더
-    b.set = {"alerts": "off"}
-    b.rows = [dict(q, req=dict(q["req"], id="claude:a:x-3"))]
-    p.tick()
-    t.now += 601
-    assert p.tick() == 0                                 # 알림 끔이면 다시 알림도 없음

@@ -18,8 +18,8 @@ def test_screen_off_only_screen_key():
 def test_screen_key_words():
     for old in ("화면 키 짧게 = 답", "화면 키 길게 · 아무 키", '"화면 끄기 · 켜기"'):
         assert old not in JS
-    assert '"화면 키 = 열기"' in JS and '"화면 키 길게 = 답 기다리는 수만큼 진동"' in JS
-    assert '"충전 중 상태판 · 화면 키 = 열기"' in JS
+    for old in ('"화면 키 = 열기"', "화면 키 길게 = 답 기다리는 수만큼 진동\"", "충전 중 상태판 · "):   # 01/02 잠금 화면 · 충전 중 화면 = 안내 글 없음
+        assert old not in JS
 
 
 def test_gallery_moves_by_row():
@@ -33,5 +33,4 @@ def test_toast_band_and_lock_box():
     assert m and "top: 32px" in m[1] and "bottom" not in m[1] and "#1c1c1e" in m[1]
     assert "#scr.light .toast" not in CSS                   # 밝은 화면에서도 같은 색
     assert "toastT = null; toastK = 0" in JS and not re.search(r"toastT = null;(?! toastK = 0)", JS)
-    assert '"새 답 " + news.length' in JS and "hvLockLine" not in JS
-    assert re.search(r"\.hvlock \{[^}]*left: 14px; right: 14px", CSS)
+    assert "hvlock" not in JS + CSS and re.search(r"\.lcards \{[^}]*left: 14px; right: 14px; bottom: 26px", CSS)   # 01/02 두 줄 카드

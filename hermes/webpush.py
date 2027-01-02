@@ -1,13 +1,12 @@
 """폰 알림 (1.4.12, 웹 푸시): 홈 화면에 추가한 가상 기기 화면이 「알림 켜기」 를 누르면 구독을 받아 두고,
-기기에 보이는 세션이 질문 · 멈춤 · 끝으로 바뀌면 (1.6.15 부터 멈춤도: 한도 · 로그인 풀림 · 오류) 그 구독으로 짧은 글 하나를 보냄. 알림 소리 · 진동은 폰이 냄.
+기기가 못 하는 일일 때만 짧은 글 하나를 보냄 (01/02): ① 세션이 멈춤 (한도 · 로그인 풀림 · 오류) ② 폰 회의 녹음 소리가 끊김.
+질문 · 끝 · 다시 알림은 기기가 스스로 울림 = 폰으로는 안 보냄. 알림 소리 · 진동은 폰이 냄.
 
 구독 = 브라우저가 준 {endpoint, keys: {p256dh, auth}} (자료 폴더 push_subs.json, SUB_MAX 개까지).
 보내는 곳 = 구독 endpoint 뿐이고, 그것도 이름난 푸시 서버 (애플 · 구글 · 모질라 · MS) 만 받음.
 글 암호 = RFC 8291 (aes128gcm), 보낸 이 증명 = VAPID (RFC 8292, ES256). 키 = 자료 폴더 push_key.pem (만든 뒤 그대로).
-기기 설정 「알림 소리」 를 따름: 끔 = 안 보냄 · 질문 · 멈춤만 = 끝은 안 보냄.
-끝 본문 = 답의 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분.
+기기 설정 「알림 소리」 가 끔이면 멈춤도 안 보냄.
 녹음 멈춤 (1.6.3): 열린 회의 녹음에 소리가 15 초 넘게 안 오면 멈출 때마다 한 번 (알림 설정과 상관없이).
-다시 알림 (1.5.0): 질문 · 허락이 10 분 넘게 열려 있으면 그 물음마다 한 번 더 (본문 앞 「다시 · 」).
 폰 앱 (1.6.11): 웹 푸시가 없는 앱 화면은 같은 글을 notes() 로 가져가 직접 띄움 (GET /api/web/notes, 메모리에 NOTE_MAX 개).
 두 번 울림 막기 (1.6.15): 앱이 붙어 있는 동안 안드로이드 크롬 구독은 쉼. 앱이 LATE_GAP_S 안에 안 가져가면 그때 크롬이 울림.
 열쇠를 바꾸면 (1.6.15) 구독 · 밀린 글을 다 버림 (clear) = 잃어버린 폰엔 알림도 로그인 숫자도 안 감.
@@ -44,15 +43,13 @@ HOST_ENDS = (".push.apple.com", ".notify.windows.com")
 SUBJECT = "https://github.com/tjdwo12161221-blip/hermes-brain"   # VAPID sub (애플은 https · mailto 만 받음)
 TTL = 6 * 3600                                          # 폰이 꺼져 있으면 푸시 서버가 들고 있는 시간
 EVERY = 5                                               # 상태 보는 간격 (초)
-REPEAT_S = 600                                          # 같은 세션 · 같은 상태는 10 분 안에 다시 안 보냄
-AGAIN_S = 600                                           # 질문이 이만큼 열려 있으면 한 번 더
+REPEAT_S = 600                                          # 같은 세션의 멈춤은 10 분 안에 다시 안 보냄
 LATE_GAP_S, LATE_S = 30, 3600                           # 못 간 알림 (인터넷 끊김 · 푸시 서버 사정) 다시 보내는 간격 · 이만큼 지나면 그만
 TITLE_N, BODY_N = 40, 110
 NOTE_MAX = 50                                           # 폰 앱이 가져갈 알림을 들고 있는 수
 APP_S = 7 * 86400                                       # 앱이 이만큼 안 오면 듣는 앱이 없는 것으로 봄 (글은 TTL 지난 것을 안 줌)
 APP_SAVE_S = 300                                        # 앱이 온 때를 파일에 적는 간격 (뇌를 다시 켜도 앱이 붙기 전 알림을 모으게)
 WAITERS = 8                                             # 한꺼번에 기다리는 요청 (넘으면 오래된 것부터 빈 답)
-HEAD = {"question": "질문", "stalled": "멈춤", "done": "끝"}   # 이 상태로 바뀌면 알림
 APP_LIVE_S = 15                                         # 앱이 이 안에 왔으면 붙어 있는 것으로 봄 (받고 다시 묻는 사이)
 CHROME = "fcm.googleapis.com"                           # 안드로이드 · PC 크롬의 푸시 서버
 SUM_HEAD = ("▸ 요약:", "▸ 요약 :", "▸ 요약：")
@@ -152,7 +149,7 @@ def _post(url, body, headers, timeout=15):
 
 
 def _summary(text):
-    """끝 알림 본문: 답 속 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분."""
+    """답 한 줄 (종 rang 의 글): 답 속 「▸ 요약:」 줄, 없으면 「▸ 다음」 줄 · 마크다운 기호를 뺀 답 앞부분."""
     lines = [x.strip() for x in str(text or "").splitlines()]
     for x in lines:
         for h in SUM_HEAD:
@@ -167,11 +164,9 @@ class Push:
         self.kp, self.sp = data / "push_key.pem", data / "push_subs.json"
         self._lk = threading.Lock()
         self._key = None
-        self._prev = None                               # 세션 id -> (상태, 물음 id), 처음 한 번은 보기만
-        self._sent = {}                                 # (id, 상태, 물음 id) -> 보낸 시각
-        self._asked = {}                                # (id, 물음 id) -> 처음 본 시각 (다시 알림)
+        self._prev = None                               # 세션 id -> 상태, 처음 한 번은 보기만
+        self._sent = {}                                 # 세션 id -> 멈춤을 보낸 시각
         self._stall = {}                                # 녹음 id -> 알린 멈춤 (마지막 소리 시각)
-        self._again = set()                             # 다시 알린 (id, 물음 id)
         self._late = {}                                 # (구독 주소, sid) -> [구독, 글, 상태, 처음, 다음 때] = 못 가서 들고 있는 것
         self.run = secrets.token_hex(4)                 # 뇌를 켤 때마다 바뀜 = 순번이 새로 시작했다는 표시
         self._cv = threading.Condition()
@@ -339,16 +334,6 @@ class Push:
                 else:
                     self._late.pop(k, None)
 
-    def ring(self, r):
-        """종 (1.4.23): 켠 세션이 끝남 → 알림 설정과 상관없이 보냄. 이 끝은 tick 이 다시 안 보냄."""
-        self._sent[(r["id"], "done", None)] = self.clock()
-        obj, subs = self.line(r), self.subs()
-        n = self.note(obj)
-        if not subs:
-            return 0
-        threading.Thread(target=lambda: self.post_all(subs, obj, "done", n), name="hermes-ring", daemon=True).start()
-        return len(subs)
-
     def test(self):
         live = self._waiting > 0                        # 지금 붙어 있는 앱만 「받음」 으로 셈
         self.note(TEST)
@@ -357,56 +342,28 @@ class Push:
 
     # ---- 상태 보기 ----
     def events(self, rows):
-        """지난번과 비교해 알릴 세션 줄들: 질문 · 멈춤 · 끝으로 바뀐 것. 로그인 · 한도 줄 (「어댑터:_」) 은 새로 생긴 것이 바뀐 것."""
+        """지난번과 비교해 새로 멈춘 세션 줄들. 로그인 · 한도 줄 (「어댑터:_」) 은 새로 생긴 것이 바뀐 것."""
         now, cur, out = self.clock(), {}, []
         for r in rows:
             sid = r.get("id")
             if not isinstance(sid, str):
                 continue
-            st, rid = r.get("state"), (r.get("req") or {}).get("id") if r.get("state") == "question" else None
-            cur[sid] = (st, rid)
-            if st == "question":
-                k2 = (sid, rid)
-                t0 = self._asked.setdefault(k2, now)
-                if now - t0 >= AGAIN_S and k2 not in self._again:   # 10 분 넘게 안 받음 → 한 번 더
-                    self._again.add(k2)
-                    out.append(dict(r, _again=True))
-                    continue
+            st = cur[sid] = r.get("state")
             was = (self._prev or {}).get(sid)
-            if self._prev is None or (was is None and not sid.endswith(":_")) or was == (st, rid) or st not in HEAD:
+            if self._prev is None or (was is None and not sid.endswith(":_")) or was == st or st != "stalled":
                 continue
-            k = (sid, st, rid)
-            if st == "done" and r.get("auto"):          # 저절로 뜬 세션 (1.6.2) = 질문 · 멈춤만, 끝은 직접 켠 것만
+            if now - self._sent.get(sid, -1e9) < REPEAT_S:
                 continue
-            if now - self._sent.get(k, -1e9) < REPEAT_S:
-                continue
-            self._sent[k] = now
+            self._sent[sid] = now
             out.append(r)
         self._prev = cur
         self._sent = {k: t for k, t in self._sent.items() if now - t < REPEAT_S}
-        live = {(sid, v[1]) for sid, v in cur.items() if v[0] == "question"}
-        self._asked = {k: t for k, t in self._asked.items() if k in live}
-        self._again &= live
         return out
 
     def line(self, r):
-        st, req = r.get("state"), r.get("req") or {}
-        if st == "question" and req.get("kind") == "perm":
-            text = "허락 요청: " + str(req.get("desc") or req.get("tool") or "도구 쓰기")
-            if req.get("what"):                        # 바뀔 내용 요약 (1.4.23)
-                text += " · " + str(req["what"][0])
-        elif st == "question":
-            qs = [q for q in req.get("questions") or [] if isinstance(q, dict)]
-            text = (qs[0].get("q") if qs else "") or r.get("note") or "답을 기다려요"
-            if len(qs) > 1:
-                text += " (질문 %d 개)" % len(qs)
-        elif st == "stalled":
-            text = r.get("note") or "PC 에서 봐 주세요"   # 멈춘 까닭 한 줄
-        else:
-            text = _summary(r.get("text") or r.get("note")) or "다 됐어요"   # text = 답 전체 (note 는 70 자로 잘림)
+        text = r.get("note") or "PC 에서 봐 주세요"       # 멈춘 까닭 한 줄
         title = (getattr(self.brain, "full", None) or {}).get(r["id"]) or r.get("title") or "Collo"
-        return {"t": one_line(title, TITLE_N), "b": ("다시 · " if r.get("_again") else "") + HEAD[st] + " · " + one_line(text, BODY_N),
-                "sid": r["id"]}
+        return {"t": one_line(title, TITLE_N), "b": "멈춤 · " + one_line(text, BODY_N), "sid": r["id"]}
 
     def stall(self, subs):
         apps = getattr(self.brain, "devapps", None)
@@ -430,8 +387,9 @@ class Push:
             return 0
         rows = self.brain.state().get("sessions") or []
         found = self.events(rows)
-        mode = (self.brain.settings() or {}).get("alerts")
-        objs = [(self.line(r), r.get("state")) for r in found if not (mode == "off" or (mode == "important" and r.get("state") == "done"))]
+        if (self.brain.settings() or {}).get("alerts") == "off":
+            found = []
+        objs = [(self.line(r), r.get("state")) for r in found]
         ns = [self.note(obj) for obj, _ in objs]        # 앱 몫 먼저 (푸시 서버가 느려도 안 늦게)
         self.late({r.get("id"): r.get("state") for r in rows})
         for (obj, st), n in zip(objs, ns):

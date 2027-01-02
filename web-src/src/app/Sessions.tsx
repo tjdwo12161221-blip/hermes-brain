@@ -111,7 +111,7 @@ export function Sessions() {
         <label className="flex min-h-16 items-center gap-3 px-4 py-2">
           <div className="min-w-0 flex-1">
             <p className="font-medium">최근 세션 저절로 켜기</p>
-            <p className="text-xs text-muted-foreground">하루 안에 쓴 세션 · 계정마다 5 개쯤 · 폰 알림은 질문만</p>
+            <p className="text-xs text-muted-foreground">하루 안에 쓴 세션 · 계정마다 5 개쯤 · 폰 알림은 멈췄을 때만</p>
           </div>
           <Switch checked={autoWant ?? !!S?.auto_sessions} disabled={!S || autoWant !== null} onCheckedChange={onAuto} aria-label="최근 세션 저절로 켜기" className={SWITCH_HIT} />
         </label>

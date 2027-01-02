@@ -15,8 +15,7 @@ from tests.test_webpush import APPLE, _push, _sub
 ROOT = Path(__file__).resolve().parent.parent
 FCM = "https://fcm.googleapis.com/fcm/send/abc"
 WORK = {"id": "claude:a", "title": "주문", "state": "working"}
-ASK = {"id": "claude:a", "title": "주문", "state": "question",
-       "req": {"id": "claude:a:q-1", "kind": "ask", "questions": [{"q": "어느 쪽으로 할까요?"}]}}
+STOP = {"id": "claude:a", "title": "주문", "state": "stalled", "note": "한도를 다 썼어요"}
 
 
 # ---- 멈춤 ----
@@ -65,7 +64,7 @@ def test_chrome_rests_while_phone_app_takes_it(tmp_path):
     p.notes()
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     assert p.tick() == 1 and [u for u, _ in sent] == [APPLE]
     d = p.notes(p.run, 0)
     p.notes(p.run, d["next"])                                             # 앱이 받고 다음을 물음
@@ -80,7 +79,7 @@ def test_chrome_rings_if_app_did_not_take_it(tmp_path):
     p.notes()
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     assert p.tick() == 1 and not sent
     t.now += wp.LATE_GAP_S + 1                                            # 앱이 안 가져감 (꺼짐 · 막힘) → 크롬이 울림
     p.tick()
@@ -93,11 +92,13 @@ def test_pc_chrome_and_silent_app_ring_as_before(tmp_path):
     p.notes()
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     assert p.tick() == 1 and len(sent) == 1
     p.add(_sub(FCM), phone=True)
     t.now += 3600                                                         # 앱이 한 시간째 안 옴 → 안 기다리고 바로
-    p.brain.rows = [dict(WORK, state="done", note="됨")]
+    p.brain.rows = [WORK]
+    p.tick()
+    p.brain.rows = [STOP]
     assert p.tick() == 1 and len(sent) == 2
 
 
@@ -107,7 +108,7 @@ def test_clear_drops_everything(tmp_path):
     p.add(_sub())
     p.brain.rows = [WORK]
     p.tick()
-    p.brain.rows = [ASK]
+    p.brain.rows = [STOP]
     p.tick()
     assert p._late
     p.clear()

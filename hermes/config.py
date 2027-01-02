@@ -28,6 +28,7 @@ DEFAULTS = {
     },
     "phone_host": "",               # 폰용 주소 (테일스케일 이름:포트, hermes phone 이 적음 · 1.6.9)
     "rec_watch": {"on": False, "dir": ""},   # 폰 녹음이 들어오는 PC 폴더 (1.6.7, recwatch.py)
+    "view_servers": [],             # 답 속 파일 보기에서 열어도 되는 서버 공유의 서버 이름 (비면 서버 공유는 안 엶, viewer.py)
     "device": {},                   # 기기 설정 (/api/settings) 그대로
 }
 

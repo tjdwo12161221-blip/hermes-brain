@@ -5,7 +5,7 @@
 
 보는 것: 1 꺼진 화면 = 화면 키만 (짧게 = 켜기 · 1 초 길게 = 안 켜고 진동 · 다른 키 · L1 은 안 먹음 · 누른 채 꺼진 키도) · 상태판 ·
 길게 확정 중에 화면을 끄면 안 보냄 · 2 갤러리 위아래 = 줄 · 좌우 = 한 장 · 3 잠깐 뜨는 알림 = 위쪽 진한 띠 (자리 · 색 · 나누기 · ✓ !) ·
-4 잠금 화면 알림 = 큰 초록 칸 두 줄 · 5 뒤로 키 = 짧게 뒤로 · 0.5 초 길게 세션 칸 ↔ 앱 칸 (01/01 · 01/02). CSP 위반 · 페이지 오류 0.
+(4 잠금 화면 = check_web_same.py n1 · n2) · 5 뒤로 키 = 짧게 뒤로 · 0.5 초 길게 세션 칸 ↔ 앱 칸 (01/01 · 01/02). CSP 위반 · 페이지 오류 0.
 """
 import argparse
 import copy
@@ -110,7 +110,7 @@ def check_screen_key(pg, fx, run, shot):
     # 글: 잠금 화면 · 조작 안내
     off()
     t = pg.locator("#scr .lock").inner_text()
-    run.need("화면 키 = 열기" in t and "화면 키 길게 = 답 기다리는 수만큼 진동" in t and "아무 키" not in t and "짧게" not in t, "1 잠금 화면 글 %r" % t)
+    run.need("화면 키" not in t and "아무 키" not in t and "짧게" not in t, "1 잠금 화면 글 %r" % t)
     on()
     ev("stack.push({ v: 'help' }); draw()")
     run.need("꺼진 때 짧게 = 켜기, 길게 = 답 기다리는 수만큼 진동 (다른 키는 안 먹음)" in pg.locator("#scr .help").inner_text(), "1 조작 안내 글")
@@ -119,8 +119,8 @@ def check_screen_key(pg, fx, run, shot):
     # 충전 중 상태판: 꺼진 채 = 화면 키만 · 켜진 채 = 아무 키 (화면 키도) 닫기만
     ev("devStat.charging = true")
     off()
-    hint = lambda: pg.locator("#scr .bhint").inner_text() if ev("BOARD.shown") else ""  # noqa: E731
-    run.need(hint() == "충전 중 상태판 · 화면 키 = 열기", "1 꺼진 채 상태판 글 %r" % hint())
+    new = "(() => { const t = (document.querySelector('#scr .lock.all') || {}).innerText; return !!t && !/상태판|키/.test(t) })()"   # 01/02 잠금 화면과 같은 모양 · 안내 글 없음
+    run.need(ev("BOARD.shown") and ev(new), "1 꺼진 채 상태판 = 새 화면")
     shot("k1_board_off")
     ks.press("C")
     ks.press("l1a", 500)
@@ -131,7 +131,7 @@ def check_screen_key(pg, fx, run, shot):
     run.need(not ev("sleeping || BOARD.shown"), "1 꺼진 채 상태판 화면 키 짧게 = 열기")
     for k in ("D", "C", "kVoice", "kEsc"):
         ev("BOARD.manual = true; draw()")
-        run.need(ev("BOARD.shown") and hint() == "아무 키 = 닫기", "1 켜진 상태판 글 %r" % hint())
+        run.need(ev("BOARD.shown") and ev(new), "1 켜진 상태판 = 새 화면")
         ks.press(k)
         run.need(not ev("sleeping || BOARD.shown"), "1 켜진 상태판 = %s 가 닫기만" % k)
     # PC 글쇠 Tab · Backspace (아래 키 길게 · 짧게) 도 닫기만 (뒤로 나가지 않음)
@@ -363,31 +363,6 @@ def check_toast(pg, run, shot):
     pg.wait_for_timeout(1700)
 
 
-def check_lock(pg, run, shot):
-    ev = pg.evaluate
-    ev("wakeScreen(); window.__un = unseen; unseen = s => s.id === %r; draw(); hvScreen()" % wk.A)
-    name = ev("TABS.find(t => t.sid === %r).n" % wk.A)
-    b, l1, l2 = ev(BOX, ".hvlock"), ev(BOX, ".hvlock .ln"), ev(BOX, ".hvlock .lc")
-    run.need(b and (b["x"], b["y"], b["w"], b["r"], b["bg"]) == (14, 318, 332, "20px", "rgb(48, 199, 94)"), "4 초록 칸 자리 %r" % b)
-    run.need(l1 and (l1["t"], l1["fs"], l1["fw"], l1["c"]) == (name, "24px", "700", "rgb(255, 255, 255)"), "4 첫 줄 = 세션 이름 %r" % l1)
-    run.need(l2 and (l2["t"], l2["fs"], l2["fw"]) == ("새 답 1", "17px", "700"), "4 둘째 줄 %r" % l2)
-    shot("k4_lock_one")
-    ev("unseen = () => true; draw()")
-    names, n = ev("TABS.filter(t => t.k === 'muse').map(t => t.n)"), ev("TABS.filter(t => t.k === 'muse').length")
-    l1, l2 = ev("document.querySelector('#scr .hvlock .ln')?.textContent"), ev("document.querySelector('#scr .hvlock .lc')?.textContent")
-    run.need(n > 1 and l1 == " · ".join(names) and l2 == "새 답 %d" % n, "4 여럿 = 이름을 · 로 이음 %r %r" % (l1, l2))
-    ev("TABS.filter(t => t.k === 'muse').forEach(t => { t.n0 = t.n; t.n = '아주 긴 세션 이름 열여섯' }); draw()")
-    b2 = ev(BOX, ".hvlock")
-    run.need(b2 and b and b2["h"] == b["h"], "4 이름이 넘쳐도 한 줄 (…) %r" % b2)
-    shot("k4_lock_many")
-    ev("sleepAt = Date.now() - 61000; draw()")
-    run.need(ev("!!document.querySelector('#scr .lock.dim .hvlock')"), "4 60 초 뒤 같이 어두워짐")
-    shot("k4_lock_dim")
-    ev("TABS.filter(t => t.n0).forEach(t => { t.n = t.n0 }); unseen = () => false; draw()")
-    run.need(ev(BOX, ".hvlock") is None, "4 새 답 없음 = 칸 없음")
-    ev("unseen = window.__un; wakeScreen(); draw()")
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -424,7 +399,7 @@ def main(argv=None):
                 pg.locator("#start").click() if pg.locator("#start").is_visible() else None
                 run.wait("TABS.some(t => t.k === 'muse')", "세션 칸")
                 for f in (lambda: check_screen_key(pg, fx, run, shot), lambda: check_gallery(pg, run, shot),
-                          lambda: check_toast(pg, run, shot), lambda: check_lock(pg, run, shot), lambda: check_back(pg, fx, run, shot)):
+                          lambda: check_toast(pg, run, shot), lambda: check_back(pg, fx, run, shot)):
                     try:
                         f()
                     except Exception as e:

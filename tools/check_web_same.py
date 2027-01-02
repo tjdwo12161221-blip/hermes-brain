@@ -5,8 +5,10 @@
 
 보는 것: s1 갤러리 = 「열기」 를 눌러야 사진 · s2 뒤로 키 길게 0.5 초 · s3 잠금 60 초 뒤 꺼짐 · s4 불빛 (주황 하나) · s5 처음 키 안내 없음 ·
 k1 설정 값 좌우 · k2 키 이름 · k3 화면 키 오래 · k4 한글 숫자 · k5 긴 이름 두 줄 · k6 말하는 중 화면 키 · k7 받은 말에 L1 · k8 끊긴 때 사진 L1 ·
-k9 「새 녹음」 먼저 · k10 카메라 3 분 · k11 물음이 열린 세션 · k15 게임 켜는 중 · k16 뷰어 2 배 · k17 알림 끔.
+k9 「새 녹음」 먼저 · k10 카메라 3 분 · k11 물음이 열린 세션 · k15 게임 켜는 중 · k16 뷰어 2 배 · k17 알림 끔 ·
+n1 잠금 화면 (아이폰식 · 두 줄 카드) · n2 충전 중 화면 (모든 세션) · n3 화면 어둡게 · n4 답한 뒤 다음 물음으로.
 """
+import copy
 import json
 import sys
 from pathlib import Path
@@ -51,6 +53,8 @@ def s1(pg, fx, run, shot):
     both(pg, shot, "s1_first")
     run.key("ArrowLeft", 500)
     run.need(ev("tabNow().k") == "cam" and ev(box) == gal, "첫 화면 짜임 = 카메라와 같음 (%s · %s)" % (gal, ev(box)))
+    run.need(ev("document.querySelector('#scr .sic.cam circle').getBoundingClientRect().width") > 5, "카메라 그림이 보임")
+    both(pg, shot, "s1_cam")
     ev(PUT, 7)
     run.key("ArrowRight", 500)
     run.need(ev(PILL) == "7장", "알약 = 장수 (%s)" % ev(PILL))
@@ -430,7 +434,265 @@ def k17(pg, fx, run, shot):
         run.need(n == want * 11, "알림 %s = 10 분 뒤 %s (%r)" % (mode, "울림" if want else "안 울림", n))
 
 
-ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17)}
+def ask(rid, q, *labels):
+    return {"id": rid, "kind": "ask", "questions": [{"q": q, "header": "", "multi": False, "options": [{"label": x, "desc": ""} for x in labels or ("예", "아니요")]}]}
+
+
+def crowd(pg, fx, run, rows, path="/device"):
+    """가짜 뇌의 세션 목록을 통째로: [(번호, 제목, 상태, 그 밖)]. 탭 줄 순서 = 적은 순서. 끝난 세션 = 안 본 답 (old=1 이면 본 것)."""
+    tw.fresh(pg, fx, run, path)
+    st = fx["GET /api/state"]
+    base = copy.deepcopy(w.sess(fx, A))
+    out = []
+    for sid, title, state, kw in rows:
+        x = dict(copy.deepcopy(base), id=sid, title=title, state=state, req=None, text="", note="", outbox=[], since=None)
+        x.update({k: v for k, v in kw.items() if k != "old"})
+        out.append(x)
+    st["sessions"] = out
+    fx["GET /api/session"] = {x["id"]: {"id": x["id"], "feed": [{"me": "", "items": [{"t": x["text"], "final": True}] if x["text"] else []}], "more": False} for x in out}
+    w.bump(fx, "crowd")
+    run.wait("data && data.v === %s" % json.dumps(st["v"]), "세션 목록", 9000)
+    pg.evaluate("""([ids, old]) => { HV.order = ids; HV.aik = ''; seen.clear(); find(ids[0]) && ids.forEach(i => { if (old.includes(i)) seen.add(qkey(find(i))) });
+      hvSeenTick = () => {}; stack = [stack[0]]; draw() }""", [[r[0] for r in rows], [r[0] for r in rows if r[3].get("old")]])
+
+
+CARDS = """[...document.querySelectorAll('#scr .lock .lc')].map(c => [c.querySelector('em').textContent, c.querySelector('b').textContent, c.querySelector('p').textContent])"""
+MORE = "(document.querySelector('#scr .lock .lmore') || {}).textContent || ''"
+LBOX = """(q) => { const e = document.querySelector('#scr .lock ' + q); if (!e) return null; const s = getComputedStyle(e); let x = 0, y = 0;
+  for (let n = e; n && n.id !== 'scr'; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop }
+  return { x, y, w: e.offsetWidth, h: e.offsetHeight, fs: s.fontSize, fw: s.fontWeight, c: s.color, bg: s.backgroundColor, r: s.borderRadius, ls: s.letterSpacing } }"""
+LONG = "아주 긴 세션 이름이라서 한 줄에 다 안 들어가는 것 · 평면 대안 비교 보고서"
+DANGER_Q = {"id": "p:1", "kind": "perm", "tool": "Bash", "desc": "git push", "danger": False}
+FIVE = [("c:1", "위키 정리", "done", {"text": "표를 고쳤어요.\n\n둘째 줄", "note": "메모"}),
+        ("c:2", LONG, "question", {"req": ask("q:2", "표는 본문 끝에 둘까요, 부록으로 뺄까요? 분량이 길어서 여쭤봅니다")}),
+        ("c:3", "배포", "question", {"req": DANGER_Q}),
+        ("c:4", "견적표", "done", {"text": "**굵게** 시작\n▸ 요약: 옛 것\n▸ 요약: 견적 세 곳을 견줌\n▸ 다음: 하나 | 둘"}),
+        ("c:5", "끝난 세션", "done", {"text": "다 봄", "old": 1}),
+        ("c:6", "렌더", "working", {"note": "그림 그리는 중", "since": 300}),
+        ("c:7", "받아 오기", "stalled", {"note": "오류 · 연결 끊김"})]
+
+
+def n1(pg, fx, run, shot):
+    """잠금 화면: 상태 줄 · 날짜 · 시계 · 두 줄 카드. 옛 초록 칸 · 안내 글 · 막대 · 그러데이션 없음."""
+    ev = pg.evaluate
+    crowd(pg, fx, run, FIVE)
+    ev("devStat.battery = 76; devStat.charging = false; LINK.chg = false; S.theme = 'light'; hvScreen()")
+    got = ev(CARDS)
+    run.need(got == [["물음", LONG, FIVE[1][3]["req"]["questions"][0]["q"]], ["물음", "배포", "허락 요청: git push"], ["새 답", "위키 정리", "표를 고쳤어요."]], "카드 = 물음 먼저 셋 %r" % got)
+    run.need(ev(MORE) == "외 1", "넘으면 외 N (%s)" % ev(MORE))
+    run.need(ev("document.querySelectorAll('#scr .hvlock, #scr .lhint, #scr .lbar, #scr .hvbat, #scr .board').length") == 0, "옛 것 없음")
+    d, c, k, b, p = (ev(LBOX, q) for q in (".ldate", ".lclock", ".lc", ".lc b", ".lc p"))
+    run.need((d["y"], d["fs"], d["fw"]) == (78, "21px", "400"), "날짜 %r" % d)
+    run.need((c["y"], c["fs"], c["fw"], c["ls"]) == (104, "108px", "700", "-3px"), "시계 %r" % c)
+    run.need((k["x"], k["w"], k["r"]) == (14, 332, "20px") and (b["fs"], b["fw"], p["fs"], p["fw"]) == ("19px", "700", "15.5px", "400"), "카드 %r %r %r" % (k, b, p))
+    bot = ev("(() => { const l = [...document.querySelectorAll('#scr .lock .lc')].pop(); return 640 - (l.offsetParent.offsetTop + l.offsetTop + l.offsetHeight) })()")
+    run.need(bot == 26, "맨 아래 카드 = 아래에서 26 (%s)" % bot)
+    for t, bg, fg, gr in (("light", "rgb(242, 242, 247)", "rgb(17, 17, 17)", "rgb(110, 110, 115)"), ("dark", "rgb(0, 0, 0)", "rgb(255, 255, 255)", "rgb(152, 152, 159)")):
+        ev("(t) => { S.theme = t; draw() }", t)
+        x = ev("""(() => { const g = q => getComputedStyle(document.querySelector('#scr ' + q)); const L = [...document.querySelectorAll('#scr .lock .lc em')].map(e => getComputedStyle(e).color);
+                   return [g('.lock').backgroundColor, g('.lock').backgroundImage, g('.lock').color, g('.lmore').color, L[0], L[2], g('.lc').backgroundColor] })()""")
+        run.need(x == [bg, "none", fg, gr, ORANGE, gr, "rgba(0, 0, 0, 0.06)" if t == "light" else "rgba(255, 255, 255, 0.13)"], "색 %s %r" % (t, x))
+    ev("S.theme = 'light'; draw()")
+    both(pg, shot, "n1_many")
+    # 요약 줄 (맨 끝 것) · 답이 비면 메모 · 그것도 비면 「다 됨」
+    texts = ev("['c:4'].map(i => lockText(find(i))).concat([{ state: 'done', text: '', note: '▸ 요약: 한 줄' }, { state: 'done', text: '▸ 다음: 가 | 나', note: '' }, { state: 'done', text: '## 머리\\n글', note: '' }, { state: 'question', note: '' }, { state: 'question', req: { kind: 'perm', tool: 'Bash' } }].map(lockText))")
+    run.need(texts == ["견적 세 곳을 견줌", "한 줄", "다 됨", "머리", "질문 있음", "허락 요청: Bash"], "둘째 줄 글 %r" % texts)
+    # 상태 줄: 왼쪽 PC · 오른쪽 와이파이 · 배터리
+    s = ev(r"""(() => { const r = q => document.querySelector('#scr .lock .lks ' + q).getBoundingClientRect(), L = document.querySelector('#scr .lock').getBoundingClientRect(), z = L.width / 360;
+      return [(r('.nb').left - L.left) / z, (L.right - r('.bt').right) / z, r('.lk').left > r('.nb').right, document.querySelector('#scr .lock .lks').innerText.replace(/\s+/g, ' ')] })()""")
+    run.need(abs(s[0] - 22) < 1 and abs(s[1] - 20) < 1.5 and s[2] and s[3].split() == ["PC", "76%"], "상태 줄 %r" % s)
+    ev("window.__bl = brainLink; brainLink = () => 'off'; draw()")
+    run.need(ev("document.querySelector('#scr .lock .nb').innerText") == "PC 끊김", "끊김 글")
+    i = ev("(() => { const s = getComputedStyle(document.querySelector('#scr .lock .nb i')), n = getComputedStyle(document.querySelector('#scr .lock .nb')); return [s.backgroundColor, s.borderTopStyle, n.color] })()")
+    run.need(i == ["rgba(0, 0, 0, 0)", "solid", "rgb(110, 110, 115)"], "빈 고리 · 회색 %r" % i)
+    both(pg, shot, "n1_off")
+    ev("brainLink = window.__bl; window.__m = meetTick; meetTick = () => {}; meet = { t0: Date.now() - 760500, q: [], live: {} }; draw()")
+    run.need(ev("document.querySelector('#scr .lock .lrec').innerText.trim()") == "녹음 12:40", "녹음 알약")
+    both(pg, shot, "n1_rec")
+    ev("meet.t0 = Date.now() - 3760500; draw()")
+    run.need(ev("document.querySelector('#scr .lock .lrec').innerText.trim()") == "녹음 1:02:40", "한 시간부터")
+    # 글자 크게 + 끊김 + 녹음 = 안 겹침 (넘치면 시계만)
+    ev("meet.t0 = Date.now() - 760500; brainLink = () => 'off'; S.zoom = 1.3; layout(); draw()")
+    fit = "(() => { const L = document.querySelector('#scr .lock'), r = q => L.querySelector(q).getBoundingClientRect(), t = L.querySelector('.lrec'); return [r('.lrec').right < r('.dst').left && r('.lrec').left > r('.nb').right, t.scrollWidth <= t.offsetWidth && t.offsetHeight < 30, t.innerText.trim(), r('.bt').right <= L.getBoundingClientRect().right] })()"
+    run.need(ev(fit) == [True, True, "12:40", True], "크게 · 녹음 알약 %r" % ev(fit))
+    shot("n1_rec_big")
+    ev("window.__w = meetWhy; meetWhy = () => ''; try { window.__m() } finally { meetWhy = window.__w }")
+    run.need(ev(fit) == [True, True, "12:40", True], "크게 · 초가 바뀐 뒤 %r" % ev(fit))
+    ev("brainLink = window.__bl; S.zoom = 1; layout()")
+    ev("meet = null; meetTick = window.__m; draw()")
+    # 글자 크게 = 시계 안 덮음 · 안 넘침
+    for z in (1.3, 1, 0.65):
+        ev("(z) => { S.zoom = z; layout(); draw() }", z)
+        x = ev("""(() => { const q = s => document.querySelector('#scr .lock ' + s), c = q('.lclock'), l = q('.lcards'); return [l.offsetTop >= c.offsetTop + c.offsetHeight, c.scrollWidth <= document.querySelector('#scr').offsetWidth,
+                  document.querySelectorAll('#scr .lock .lc').length, (q('.lmore') || {}).textContent] })()""")
+        run.need(x[0] and x[1] and x[2] + int((x[3] or "외 0").split()[1]) == 4, "글자 %s %r" % (z, x))
+        shot("n1_zoom%s" % z)
+    ev("S.zoom = 1; layout(); draw()")
+    # 늘 어두운 화면 (카메라) 에서 꺼도 화면 모드를 따름
+    ev("stack.push({ v: 'photo', id: 'x', sel: 0 }); draw()")
+    run.need(ev("document.querySelector('#scr').classList.contains('light')"), "사진 화면에서 꺼도 밝은 잠금")
+    ev("stack = [stack[0]]; draw()")
+    crowd(pg, fx, run, FIVE[:2][1:])
+    ev("devStat.battery = 76; devStat.charging = LINK.chg = false; hvScreen()")
+    run.need(len(ev(CARDS)) == 1 and ev(MORE) == "", "물음 하나")
+    both(pg, shot, "n1_one")
+    ev("seen.add(qkey(find('c:2'))); draw()")
+    run.need(ev(CARDS) == [], "열어 본 물음 = 안 나옴")
+    both(pg, shot, "n1_calm")
+
+
+def n2(pg, fx, run, shot):
+    """충전 중 화면 = 같은 모양 + 모든 세션 넷까지 (물음 → 새 답 → 멈춤 → 일하는 중)."""
+    ev = pg.evaluate
+    crowd(pg, fx, run, FIVE)
+    ev("devStat.battery = 60; devStat.charging = true; S.theme = 'light'; seen.add(qkey(find('c:2'))); hvScreen()")
+    run.need(ev("BOARD.shown"), "충전 중 화면")
+    got = [x[:2] for x in ev(CARDS)]
+    run.need(got == [["물음", LONG], ["물음", "배포"], ["새 답", "위키 정리"], ["새 답", "견적표"]] and ev(MORE) == "외 2", "본 물음도 · 넷까지 %r %s" % (got, ev(MORE)))
+    t = ev("document.querySelector('#scr .lock').innerText")
+    run.need("상태판" not in t and "충전 중" not in t and "⚡60%" in t.replace(" ", ""), "글 %r" % t)
+    both(pg, shot, "n2_many")
+    ev("sleepAt = Date.now() - 61000; draw()")
+    run.need(ev("document.querySelectorAll('#scr .lock .lc')[0].offsetHeight") > 0, "충전 중 = 60 초 뒤에도 보임")
+    crowd(pg, fx, run, [FIVE[1], FIVE[5], FIVE[6], FIVE[4]])
+    ev("devStat.battery = 60; devStat.charging = true; hvScreen()")
+    got = ev(CARDS)
+    run.need([x[0] for x in got] == ["물음", "멈춤", "일하는 중"] and got[1][2] == "오류 · 연결 끊김" and got[2][2].startswith("그림 그리는 중 · "), "멈춤 · 일하는 중 · 본 답은 없음 %r" % got)
+    both(pg, shot, "n2_all")
+    ev("MUSE.pick(find('c:2'), MUSE.opts(find('c:2')).list[0], true); draw()")
+    run.need([x[0] for x in ev(CARDS)] == ["멈춤", "일하는 중"], "방금 답한 물음 = 뺌")
+    ev("devStat.charging = false; input(); BOARD.manual = true; draw()")
+    run.need(ev("BOARD.shown") and "닫기" not in ev("document.querySelector('#scr .lock').innerText"), "손으로 연 상태판 = 같은 모양")
+    ky.Keys(pg).press("C", wait=200)
+    run.need(not ev("BOARD.shown") and not ev("sleeping"), "아무 키 = 닫기")
+
+
+def n3(pg, fx, run, shot):
+    ks, ev = ky.Keys(pg), pg.evaluate
+    tw.fresh(pg, fx, run)
+    d = ev("SETTINGS.map(d => [d.key, d.label, (d.opts || []).map(o => o[1]).join(), d.def])")
+    i = [x[0] for x in d].index("hapCh")
+    run.need(d[i + 1] == ["dimMin", "화면 어둡게", "10분 뒤,30분 뒤,안 함", 10], "설정 줄 %r" % d[i + 1])
+    ms.go_tab(run, "set")
+    ev("curS().sel = SETTINGS.findIndex(d => d.key === 'dimMin'); draw()")
+    both(pg, shot, "n3_row")
+    ev("S.dimMin = 10; stack[0].tab = 0; draw()")
+    dim = "document.body.classList.contains('dim')"
+    br = "getComputedStyle(document.querySelector('#scrwrap')).filter"
+    ev("lastInput = Date.now() - 599000; lastChange = Date.now(); poll()")
+    run.need(not ev(dim), "10 분 전 = 그대로")
+    for key in ("D", "R", "kVoice", "L1", "C"):
+        ev("lastInput = Date.now() - 601000; lastChange = Date.now(); poll()")
+        run.need(ev(dim) and ev(br) == "brightness(0.12)", "10 분 = 12%% (%s · %s)" % (key, ev(br)))
+        if key == "D":
+            shot("n3_dim")
+        if key == "L1":
+            run.hold("l", 300)
+        else:
+            ks.press(key, wait=120)
+        run.need(not ev(dim), "%s = 밝아짐" % key)
+    ev("lastInput = Date.now() - 601000; stack = [stack[0]]; stack[0].tab = 0; draw(); window.__t = tabNow().sid; poll()")
+    ks.press("R", wait=400)
+    run.need(ev("tabNow().sid !== window.__t"), "어두울 때 누른 키도 먹음")
+    ev("gameStart('stars'); lastInput = Date.now() - 601000; poll()")
+    run.need(not ev(dim), "게임 = 안 어두움")
+    ev("gameStop(true); S.dimMin = 0; lastInput = Date.now() - 6010000; poll()")
+    run.need(not ev(dim), "안 함")
+    fx["GET /api/settings"] = {"dimMin": 30}
+    ev("loadSettings()")
+    run.wait("S.dimMin === 30", "저장된 값을 씀")
+
+
+def n4(pg, fx, run, shot):
+    """물음에 답하면 확인 글이 사라질 때 다음 물음 세션으로."""
+    ks, ev = ky.Keys(pg), pg.evaluate
+    q = lambda n: ("c:%d" % n, "세션 %d" % n, "question", {"req": ask("q:%d" % n, "%d 번 물음" % n, "하나", "둘")})  # noqa: E731
+    sid = "tabNow().sid"
+    answer = "(i) => { const s = find(i); MUSE.pick(s, MUSE.opts(s).list[0], %s, %s) }"
+
+    def start(at, rows):
+        crowd(pg, fx, run, rows)
+        ev("(a) => { stack = [stack[0]]; stack[0].tab = TABS.findIndex(t => t.sid === a); draw() }", at)
+
+    rows = [q(1), q(2), ("c:3", "세션 3", "working", {}), q(4)]
+    start("c:2", rows)
+    ev(answer % ("true", "false"), "c:2")
+    pg.wait_for_timeout(1100)
+    run.need(ev(sid) == "c:2", "「보냄」 이 떠 있는 동안 = 그 자리")
+    ev("window.__s = 0; window.__h = hvSlide; hvSlide = (...a) => { window.__s = a[0]; window.__h(...a) }; window.__n = HAPLOG.length")
+    run.wait("tabNow().sid === 'c:4'", "1.5 초 뒤 = 오른쪽 가장 가까운 물음", 1500)
+    run.need(ev("window.__s") == 1 and ev("HAPLOG.length === window.__n") and ev("stack.length") == 1, "옆으로 밀림 · 진동 없음 · 안 쌓임")
+    ev("(i) => { const s = find(i); MUSE.pick(s, MUSE.opts(s).list[0], false, true) }", "c:4")
+    pg.wait_for_timeout(2200)
+    run.need(ev(sid) == "c:4" and ev("!!pendingSend"), "되돌리기 띠 3 초 동안 = 그 자리")
+    run.wait("tabNow().sid === 'c:1'", "오른쪽에 없으면 맨 왼쪽부터", 2500)
+    ev(answer % ("true", "false"), "c:1")
+    pg.wait_for_timeout(2200)
+    run.need(ev(sid) == "c:1", "더 없으면 그 자리")
+    # 취소 · 다시 물어봐 · 딴 데로 감 · 꺼짐 · 거절
+    start("c:2", rows)
+    ev(answer % ("false", "true"), "c:2")
+    ks.press("kVoice", wait=300)
+    pg.wait_for_timeout(3600)
+    run.need(ev(sid) == "c:2", "취소 = 안 넘어감")
+    ev("(i) => { const s = find(i); MUSE.pick(s, { act: 'again' }, true) }", "c:2")
+    pg.wait_for_timeout(2000)
+    run.need(ev(sid) == "c:2", "「다시 물어봐」 = 안 넘어감")
+    start("c:2", rows)
+    ev(answer % ("true", "false"), "c:2")
+    ks.press("L", wait=300)
+    at = ev(sid)
+    pg.wait_for_timeout(1900)
+    run.need(at != "c:2" and ev(sid) == at, "그새 딴 데로 감 = 그대로")
+    start("c:2", rows)
+    ev(answer % ("true", "false"), "c:2")
+    ev("hvScreen()")
+    pg.wait_for_timeout(1900)
+    ev("HV.jump = null; input()")
+    pg.wait_for_timeout(400)
+    run.need(ev(sid) == "c:2", "화면을 끔 = 안 넘어감")
+    start("c:2", rows)
+    fx["POST /api/answer"] = {"ok": False, "error": "이미 닫힌 물음"}
+    ev(answer % ("true", "false"), "c:2")
+    pg.wait_for_timeout(2200)
+    run.need(ev(sid) == "c:2", "답이 거절됨 = 안 넘어감")
+    fx.pop("POST /api/answer")
+    # 누르고 있으면 뗄 때까지
+    start("c:2", rows)
+    ev(answer % ("true", "false"), "c:2")
+    ks.down("C")
+    pg.wait_for_timeout(450)
+    pg.wait_for_timeout(1500)
+    run.need(ev(sid) == "c:2", "누르고 있는 동안 = 기다림")
+    ks.up()
+    # 넘어갈 세션이 그새 닫힘 = 그때 줄에서 다시
+    start("c:2", rows)
+    ev(answer % ("true", "false"), "c:2")
+    w.sess(fx, "c:4").update(state="done", req=None, text="끝")
+    w.bump(fx, "t")
+    ev("poll()")
+    run.wait("tabNow().sid === 'c:1'", "그새 닫힌 물음은 건너뜀", 3000)
+    # 허락 · 말로 답
+    start("c:1", [("c:1", "허락", "question", {"req": DANGER_Q}), q(2)])
+    ev("(i) => { const s = find(i); MUSE.pick(s, { act: 'allow' }, true) }", "c:1")
+    run.wait("tabNow().sid === 'c:2'", "허락도", 3000)
+    # 말로 답 (L1): 되돌리기 띠 3 초 뒤
+    start("c:2", rows)
+    fx["POST /api/voice"]["text"] = "1번"
+    ks.press("D", wait=300)
+    run.hold("l", 1000)
+    run.wait("!!pendingSend", "말로 고름")
+    run.need(ev(sid) == "c:2", "띠가 떠 있는 동안 = 그 자리")
+    run.wait("tabNow().sid === 'c:4'", "말로 답해도", 4500)
+    # 다음 후보 (끝난 세션) = 안 넘어감
+    nx = {"id": "n:1", "kind": "next", "options": ["하나 더", "그만"]}
+    start("c:1", [("c:1", "끝남", "done", {"req": nx, "text": "끝", "old": 1}), q(2)])
+    ev(answer % ("true", "false"), "c:1")
+    pg.wait_for_timeout(2200)
+    run.need(ev(sid) == "c:1", "다음 후보 고르기 = 안 넘어감")
+
+
+ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17, n1, n2, n3, n4)}
 
 
 def main(argv=None):

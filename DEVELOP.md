@@ -39,10 +39,10 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `local.py` · `webapp.py` | PC 안 문 · 웹앱 (127.0.0.1 에서만) |
 | `permit.py` · `permit_mcp.py` | 클로드 허락을 기기에 묻기 · 1.6.0 도구 `reply_draft` (받은 말 답장을 맡김, 보내기는 기기에서) |
 | `appask.py` · `appask.ps1` | PC 클로드 데스크톱 앱의 객관식을 기기에서 답하기 (UI Automation, 윈도우만) |
-| `viewer.py` | 답 속 PDF · HTML · 그림 → 쪽 JPEG |
+| `viewer.py` | 답 속 PDF · HTML · 그림 → 쪽 JPEG. AI 글에 나온 드라이브 경로만, 서버 공유는 `config.json` 의 `view_servers` (서버 이름 목록, 기본 빈 것) 에 적은 서버만. HTML 은 인터넷 · 다른 폴더에 못 닿게 인쇄 |
 | `devapps.py` · `stt.py` | 가상 기기 앱 (말하기 · 사진 · 녹음 · 게임 세이브) · 받아쓰기 (제미나이 API) = 말하기 (`/api/voice`) · 녹음 중 실시간 자막만. 녹음이 끝난 뒤 받아쓰기 · 요약은 1.6.0 에서 뺌 (소리 파일 경로를 세션에 넘기면 세션이 함) |
 | `devfw.py` | 기기 펌웨어 새 판 나눠 주기 · 고장 기록 받기 |
-| `webpush.py` | 폰 알림 (웹 푸시): 질문 · 멈춤 (한도 · 로그인 풀림 · 오류) · 직접 켠 세션의 끝. 폰 앱이 `GET /api/web/notes` 로 받아 가는 동안 폰 크롬 (`/api/push/sub` 의 `phone: true`) 은 쉼, 15 초 안에 안 받아 가면 크롬으로 (1.6.15) |
+| `webpush.py` | 폰 알림 (웹 푸시): 멈췄을 때 (한도 · 로그인 · 오류) 와 폰 녹음이 끊겼을 때만. 폰 앱이 `GET /api/web/notes` 로 받아 가는 동안 폰 크롬 (`/api/push/sub` 의 `phone: true`) 은 쉼, 15 초 안에 안 받아 가면 크롬으로 (1.6.15) |
 | `update.py` | `hermes update`: 깃허브 태그로 바꾸기 + 펌웨어 받기 |
 | `setup.py` · `winsetup.py` · `winjob.py` · `mdns.py` | doctor · 윈도우 설정 (방화벽 · 자동 시작) · 자식 프로세스 같이 끄기 · 사내망 알림 |
 | `accounts.py` · `titles.py` · `consent.py` · `plugins.py` | 클로드 계정 여럿 · 세션 이름 · 제미나이 동의 · 덧붙이기 |

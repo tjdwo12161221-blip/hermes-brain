@@ -15,7 +15,7 @@ acct = 계정 표시 이름 (기본 계정 · 다른 AI = ""). id 앞붙임은 �
 PC 앱 질문 (1.4, apps = appask.AppAsk): 기기에 올린 PC 세션이 데스크톱 앱 질문 창에서 기다리면 같은 객관식을
 req (kind ask, id "<세션 id>:a-<6 자>") 로 띄움. 기기 답 → apps 가 앱 창 보기를 대신 누름 (앱 창은 그대로 떠 있음).
 끝나면 알림 (1.4.23, 종): set_bell 로 켠 세션 = 줄에 bell 참. 그 세션이 끝 (done) 으로 바뀌면 종을 끄고
-rang {"at", "id", "title", "text"} 을 새로 씀 (기기 = at 이 커지면 진동) + on_ring(줄) (폰 알림). 메모리에만 (뇌를 끄면 잊음).
+rang {"at", "id", "title", "text"} 을 새로 씀 (기기 = at 이 커지면 진동) + on_ring(줄). 메모리에만 (뇌를 끄면 잊음).
 AI 무전기 (1.5.0): send = 말 보내기 · 끼어들기 (cut) → {ok, how (app · sent · queued), mid, error}, cid 로 두 번 안 넣음.
   보낸 말 = outbox (outbox.py) → 세션 줄 outbox [{mid, text, at, st}] (있을 때만). outbox_cancel = 대기열에서 빼기.
   세션 줄 ch = 1~4 채널 (고정 세션 = 기기 설정 pins 순서, 나머지 = id 해시). answer {again} = 되묻기 말.
@@ -78,7 +78,7 @@ class Brain:
         self.bells = set()                             # 끝나면 알릴 세션 id (1.4.23)
         self._last_st = {}                             # 세션 id → 지난 목록의 상태 (종 울림 판단)
         self.rang = None                               # 마지막 울림 {"at", "id", "title", "text"}
-        self.on_ring = None                            # 울릴 때 부름 (줄) → 폰 알림
+        self.on_ring = None                            # 울릴 때 부름 (줄)
         self.outbox = Outbox(clock, outbox_file)                    # 보낸 말 · 수신 확인 · cid (1.5.0)
         self.msgs = None                               # 받은 말 · 답장 준비 (1.6.0, msgs.Msgs)
         for a in agents:
@@ -262,7 +262,7 @@ class Brain:
                 try:
                     self.on_ring(r)
                 except Exception:
-                    log.exception("종 폰 알림 실패")
+                    log.exception("종 on_ring 실패")
 
     def set_bell(self, sid, on):
         """끝나면 알림 켜기 · 끄기 → 오류 글 또는 None."""
