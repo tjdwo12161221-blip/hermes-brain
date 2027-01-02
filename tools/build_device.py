@@ -43,7 +43,8 @@ BRAIN_API = ("/api/state", "/api/session", "/api/settings", "/api/tell", "/api/n
              "/api/bell", "/api/phrases", "/api/pc/key",                              # 1.4.23 끝나면 알림   # 1.4.12 폰 알림 (가상 기기만, 머리 줄 「알림」)
              "/api/outbox/cancel", "/api/cut",                                        # 1.5 보낼 말 취소 · 끼어들기
              "/api/msgs", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop",   # 1.6 텔레 · 메일 · 답장
-             "/api/recs/hand", "/api/gal/hand")                                       # 1.6 녹음 · 사진 넘기기
+             "/api/recs/hand", "/api/gal/hand",                                       # 1.6 녹음 · 사진 넘기기
+             "/api/callhide")                                                         # 1.6.26 통화 상대 숨기기
 LOCKED = "로그인이 필요해요"
 LOGOS = ("claude", "gemini")
 # 화면 글에서 바꿀 내부 낱말 (긴 것 먼저) · 바꾼 뒤 남으면 실패. 뇌와의 연결 = 「뇌」, 그 밖 = PC

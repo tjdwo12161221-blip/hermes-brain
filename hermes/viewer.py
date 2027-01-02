@@ -150,6 +150,7 @@ def print_html(src, out, folder):
     prof = tempfile.mkdtemp(prefix=PROF)
     args = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
             "--proxy-server=http://127.0.0.1:%d" % sv.server_address[1], "--proxy-bypass-list=<-loopback>",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",      # WebRTC 가 프록시를 비켜 UDP 로 나가지 않게. 엣지 159 는 이 인자를 안 들음 (01/02 재 봄)
             "--user-data-dir=" + prof, "--no-pdf-header-footer", "--virtual-time-budget=5000",
             "--print-to-pdf=" + str(out), "http://%s/page" % sv.host]
     try:

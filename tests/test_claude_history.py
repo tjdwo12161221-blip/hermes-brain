@@ -145,7 +145,7 @@ def test_feed_open_turn_not_final_and_api_error(tmp_path):
     err = A("API Error: overloaded", stop=None, isApiErrorMessage=True)
     p = write(tmp_path, [U("둘"), err], sid=sid_n(2), age=1)
     assert ch.feed(p)["feed"][0]["items"] == [{"t": "[오류] AI 쪽이 바빠 멈췄어요 · 잠시 뒤 「이어서 해 줘」 라고 보내 보세요 (API Error: overloaded)", "final": True}]
-    assert ch.info(p)["state"] == "done"
+    assert ch.info(p)["state"] == "stalled"
 
 
 def test_reverse_read_across_chunks_and_big_tool_lines(tmp_path, monkeypatch):

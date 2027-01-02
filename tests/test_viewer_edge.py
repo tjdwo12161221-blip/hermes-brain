@@ -122,8 +122,9 @@ def test_other_files_not_drawn(box, monkeypatch):
 
 
 def test_endless_script_cleans_up(box, monkeypatch):
-    look = os.path.join(tempfile.gettempdir(), "hermes-edge-*")
-    before = set(glob.glob(look))
+    tmp = box.d / "t"                                    # 이 시험만의 임시 폴더 (나란히 도는 다른 시험의 엣지 프로필을 세지 않게)
+    tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp))
     monkeypatch.setattr(viewer, "EDGE_S", 6)
     assert box.draw("<script>for(;;);</script>") is None
-    assert set(glob.glob(look)) - before == set() and list((box.d / "view").iterdir()) == []
+    assert glob.glob(str(tmp / "hermes-edge-*")) == [] and list((box.d / "view").iterdir()) == []

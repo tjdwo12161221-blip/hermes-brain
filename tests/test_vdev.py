@@ -113,10 +113,11 @@ def test_same_answers_as_gate(start):
 
 
 def no_recs(m, p, got):
-    """가상 기기 GET /api/state 의 recs (카드 없음 = []) · accts (새 세션 계정) 를 떼어 기기 문 응답과 비교."""
+    """가상 기기 GET /api/state 의 recs (카드 없음 = []) · hidden_calls · accts (새 세션 계정) 를 떼어 기기 문 응답과 비교."""
     code, obj = got
     if m == "GET" and p.split("?")[0] == "/api/state" and code == 200:
         assert obj.pop("recs") == []
+        assert obj.pop("hidden_calls") == []
         assert isinstance(obj.pop("accts"), list)
         assert isinstance(obj.pop("full"), dict)
     return code, obj

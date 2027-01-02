@@ -1,19 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDownIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { call, errText } from "./api"
+import { useBrain } from "./brain"
 import { size } from "./format"
 import { Group, Head } from "./More"
 
 // 1.6.6 녹음 목록: 기기 회의 녹음 + 폰에서 가져온 녹음 전부 (보낸 것 · 치운 것도). 듣고 · 이름 붙이고 · 다시 보냄.
+// 1.6.26 숨긴 통화 상대 (기기 통화 카드 → 「이 사람 통화 숨기기」) = 맨 아래 접어 둠, 펼치면 사람마다 다시 보이기.
 
-type Rec = { id: string; kind: string; at: string; dur: number; status: string; title: string; sent_to: string; size: number; miss?: { at: number; s: number }[] }
+type Rec = { id: string; kind: string; who?: string; at: string; dur: number; status: string; title: string; sent_to: string; size: number; miss?: { at: number; s: number }[] }
 type Ses = { id: string; title: string }
 
 const NAME_N = 60
@@ -37,6 +39,7 @@ const nameOf = (r: Rec) => r.title || when(r.at) + " " + r.kind
 export function RecsPane() {
   const [recs, setRecs] = useState<Rec[] | null>(null)
   const [ses, setSes] = useState<Ses[]>([])
+  const [hid, setHid] = useState<string[]>([])
   const [err, setErr] = useState("")
   const [open, setOpen] = useState<string | null>(null)
   const [show, setShow] = useState<keyof typeof SHOW>("all")
@@ -44,9 +47,10 @@ export function RecsPane() {
 
   const load = useCallback(async () => {
     try {
-      const [a, b] = await Promise.all([call<{ recs: Rec[] }>("/api/recs"), call<{ sessions: Ses[] }>("/api/state")])
+      const [a, b] = await Promise.all([call<{ recs: Rec[] }>("/api/recs"), call<{ sessions: Ses[]; hidden_calls?: string[] }>("/api/state")])
       setRecs(a.recs)
       setSes(b.sessions || [])
+      setHid(b.hidden_calls || [])
       setErr("")
     } catch (e) {
       setErr(errText(e))
@@ -56,9 +60,13 @@ export function RecsPane() {
     load()
   }, [load])
 
-  const calls = (recs || []).filter((r) => r.kind === "통화").length
-  const mixed = calls > 0 && calls < (recs || []).length
-  const list = (recs || []).filter((r) => !mixed || show === "all" || (r.kind === "통화") === (show === "call"))
+  const isHid = (r: Rec) => r.kind === "통화" && !!r.who && hid.includes(r.who)
+  const seen = (recs || []).filter((r) => !isHid(r))
+  const hidden = (recs || []).filter(isHid)
+  const calls = seen.filter((r) => r.kind === "통화").length
+  const mixed = calls > 0 && calls < seen.length
+  const row = (r: Rec) => <RecRow key={r.id} r={r} ses={ses} open={open === r.id} toggle={() => setOpen((o) => (o === r.id ? null : r.id))} load={load} />
+  const list = seen.filter((r) => !mixed || show === "all" || (r.kind === "통화") === (show === "call"))
   return (
     <>
       <Head title="녹음 목록" desc="기기로 녹음한 것과 폰에서 온 것 전부예요. 이미 보냈거나 치운 녹음도 여기 남아 있어요" />
@@ -85,9 +93,7 @@ export function RecsPane() {
       )}
       {list.length > 0 && (
         <Group>
-          {list.slice(0, n).map((r) => (
-            <RecRow key={r.id} r={r} ses={ses} open={open === r.id} toggle={() => setOpen((o) => (o === r.id ? null : r.id))} load={load} />
-          ))}
+          {list.slice(0, n).map(row)}
           {list.length > n && (
             <Button variant="ghost" className="h-12 w-full rounded-none border-t text-info-foreground" onClick={() => setN(n + PAGE)}>
               {list.length - n}개 더 보기
@@ -95,7 +101,50 @@ export function RecsPane() {
           )}
         </Group>
       )}
+      {hidden.length > 0 && !(mixed && show === "rec") && <HiddenCalls recs={hidden} row={row} load={load} />}
     </>
+  )
+}
+
+function HiddenCalls({ recs, row, load }: { recs: Rec[]; row: (r: Rec) => ReactNode; load: () => Promise<void> }) {
+  const { flash } = useBrain()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState("")
+  const names = [...new Set(recs.map((r) => r.who || ""))]
+
+  async function show(name: string) {
+    setBusy(name)
+    try {
+      await call("/api/callhide", { name, on: false })
+      flash("「" + name + "」 통화 다시 보여요")
+      await load()
+    } catch (e) {
+      flash(errText(e))
+    }
+    setBusy("")
+  }
+  return (
+    <Group>
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger className="flex min-h-12 w-full items-center gap-3 px-4 py-2.5 text-left text-sm font-medium text-muted-foreground outline-none hover:bg-muted/50 focus-visible:bg-muted">
+          <span className="flex-1">숨긴 통화 {recs.length}</span>
+          <ChevronDownIcon className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          {names.map((name) => (
+            <div key={name} className="border-t">
+              <div className="flex items-center gap-3 bg-muted/40 py-1.5 pr-2 pl-4">
+                <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+                <Button variant="ghost" className="h-11 text-info-foreground" isLoading={busy === name} disabled={!!busy} aria-label={name + " 통화 다시 보이기"} onClick={() => show(name)}>
+                  다시 보이기
+                </Button>
+              </div>
+              {recs.filter((r) => r.who === name).map(row)}
+            </div>
+          ))}
+        </CollapsibleContent>
+      </Collapsible>
+    </Group>
   )
 }
 

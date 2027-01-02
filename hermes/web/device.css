@@ -376,6 +376,7 @@ body.dim #scrwrap { filter: brightness(.12) }   /* 오래 안 만짐 = 화면 �
 #scr.light .op.sub { color: #6d6d72 } #scr.light .op.sub.sel { color: #000 } #scr.light .op .no { color: #8e8e93 } #scr.light .op.sel .no { color: #3a3a3c }
 #scr.light .op.allow.sel { background: var(--green); color: #fff } #scr.light .op.deny.sel { background: var(--red); color: #fff }
 #scr.light .op.set .sv { color: var(--blue) } #scr.light .op.set.sel .sv { color: #0058c4 }
+#scr:not(.light) .op.set.sel .sv, #scr:not(.light) .op.set.edit .sv { color: #8fb8ff }   /* 1.6.26 어두운 화면: 고른 줄의 값이 안 읽히던 것 */
 #scr.light .vc .sub, #scr.light .mempty span, #scr.light .sh .mtime, #scr.light .uv2 .stale { color: #8e8e93 }
 #scr.light .mv .s, #scr.light .tr, #scr.light .cinfo, #scr.light .uv2 .ring .rr { color: #3a3a3c } #scr.light .mv .lv, #scr.light .sh .mbar { background: #e5e5ea }
 #scr.light .uv2 .ring { background: #fff } #scr.light .uv2 .ring svg circle:first-child { stroke: #e5e5ea }

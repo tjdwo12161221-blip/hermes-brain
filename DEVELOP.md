@@ -81,6 +81,7 @@ PC 브라우저 ── http 127.0.0.1:47621 ── PC 안 문 local.py ─┘   
 | `GET /api/state` 의 `recs` | 1.6.6 부터 기기 문도 줌 (전엔 가상 기기만) |
 | `POST /api/meet/chunk?id=&seq=&t=` | 녹음 조각 (16 kHz · 16 bit · 모노). `t` = 녹음 시작부터 이 조각까지 초 (안 넣어도 됨, 1.6.3): 소리 길이보다 3 초 넘게 앞서면 카드 `miss` `[{at, s}]` 에 빠진 곳으로 적음. 이미 들어간 `seq` = 200 으로 무시, 마무리된 녹음에 새 조각이 오면 다시 열어 이어 붙임, 409 = 뇌에 없는 녹음 (새로 시작해서 이어 감). 끊어 보기 시험 = `tools/check_web_meet.py` |
 | `POST /api/recs/hand` `{ids, sid, text?, cid?}` | 녹음 (회의 녹음 카드 id) 을 세션에 「[녹음 · 시각 · 길이] wav 경로」 로 넘김 (1.6.0). 받아쓰기는 그 세션이 |
+| `POST /api/callhide` `{name, on}` | 통화 상대 숨기기 · 다시 보이기 (1.6.26). `name` = 통화 카드의 `who`. `{ok, how, error}`, 64 명을 넘으면 409. `/api/state` 의 `hidden_calls` = 숨긴 이름들. 숨긴 사람 통화는 `recs` 에서만 빠지고 카드 · 소리 · `/api/recs` 는 그대로 |
 | `POST /api/gal/hand` `{ids, sid, text?, cid?}` | 사진 여러 장 → 「[사진 N 장]」 + 경로들. id = `POST /api/photo` (sid 없이 = 저장만) 가 돌려준 `id` |
 | `GET /dev/fw/info?chip=` · `GET /dev/fw/bin?chip=&sha=&off=&n=` | 펌웨어 새 판 알림 · 조각 |
 | `POST /dev/crash?kind=&id=&chip=` | 고장 기록 올리기 |

@@ -6,7 +6,8 @@
 보는 것: s1 갤러리 = 「열기」 를 눌러야 사진 · s2 뒤로 키 길게 0.5 초 · s3 잠금 60 초 뒤 꺼짐 · s4 불빛 (주황 하나) · s5 처음 키 안내 없음 ·
 k1 설정 값 좌우 · k2 키 이름 · k3 화면 키 오래 · k4 한글 숫자 · k5 긴 이름 두 줄 · k6 말하는 중 화면 키 · k7 받은 말에 L1 · k8 끊긴 때 사진 L1 ·
 k9 「새 녹음」 먼저 · k10 카메라 3 분 · k11 물음이 열린 세션 · k15 게임 켜는 중 · k16 뷰어 2 배 · k17 알림 끔 ·
-n1 잠금 화면 (아이폰식 · 두 줄 카드) · n2 충전 중 화면 (모든 세션) · n3 화면 어둡게 · n4 답한 뒤 다음 물음으로.
+n1 잠금 화면 (아이폰식 · 두 줄 카드) · n2 충전 중 화면 (모든 세션) · n3 화면 어둡게 · n4 답한 뒤 다음 물음으로 ·
+n5 화면 모드 · n6 보내기 · 저장 실패 = 짧게 두 번 · n7 오류로 멈춘 세션 (불빛 · 잠금 카드) · n8 끝 불빛 = 그 뒤 세션들.
 """
 import copy
 import json
@@ -479,7 +480,7 @@ def n1(pg, fx, run, shot):
     ev("devStat.battery = 76; devStat.charging = false; LINK.chg = false; S.theme = 'light'; hvScreen()")
     got = ev(CARDS)
     run.need(got == [["물음", LONG, FIVE[1][3]["req"]["questions"][0]["q"]], ["물음", "배포", "허락 요청: git push"], ["새 답", "위키 정리", "표를 고쳤어요."]], "카드 = 물음 먼저 셋 %r" % got)
-    run.need(ev(MORE) == "외 1", "넘으면 외 N (%s)" % ev(MORE))
+    run.need(ev(MORE) == "외 2", "넘으면 외 N (멈춤도 셈) (%s)" % ev(MORE))
     run.need(ev("document.querySelectorAll('#scr .hvlock, #scr .lhint, #scr .lbar, #scr .hvbat, #scr .board').length") == 0, "옛 것 없음")
     d, c, k, b, p = (ev(LBOX, q) for q in (".ldate", ".lclock", ".lc", ".lc b", ".lc p"))
     run.need((d["y"], d["fs"], d["fw"]) == (78, "21px", "400"), "날짜 %r" % d)
@@ -525,7 +526,7 @@ def n1(pg, fx, run, shot):
         ev("(z) => { S.zoom = z; layout(); draw() }", z)
         x = ev("""(() => { const q = s => document.querySelector('#scr .lock ' + s), c = q('.lclock'), l = q('.lcards'); return [l.offsetTop >= c.offsetTop + c.offsetHeight, c.scrollWidth <= document.querySelector('#scr').offsetWidth,
                   document.querySelectorAll('#scr .lock .lc').length, (q('.lmore') || {}).textContent] })()""")
-        run.need(x[0] and x[1] and x[2] + int((x[3] or "외 0").split()[1]) == 4, "글자 %s %r" % (z, x))
+        run.need(x[0] and x[1] and x[2] + int((x[3] or "외 0").split()[1]) == 5, "글자 %s %r" % (z, x))
         shot("n1_zoom%s" % z)
     ev("S.zoom = 1; layout(); draw()")
     # 늘 어두운 화면 (카메라) 에서 꺼도 화면 모드를 따름
@@ -572,7 +573,8 @@ def n3(pg, fx, run, shot):
     tw.fresh(pg, fx, run)
     d = ev("SETTINGS.map(d => [d.key, d.label, (d.opts || []).map(o => o[1]).join(), d.def])")
     i = [x[0] for x in d].index("hapCh")
-    run.need(d[i + 1] == ["dimMin", "화면 어둡게", "10분 뒤,30분 뒤,안 함", 10], "설정 줄 %r" % d[i + 1])
+    run.need(d[i + 1][:2] == ["_calls", "숨긴 통화 상대"], "채널 진동 다음 = 숨긴 통화 상대 %r" % d[i + 1])
+    run.need(d[i + 2] == ["dimMin", "화면 어둡게", "10분 뒤,30분 뒤,안 함", 10], "설정 줄 %r" % d[i + 2])
     ms.go_tab(run, "set")
     ev("curS().sel = SETTINGS.findIndex(d => d.key === 'dimMin'); draw()")
     both(pg, shot, "n3_row")
@@ -692,7 +694,125 @@ def n4(pg, fx, run, shot):
     run.need(ev(sid) == "c:1", "다음 후보 고르기 = 안 넘어감")
 
 
-ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17, n1, n2, n3, n4)}
+def n5(pg, fx, run, shot):
+    """설정 「화면 모드」: 누르면 바로 바뀜 · PC 에 적음 · 잠금 · 충전 중 화면도 · 다시 열어도 그대로."""
+    ks, ev = ky.Keys(pg), pg.evaluate
+    light = "document.querySelector('#scr').classList.contains('light')"
+    lock = "getComputedStyle(document.querySelector('#scr .lock')).backgroundColor"
+    crowd(pg, fx, run, FIVE)
+    run.need(ev("S.theme") == "light" and ev(light), "처음 = 밝은")
+    L = ev("SETTINGS.map(d => d.key)")
+    i = L.index("theme")
+    run.need(L[i - 1:i + 2] == ["dimMin", "theme", "board"], "줄 자리 %r" % L)
+    ms.go_tab(run, "set")
+    ev("curS().sel = SETTINGS.findIndex(d => d.key === 'theme'); draw()")
+    shot("n5_row_light")
+    ks.press("C", wait=300)
+    run.need(ev("S.theme") == "dark" and not ev(light) and ev("valText(SETTINGS.find(d => d.key === 'theme'))") == "어두운", "누르면 어두운")
+    run.wait("PCS.theme === 'dark'", "PC 에 적음")
+    shot("n5_row_dark")
+    ev("stack[0].tab = 0; draw()")
+    shot("n5_home_dark")
+    ev("devStat.battery = 76; devStat.charging = LINK.chg = false; hvScreen()")
+    run.need(ev(lock) == "rgb(0, 0, 0)", "잠금 화면 = 어두운 %s" % ev(lock))
+    shot("n5_lock_dark")
+    ev("devStat.charging = true; draw()")
+    run.need(ev("BOARD.shown") and ev(lock) == "rgb(0, 0, 0)", "충전 중 화면 = 어두운")
+    shot("n5_board_dark")
+    ev("devStat.charging = false; input(); S.theme = 'light'; draw()")
+    fx["GET /api/settings"] = {"theme": "dark"}
+    ev("loadSettings()")
+    run.wait("S.theme === 'dark'", "PC 에 적힌 값을 씀")
+    run.need(not ev(light), "적힌 값대로 그림")
+    ev("setSetting('theme', 'light')")
+    fx["GET /api/settings"] = {"theme": "light"}
+
+
+def n6(pg, fx, run, shot):
+    ev = pg.evaluate
+    crowd(pg, fx, run, FIVE)
+    ev("navigator.vibrate = () => true; window.__f = window.fetch; 0")
+    hap = "HAPLOG.slice(window.__n).map(h => h.name + ':' + h.why)"
+
+    def go(what, js, want, answer=None):
+        ev("""(a) => { toastT = null; OUTQ.list = []; window.__n = HAPLOG.length;
+              window.fetch = (u, o) => o && o.method === 'POST' ? (a ? Promise.resolve(new Response(JSON.stringify(a[1]), { status: a[0], headers: { 'Content-Type': 'application/json' } })) : Promise.reject(new TypeError('x'))) : window.__f(u, o) }""", answer)
+        ev(js)
+        pg.wait_for_timeout(500)
+        got = ev(hap)
+        run.need([x for x in got if x != "tick:"] == want if want else "double:fail" not in got, "%s %r" % (what, got))
+
+    bad = [400, {"ok": False, "error": "안 돼요"}]
+    one = "doSend({ tell: true, sid: 'c:1', text: '가', msg: '보냄 · 가' }); 0"
+    go("말 보내기 거절", one, ["double:fail"], bad)
+    go("말 보내기 끊김", one, ["double:fail"])
+    go("말 보내기 됨", one, None, [200, {"ok": True, "how": "sent"}])
+    run.need(ev(hap) == ["tick:"], "됨 = 한 번 %r" % ev(hap))
+    go("설정 저장", "setSetting('sound', false); 0", ["double:fail"], bad)
+    go("끝나면 알림", "bellSet(find('c:1')); 0", ["double:fail"], bad)
+    go("자주 쓰는 말", "phrEdit({ add: '가' }, '넣었어요'); 0", ["double:fail"], bad)
+    go("통화 숨기기", "callHide('김철수', true); 0", ["double:fail"], bad)
+    go("녹음한 말", "const c = { v: 'voice', phase: 'rec', target: 'c:1', buf: new Int16Array(8) }; stack.push(c); voiceSend(c); 0", ["double:fail"])
+    ev("stack = [stack[0]]; draw()")
+    go("답장", "const d = { v: 'dsend', id: 'd1' }; dSend(d, { id: 'd1' }); 0", ["double:fail"], bad)
+    ev("window.fetch = window.__f; S.sound = true; window.__n = HAPLOG.length; edge()")
+    run.need(ev(hap) == ["soft:"], "끝에 닿음 = 그대로 약하게 한 번")
+
+
+LEDS = "[1, 2, 3].map(i => +document.getElementById('h' + i).classList.contains('on'))"
+
+
+def n7(pg, fx, run, shot):
+    ev = pg.evaluate
+    why = "클로드 사용 한도를 다 썼어요 · 풀리면 「이어서 해 줘」 라고 보내 보세요"
+    rows = [("c:1", "도면 정리", "stalled", {"note": why}), ("c:2", "견적표", "stalled", {"note": "멈춤"}), ("c:3", "렌더", "working", {"since": 300})]
+    crowd(pg, fx, run, rows)
+    run.need(ev(LEDS) == [1, 0, 0], "오류로 멈춤 = 켜짐 · 내가 멈춤 = 꺼짐 %r" % ev(LEDS))
+    ev("devStat.battery = 76; devStat.charging = LINK.chg = false; hvScreen()")
+    run.need(ev(CARDS) == [["멈춤", "도면 정리", why]], "잠금 카드 %r" % ev(CARDS))
+    pg.wait_for_timeout(500)
+    both(pg, shot, "n7_lock")
+    ev("seen.add(qkey(find('c:1'))); draw()")
+    run.need(ev(CARDS) == [] and ev(LEDS) == [1, 0, 0], "열어 봄 = 카드만 빠지고 불빛은 그대로 (물음과 같음)")
+    # 다시 일하다 같은 까닭으로 또 멈춤 = 새로 알림
+    s = fx["GET /api/state"]["sessions"]
+
+    def to(tag, **kw):
+        s[0].update(kw)
+        w.bump(fx, tag)
+        run.wait("data.v === %s" % json.dumps(fx["GET /api/state"]["v"]), tag, 9000)
+    to("n7w", state="working", note="")
+    run.need(ev(LEDS) == [0, 0, 0], "다시 일함 = 꺼짐")
+    ev("window.__n = HAPLOG.length")
+    to("n7s", state="stalled", note=why)
+    run.need(ev(LEDS) == [1, 0, 0] and ev("HAPLOG.slice(window.__n).some(h => h.name === 'triple' && h.why === 'alert')"), "또 멈춤 = 다시 켜짐 · 진동")
+    ev("sleeping || hvScreen(); draw()")
+    run.need(ev(CARDS)[0][0] == "멈춤", "또 멈춤 = 카드도 다시")
+    ev("wakeScreen(); autoOff = 0; acked.add(qkey(find('c:1'))); draw()")
+    run.need(ev(LEDS) == [0, 0, 0], "「알림 끄기」 = 꺼짐")
+    # 내가 멈추기를 누름 = 기기도 안 울림
+    to("n7w2", state="working", note="")
+    ev("window.__n = HAPLOG.length; hvScreen()")
+    to("n7m", state="stalled", note="멈춤")
+    run.need(ev(LEDS) == [0, 0, 0] and ev("sleeping") and ev("!HAPLOG.slice(window.__n).some(h => h.why === 'alert')") and ev(CARDS) == [], "내가 멈춤 = 불빛 · 진동 · 카드 없음")
+
+
+def n8(pg, fx, run, shot):
+    ev = pg.evaluate
+    work = lambda n: ("c:%d" % n, "세션 %d" % n, "working", {"since": 60})                            # noqa: E731
+    q = lambda n: ("c:%d" % n, "세션 %d" % n, "question", {"req": ask("q:%d" % n, "%d 번 물음" % n)})     # noqa: E731
+    stop = ("c:6", "세션 6", "stalled", {"note": "클로드 로그인이 풀렸어요"})
+    crowd(pg, fx, run, [work(1), work(2), work(3), work(4), work(5), stop])
+    run.need(ev(LEDS) == [0, 0, 1], "뒤 세션이 멈춤 = 끝 불빛 %r" % ev(LEDS))
+    pg.wait_for_timeout(500)
+    shot("n8_last_led")
+    crowd(pg, fx, run, [work(1), work(2), work(3), work(4), ("c:5", "세션 5", "done", {"text": "새 답"})])
+    run.need(ev(LEDS) == [0, 0, 0], "뒤 세션의 새 답 · 일하는 중 = 안 켬 %r" % ev(LEDS))
+    crowd(pg, fx, run, [work(1), q(2), work(3), q(4), q(5), q(6)])
+    run.need(ev("TABS.filter(t => t.sid).slice(0, 4).every(t => find(t.sid).state === 'question')") and ev(LEDS) == [1, 1, 1], "물음은 앞으로 옴 = 셋 다 %r" % ev(LEDS))
+
+
+ALL = {f.__name__: f for f in (s1, s2, s3, s4, s5, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k15, k16, k17, n1, n2, n3, n4, n5, n6, n7, n8)}
 
 
 def main(argv=None):

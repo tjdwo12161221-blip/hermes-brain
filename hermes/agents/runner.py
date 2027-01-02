@@ -43,6 +43,9 @@ def next_opts(text):
     return out[:NEXT_K]
 
 
+STOPPED = "멈춤"             # 사람이 「멈추기」 를 눌러 끝난 차례의 오류 글 (줄 note 로 나감 · 폰 알림 · 기기 불빛은 이것을 뺌)
+
+
 class Cancelled(Exception):
     pass
 
@@ -205,11 +208,13 @@ class Runner:
             try:
                 reply, native2, err = self.run_fn(sid, native, text, files, cancel, **kw)
             except Cancelled:
-                reply, native2, err = None, None, "멈춤"
+                reply, native2, err = None, None, STOPPED
             except Exception as e:                           # 일꾼은 안 죽음
                 reply, native2, err = None, None, "실행 오류: " + one_line(e, 120)
             reply, native2, err = clean_text(reply), clean_text(native2), clean_text(err)   # CLI 출력 속 깨진 글자
             with self.lk:
+                if err and cancel.is_set():                  # 멈추는 사이 도구가 낸 오류 = 그래도 사람이 멈춘 것
+                    err = STOPPED
                 turn.update(reply=reply, err=err, end=self.clock())
                 if native2:
                     s["native"] = native2

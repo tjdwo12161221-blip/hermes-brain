@@ -1,6 +1,6 @@
 // tools/build_device.py 로 만든 파일, 손으로 고치지 말 것 · 시안 sha256 8248d4a56e56
 "use strict";
-const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin", "/api/push/login", "/api/outbox/cancel", "/api/cut", "/api/msgs", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop", "/api/recs/hand", "/api/gal/hand"];
+const BRAIN_API = ["/api/state", "/api/session", "/api/settings", "/api/tell", "/api/new", "/api/stop", "/api/answer", "/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop", "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key", "/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/view", "/api/view/page", "/api/pc/sessions", "/api/pc/pick", "/api/push", "/api/push/sub", "/api/push/off", "/api/push/test", "/api/push/pin", "/api/push/login", "/api/outbox/cancel", "/api/cut", "/api/msgs", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop", "/api/recs/hand", "/api/gal/hand", "/api/callhide"];
 const fetchRaw = window.fetch.bind(window);
 function lockLine(on) { document.body.classList.toggle("locked", on); const p = document.getElementById("locked"); if (!p) return; p.hidden = !on; if (on && !p.querySelector(".pinf")) pinForm(p) }
 // 1.4.12 홈 화면 앱 = 사파리 쿠키를 안 이어받음 → 로그인된 화면 「알림」 의 일회용 숫자 8 자리를 여기 넣고 들어감
@@ -45,7 +45,9 @@ const SETTINGS = [
   { key: "haptic", label: "진동", opts: [[0, "끔"], [1, "약하게"], [2, "보통"], [3, "세게"]], def: 2 },
   { key: "hapWheel", label: "방향 누름 톡", opts: [[true, "켬"], [false, "끔"]], def: true },
   { key: "hapCh", label: "채널 진동", opts: [[true, "켬"], [false, "끔"]], def: true },          // 1.5 세션마다 다른 진동 (ch 1~4)
+  { key: "_calls", label: "숨긴 통화 상대", action: () => { stack.push({ v: "lst", k: "calls", sel: 0 }); draw() } },   // 1.6.26
   { key: "dimMin", label: "화면 어둡게", opts: [[10, "10분 뒤"], [30, "30분 뒤"], [0, "안 함"]], def: 10 },
+  { key: "theme", label: "화면 모드", opts: [["light", "밝은"], ["dark", "어두운"]], def: "light" },            // 1.6.26 잠금 · 충전 중 화면도 이 값
   { key: "board", label: "충전 중 상태판", opts: [[true, "켬"], [false, "끔"]], def: true },
   { key: "_help", label: "조작 안내", action: () => { stack.push({ v: "help" }); draw() } },
 ];
@@ -150,7 +152,7 @@ async function camShoot(c) {
   if (c.busy) return;
   const cv = camFrame(c, 1600);
   beep([1800, 1200], 0.03, 0.12); hap("click"); c.flash = Date.now() + 250; draw(); setTimeout(() => { if (cur() === c) draw() }, 300);
-  const ph = await galAdd(cv); if (!ph) { edge(); toast("못 찍었어요", 2); return }
+  const ph = await galAdd(cv); if (!ph) { sendFail(); toast("못 찍었어요", 2); return }
   c.shots = (c.shots || 0) + 1; toast("갤러리에 저장 · " + GAL.list.length + "장", 1);
 }
 function photoItems(c) {
@@ -182,22 +184,43 @@ async function photoSendSess(c, it) {
     const pv = cur(); if (pv.v === "photo") pv.menu = false;
     toast(j.how === "queued" ? "사진 → " + name + " · 차례 끝나면" : "사진 → " + name);
     setTimeout(poll, 300);
-  } catch (e) { c.sending = false; edge(); toast(photoErr(e)) }
+  } catch (e) { c.sending = false; sendFail(); toast(photoErr(e)) }
 }
 async function fetchRec(cid) {
   try { const r = await fetch("/api/rec?id=" + encodeURIComponent(cid), { cache: "no-store" }); if (r.ok) { recDetail[cid] = await r.json(); if (cur().v === "rec" && cur().id === cid) draw() } } catch (e) {}
 }
+// 1.6.26 통화 상대 숨기기 (펌웨어 A_HIDE · V_CALLS): 이름만 PC 로 보냄, 목록에서 빼는 것은 PC. 상태에 hidden_calls 가 없으면 (옛 PC 앱) 줄도 없음
+function callsHid() { const L = data && data.hidden_calls; return Array.isArray(L) ? L : [] }
+function callHid(c) { return !!c && c.kind === "통화" && !!c.who && callsHid().includes(c.who) }
+function hideItems(c) {
+  if (c.kind !== "통화" || !c.who || !data || !Array.isArray(data.hidden_calls)) return [];
+  const f = cur(), on = f.v === "rec" && f.armed;
+  return [{ t: on ? "한 번 더 누르면 「" + c.who + "」 통화 숨김" : "이 사람 통화 숨기기", act: "hide", cls: "sub" + (on ? " warn" : "") }];
+}
+async function callHide(name, on) {                  // 답을 안 기다리고 먼저 바꿈. 안 되면 다음 상태가 PC 값으로 되돌림 (data 를 새로 만듦 = prev 는 그대로)
+  data = Object.assign({}, data, { hidden_calls: callsHid().filter(x => x !== name).concat(on ? [name] : []) });
+  if (on) { data.recs = (data.recs || []).filter(c => !callHid(c)); [...RPICK].forEach(id => { if (!findRec(id)) RPICK.delete(id) }) }
+  beep([523], 0.06); hap("tick"); toast(on ? "그 사람 통화는 안 보여요" : "「" + name + "」 통화 다시 보여요");
+  try {
+    const r = await fetch("/api/callhide", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, on }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({})); if (!j.ok) throw j.error || "못 바꿨어요";
+  } catch (e) { sendFail(); toast(typeof e === "string" ? e : "PC 에 못 붙었어요", 2) }
+  poll();
+}
 function recItems(c) {
   if (c.inbox) return [];
+  const H = hideItems(c);
   if (c.status === "ready") { const pk = RPICK.has(String(c.id)), n = recPicked().filter(id => id !== String(c.id)).length;
-    return [{ t: "세션에 넘기기" + (n ? " · 고른 것 " + (n + 1) + " 개" : ""), act: "hand" }, { t: pk ? "☑ 같이 넘기기에 넣음" : "☐ 같이 넘기기에 넣기", act: "pick", cls: "sub" }, { t: "그냥 둬", act: "done", cls: "sub" }] }
-  if (c.status === "failed") return [{ t: "다시 해 보기", act: "retry" }, { t: "그냥 둬", act: "done", cls: "sub" }];
+    return [{ t: "세션에 넘기기" + (n ? " · 고른 것 " + (n + 1) + " 개" : ""), act: "hand" }, { t: pk ? "☑ 같이 넘기기에 넣음" : "☐ 같이 넘기기에 넣기", act: "pick", cls: "sub" }, { t: "그냥 둬", act: "done", cls: "sub" }].concat(H) }
+  if (c.status === "failed") return [{ t: "다시 해 보기", act: "retry" }, { t: "그냥 둬", act: "done", cls: "sub" }].concat(H);
   return [];
 }
 function recAct(c, it) {
   if (it.act === "hand") { const ids = recPicked().filter(id => id !== String(c.id)).concat([String(c.id)]); handOpen("recs", ids, "녹음 " + ids.length + " 개"); return }
   if (it.act === "pick") { recPick(c.id); return }
-  const v = cur(); if (v.v === "rec") v.acted = true;
+  const v = cur();
+  if (it.act === "hide") { if (v.v === "rec" && !v.armed) { v.armed = true; tick(); draw(); return } stack = [stack[0]]; callHide(c.who, true); return }
+  if (v.v === "rec") v.acted = true;
   if (it.act === "send") { const s = find(it.sid); return queueSend({ rec: c.id, act: "send", sid: it.sid, home: true, msg: "녹음 → " + (s ? s.title : "세션") }) }
   if (it.act === "retry") return queueSend({ rec: c.id, act: "retry", now: true, home: true, msg: "다시 받아 적는 중" });
   queueSend({ rec: c.id, act: "done", home: true, msg: "녹음 카드 치움" });
@@ -621,12 +644,12 @@ function sqSent(o, code, ok) {
     if (off) { q.wait = true; continue }
     no = true; if (SETC.edit === k) SETC.orig = PCS[k]; else S[k] = PCS[k];
   }
-  if (no) { saveLocal(); layout(); edge(); toast("설정을 못 바꿨어요 · PC 값으로 되돌려요", 2) }
+  if (no) { saveLocal(); layout(); sendFail(); toast("설정을 못 바꿨어요 · PC 값으로 되돌려요", 2) }
 }
 function sqFlush() { const ks = Object.keys(SQ).filter(k => SQ[k].wait && !SQ[k].n); if (ks.length) sqSend(ks) }
 async function loadSettings() {
   if (DEMO) return;
-  try { const r = await fetch("/api/settings", { cache: "no-store" }); if (r.ok) { const d = await r.json(); if (d && Object.keys(d).length) { Object.assign(PCS, d); for (const k of Object.keys(d)) if (!(SQ[k] && (SQ[k].n || SQ[k].wait)) && SETC.edit !== k) S[k] = d[k]; S.theme = "light"; saveLocal(); layout(); draw() } } } catch (e) {}
+  try { const r = await fetch("/api/settings", { cache: "no-store" }); if (r.ok) { const d = await r.json(); if (d && Object.keys(d).length) { Object.assign(PCS, d); for (const k of Object.keys(d)) if (!(SQ[k] && (SQ[k].n || SQ[k].wait)) && SETC.edit !== k) S[k] = d[k]; saveLocal(); layout(); draw() } } } catch (e) {}
 }
 function setSetting(k, v) {
   S[k] = v; saveLocal(); layout(); draw();
@@ -784,6 +807,7 @@ const known = new Set(), ACTS = new Map(), acked = new Set();
 function trackSess(d) {
   const now = Date.now();
   for (const s of d.sessions || []) {
+    stopTrack(s);
     if (!known.has(s.id)) { known.add(s.id); if (s.state === "done") seen.add(qkey(s)); if (DEMO && s.acts) ACTS.set(s.id, { since: s.since, list: s.acts.map(t => ({ t, at: now })) }) }
     if (s.state !== "working") continue;
     let a = ACTS.get(s.id);
@@ -793,12 +817,17 @@ function trackSess(d) {
     if (t && t !== "생각 중" && (!L.length || L[L.length - 1].t !== t)) { L.push({ t, at: now }); if (L.length > 6) L.shift() }
   }
 }
+// 1.6.26 오류 · 한도 · 로그인으로 멈춘 세션 (note "멈춤" = 내가 멈추기를 누름 → 아님 · 「알림 끄기」 한 것도 아님). 다시 일하면 본 것 · 끈 것을 잊음 (같은 까닭으로 또 멈춰도 알게)
+function errStop(s) { return !!s && s.state === "stalled" && s.note !== "멈춤" && !acked.has(qkey(s)) }
+function stopNew(s) { return errStop(s) && !seen.has(qkey(s)) }
+const STOPK = new Map();
+function stopTrack(s) { if (s.state === "stalled") { STOPK.set(s.id, qkey(s)); return } const k = STOPK.get(s.id); if (k) { STOPK.delete(s.id); seen.delete(k); acked.delete(k) } }
 function unseen(s) { return (s.state === "question" || s.state === "done") && !seen.has(qkey(s)) }
 function stallItems(s) {
   if (s.state !== "stalled" || s.req) return [];
   const out = [];
   if (!/^오류/.test(s.note || "") && !s.stopping) out.push({ t: "멈추기", ds: "다음 단계로 넘어갈 때 멈춰요", act: "stop" });
-  out.push({ t: acked.has(qkey(s)) ? "알림 꺼 둠" : "알림 끄기", ds: "반짝이는 멈춤 불빛을 꺼요", act: "ack", cls: "sub" });
+  out.push({ t: acked.has(qkey(s)) ? "알림 꺼 둠" : "알림 끄기", ds: "멈춤 불빛을 꺼요", act: "ack", cls: "sub" });
   return out;
 }
 function fileItems(s) { return FEAT ? (s.files || []).map((f, i) => ({ t: f.name, file: f, fi: i, act: "file" })) : [] }
@@ -813,7 +842,7 @@ async function bellSet(s) {                          // 끝나면 알림 켜고 
   const on = !s.bell; s.bell = on; tick(); toast(on ? "끝나면 알려 줄게요" : "끝나면 알림 끔"); draw();
   if (DEMO) return;
   try { const r = await fetch("/api/bell", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: s.id, on }) }); const j = await r.json(); if (!j.ok) throw j.error }
-  catch (e) { s.bell = !on; edge(); toast(typeof e === "string" && e ? e : "PC 에 못 붙었어요"); draw() }
+  catch (e) { s.bell = !on; sendFail(); toast(typeof e === "string" && e ? e : "PC 에 못 붙었어요"); draw() }
 }
 function readItems(s, c) { return fileItems(s).concat(s.req ? pickItems(s, c) : stallItems(s), phrItems(s), notifyItems(s)) }
 const cur = () => stack[stack.length - 1];
@@ -832,7 +861,7 @@ function recsHome() { return recs().filter(r => !r.card.inbox || r.card.new || r
 function inboxAll() { return recs().filter(r => r.card.inbox) }
 const PAST_MAX = 20;
 function pastList(kind) { return inboxAll().filter(r => r.card.kind === kind && !r.card.new && r.card.status !== "working" && r.card.status !== "queued").slice(0, PAST_MAX) }
-function findRec(cid) { const c = data && data.recs && data.recs.find(x => x.id === cid); return c || (recDetail[cid] && recDetail[cid].card) || null }
+function findRec(cid) { const c = data && data.recs && data.recs.find(x => x.id === cid) || (recDetail[cid] && recDetail[cid].card) || null; return callHid(c) ? null : c }
 const SETC = { v: "settings", sel: 0 };
 function curS() { const c = cur(); return c.v === "home" && tabNow().k === "set" ? SETC : c }
 function iconSvg(inner, bg) { return '<svg viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="' + bg + '"/>' + inner + "</svg>" }
@@ -1815,15 +1844,15 @@ async function doSend(p) {
               : await post("/api/answer", p.cid ? Object.assign({}, p.body, { cid: p.cid }, p.panel ? { from: "panel" } : {}) : p.body);
     if (p.cut && res.status === 404) { toast("PC 판이 낮아 못 멈춰요 · 대기열로"); res = await post("/api/tell", { sid: p.sid, text: p.text, cid: p.cid }) }   // 옛 뇌
     if (NET_DOWN.includes(res.status) || res.status === 401) throw new TypeError("down");   // 1.6.12 401 = 로그인이 풀림 → 쌓아 두었다가 다시 들어오면 보냄
-    if (p.hand && res.status === 404) { const e = await res.json().catch(() => ({})); if (p.hand.fail) p.hand.fail(); edge(); toast(e.error || "PC 판이 낮아 아직 못 넘겨요"); draw(); return }
+    if (p.hand && res.status === 404) { const e = await res.json().catch(() => ({})); if (p.hand.fail) p.hand.fail(); sendFail(); toast(e.error || "PC 판이 낮아 아직 못 넘겨요"); draw(); return }
     const j = await res.json(); ok = !!j.ok; err = j.error || ""; how = j.how || ""; mid = j.mid != null ? j.mid : null;
   } catch (e) { err = "PC 에 못 보냈어요"; down = e instanceof TypeError || (e && (e.name === "TimeoutError" || e.name === "AbortError")) }
   if (!ok && down && p.cid && path) {                                   // 12 연결이 안 됨 → 쌓아 두고 다시 붙으면 보냄
     outqAdd({ cid: p.cid, path, body, rid: p.rid || (p.body && p.body.id) || "", sid: p.sid || "", label: String(p.label || p.msg || "").replace(/^보냄 · /, "").slice(0, 40), at: Date.now() });
     if (p.hand && p.hand.done) p.hand.done();
-    edge(); toast("못 보냄 · 다시 붙으면 보냄"); draw(); return;
+    sendFail(); toast("못 보냄 · 다시 붙으면 보냄"); draw(); return;
   }
-  if (!ok) { if (NQ && NQ.p === p) NQ = null; edge(); if (p.hand && p.hand.fail) p.hand.fail(); MUSE.unsent(p); if ((p.tell || p.cut) && !p.rid) hdBack(p, err || "못 보냈어요"); toast(err || "못 보냈어요"); draw(); return }
+  if (!ok) { if (NQ && NQ.p === p) NQ = null; sendFail(); if (p.hand && p.hand.fail) p.hand.fail(); MUSE.unsent(p); if ((p.tell || p.cut) && !p.rid) hdBack(p, err || "못 보냈어요"); toast(err || "못 보냈어요"); draw(); return }
   obMark(p.sid, how, mid); MUSE.sentOk(p);
   if (p.hand && p.hand.done) p.hand.done();
   if (p.tell && !p.dfix && p.text && p.text.length <= 80) PHR.last = p.text;   // 자주 쓰는 말에 「방금 보낸 말 넣기」
@@ -1918,10 +1947,11 @@ function toastEl() {
   w.appendChild(el("div", "tt", t)); if (s) w.appendChild(el("div", "ts", s)); if (code) w.appendChild(el("div", "tc", code));
   b.appendChild(w); return b;
 }
-// 불빛 (01/02 「가」): 주황 하나 · 깜빡임 없음. 1 · 2 · 3 = 앞 세션 칸 셋, 켜짐 = 나를 기다림 (물음 · 안 본 새 답), 일하는 중 = 꺼짐. L1 = 앱 칸 새 소식 · 회의 녹음 중
+// 불빛 (01/02 「가」): 주황 하나 · 깜빡임 없음. 1 · 2 · 3 = 앞 세션 칸 셋, 켜짐 = 나를 기다림 (물음 · 안 본 새 답 · 1.6.26 오류로 멈춤), 일하는 중 = 꺼짐. 끝 불빛 = 그 뒤 세션들의 물음 · 멈춤도 대신. L1 = 앱 칸 새 소식 · 회의 녹음 중
+const LED_N = 3;                                      // 앞 구멍 가운데 불빛 수 (실물 = 앞 셋 + L1)
 function leds() {
-  const L = TABS.filter(t => t.sid).slice(0, 3);
-  [1, 2, 3].forEach(i => { const h = $("h" + i), x = L[i - 1] ? hvSessDot(L[i - 1].sid) : ""; if (h) h.className = "abs hole led" + (x === "q" || x === "u" ? " on" : "") });
+  const L = TABS.filter(t => t.sid).map(t => find(t.sid)), ask = s => !!s && (s.state === "question" || errStop(s));
+  for (let i = 1; i <= LED_N; i++) { const h = $("h" + i), s = L[i - 1], on = ask(s) || (!!s && unseen(s)) || (i === LED_N && L.slice(LED_N).some(ask)); if (h) h.className = "abs hole led" + (on ? " on" : "") }
   const k = $("kL1"); if (k) k.className = "abs" + (l1Led() ? " on" : "") + (k.dataset.down ? " down" : "");
 }
 function tabNews(t) {
@@ -2005,6 +2035,7 @@ if (IOS_HAP) {
 }
 function tick() { beep([2600], 0.010, 0.05); hap(inRoll ? "dir" : "click") }
 function edge() { beep([700], 0.03, 0.06); hap("soft") }
+function sendFail() { beep([700], 0.03, 0.06); hap("double", 1, "fail") }   // 1.6.26 보내기 · 저장 실패 = 짧게 두 번 (됨 = tick 한 번)
 // ── 1.5 AI 무전기 (뇌 ↔ 기기 약속) ──
 // 5 채널 진동: 세션 줄의 ch (1~4) 로 부르는 무늬를 고름. 끝남 = 1 번, 질문 · 허락 = 2 번. ch 가 없거나 설정 끔 = 예전 무늬
 function chHap(s, kind, why) {
@@ -2025,7 +2056,7 @@ function obTrack(d) {
     if (was && was !== "fail" && o.st === "fail") bad = o;
     OBST.set(k, o.st);
   }));
-  if (bad) { edge(); toast("못 넣었어요 · " + (bad.why || bad.text)) }
+  if (bad) { sendFail(); toast("못 넣었어요 · " + (bad.why || bad.text)) }
   if (got) hap("got", 1, "got");
 }
 function obMark(sid, how, mid) { if (sid && mid != null && (how === "queued" || how === "sent" || how === "app")) { const k = sid + "|" + mid; if (!OBST.has(k)) OBST.set(k, how === "queued" ? "queued" : "sent") } }
@@ -2079,7 +2110,7 @@ async function outqFlush() {
       if (NET_DOWN.includes(res.status) || res.status === 401) break;
       const j = await res.json().catch(() => ({}));
       outqDrop(x.cid);
-      if (j.ok) { obMark(x.sid, j.how, j.mid); MUSE.sentOk(x); hap("tick"); toast("보냄 · " + x.label) } else { MUSE.unsent(x); if (x.body && x.body.text && !x.rid) hdBack({ sid: x.sid, text: x.body.text }, j.error || "못 보냈어요"); edge(); toast((j.error || "못 보냄") + " · " + x.label) }
+      if (j.ok) { obMark(x.sid, j.how, j.mid); MUSE.sentOk(x); hap("tick"); toast("보냄 · " + x.label) } else { MUSE.unsent(x); if (x.body && x.body.text && !x.rid) hdBack({ sid: x.sid, text: x.body.text }, j.error || "못 보냈어요"); sendFail(); toast((j.error || "못 보냄") + " · " + x.label) }
     }
   } finally { OUTQ.busy = false; draw() }
 }
@@ -2304,7 +2335,7 @@ function click() {
     if (!c.text) { edge(); return }
     if ((c.sel || 0) === 0) newSession(c.text); else { stack.pop(); tick(); draw() }
   } else if (c.v === "lst") {
-    const r = (lstSpec(c).rows || [])[c.sel || 0]; if (r && r.act) r.act();
+    const r = (lstSpec(c).rows || [])[c.sel || 0]; if (r && r.act) r.act(); else if (c.k === "calls") edge();
   } else if (c.v === "settings") {
     settingAct(c);
   } else if (c.v === "read") {
@@ -2634,7 +2665,7 @@ async function listAct(g, m) {
     m.busy = "저장하는 중…"; menuShow(g);
     const ok = await emuState(g, it.slot); m.busy = false;
     if (game !== g) return;
-    if (ok) g.slot = it.slot;
+    if (ok) g.slot = it.slot; else hap("double", 1, "fail");
     menuClose(g, ok ? "세이브 " + it.slot + " 에 저장했어요" : "저장 못 했어요 (PC 연결)");
     return;
   }
@@ -2656,7 +2687,7 @@ async function menuAct(g) {
     if (g.emu && !g.status && !m.failed) {
       m.busy = true; menuShow(g); const ok = await emuState(g); m.busy = false; menuShow(g);
       if (game !== g) return;
-      if (!ok) { m.failed = true; m.note = "못 올렸어요 (PC 연결)\n한 번 더 = 저장 없이 나감"; menuShow(g); beep([330, 262], 0.08, 0.1); return }
+      if (!ok) { m.failed = true; m.note = "못 올렸어요 (PC 연결)\n한 번 더 = 저장 없이 나감"; menuShow(g); beep([330, 262], 0.08, 0.1); hap("double", 1, "fail"); return }
     }
     gameStop(true); return;
   }
@@ -3043,7 +3074,7 @@ async function voiceSend(c) {
     const j = await res.json().catch(() => ({})); text = (j.text || "").trim(); if (!text && (j.error || !res.ok)) why = "받아 적기 실패 · " + (j.error || res.status);
   } catch (e) { why = "PC 에 못 보냈어요" }
   if (voiceCancel || cur() !== c) return;
-  if (why) { c.phase = "keep"; c.why = why; edge(); draw(); return }
+  if (why) { c.phase = "keep"; c.why = why; sendFail(); draw(); return }
   stack.pop();
   if (!text) { edge(); toast("못 알아들었어요"); draw(); return }
   beep([880], 0.07, 0.14);
@@ -3102,8 +3133,8 @@ async function poll() {
     if (!DEMO && d.phone != null) { const a = $("phoneLink"); if (a) a.textContent = "받은 사진" + (d.phone ? " " + d.phone : "") }
     if (prev && prev.v !== d.v) {
       const before = new Map(prev.sessions.map(s => [s.id, s.state])), rank = { question: 3, stalled: 2, done: 1 };
-      let pick = null; for (const s of d.sessions) { const w = before.get(s.id); if (w && w !== s.state && rank[s.state] && (!pick || rank[s.state] > rank[pick.state])) pick = s }
-      const pr = new Set((prev.recs || []).filter(c => c.status === "ready").map(c => c.id)), newRec = (d.recs || []).some(c => c.status === "ready" && !pr.has(c.id));
+      let pick = null; for (const s of d.sessions) { const w = before.get(s.id); if (w && w !== s.state && rank[s.state] && !(s.state === "stalled" && s.note === "멈춤") && (!pick || rank[s.state] > rank[pick.state])) pick = s }
+      const pr = new Set((prev.recs || []).filter(c => c.status === "ready").map(c => c.id)), hid = x => JSON.stringify(x.hidden_calls || []), newRec = hid(prev) === hid(d) && (d.recs || []).some(c => c.status === "ready" && !pr.has(c.id));   // 1.6.26 숨기기 · 다시 보이기로 나온 카드 = 새것 아님
       data = d; prev = d;
       if (newRec && S.alerts !== "off" && !meet) { beep([523, 784], 0.1, 0.18); hap("double"); wakeScreen() }
       if (pick && pick.id !== rung && S.alerts !== "off" && !(S.alerts === "important" && pick.state === "done")) { alertFor(pick); return }
@@ -3269,7 +3300,7 @@ cancelSend = function () { const p = pendingSend; hvCancel0(); MUSE.unsent(p) };
 function hvSeenTick() {
   if (sleeping || autoOff || !MUSE.here()) return;
   const T = tabNow(), s = T.sid ? find(T.sid) : null;
-  if (s && unseen(s)) { seen.add(qkey(s)); leds(); draw() }
+  if (s && (unseen(s) || stopNew(s))) { seen.add(qkey(s)); leds(); draw() }
 }
 const HD = { subs: new Set(), snap: null, sig: "", talk: 0, w: -1, lastSid: null, stopAt: {} };
 function hdStopping(sid, x) { const a = HD.stopAt[sid]; return !!x.stopping || (x.state === "working" && !!a && Date.now() - a < 60000) }
@@ -3395,7 +3426,6 @@ window.HermesDevice = Object.freeze({
   });
   scr.addEventListener("pointerup", end); scr.addEventListener("pointercancel", e => { if (g && e.pointerId === g.id) g = null });
 })();
-S.theme = "light";
 addEventListener("resize", () => { layout(); draw() });
 addEventListener("keydown", () => { if (!audio) try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume() } catch (e) {} }, true);
 layout(); draw(); loadSettings(); loadGames();
@@ -3423,7 +3453,7 @@ async function phrEdit(body, done) {
   try {
     const r = await fetch("/api/phrases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); const j = await r.json();
     if (!j.ok) throw j.error; PHR.items = j.items || []; tick(); toast(done);
-  } catch (e) { edge(); toast(typeof e === "string" && e ? e : "PC 에 못 붙었어요") }
+  } catch (e) { sendFail(); toast(typeof e === "string" && e ? e : "PC 에 못 붙었어요") }
   draw();
 }
 function phrDel(c) {
@@ -3439,6 +3469,11 @@ function lstSpec(c) {
     if (PHR.last && !L.some(x => x.t === PHR.last)) rows.push({ l: "＋ 방금 보낸 말 넣기", v: "", act: () => phrEdit({ add: PHR.last }, "넣었어요") });
     if (!rows.length) rows.push({ l: PHR.loading || PHR.busy ? "불러오는 중…" : "아직 없어요 · 웹 설정에서 더해요", v: "", act: none });
     return { sub: s ? s.title : "", title: "자주 쓰는 말", rows, hint: [["가운데", "보내기"], ["오른쪽", "빼기"], ["Esc", "뒤로"]] };
+  }
+  if (c.k === "calls") {                               // 1.6.26 숨긴 통화 상대: 두 번 눌러 다시 보이기
+    const L = callsHid();
+    return { sub: "설정", title: "숨긴 통화 상대", info: [["", L.length ? "숨긴 사람 통화는 기기에 안 나와요 (녹음 파일은 PC 에 그대로)" : "숨긴 사람이 없어요"]],
+             rows: L.map(n => ({ l: n, v: c.del === n ? "한 번 더 = 다시 보이기" : "다시 보이기", act: () => { if (c.del !== n) { c.del = n; tick(); draw(); return } c.del = null; callHide(n, false) } })) };
   }
   if (c.k === "meetcut") {                             // 1.6.3 화면이 닫혀 끊긴 녹음
     const m = MEETS.cut;
@@ -3486,7 +3521,7 @@ function boardOn() {
 function lockCards(all) {                            // 묶음 안 = 탭 줄 순서
   const L = TABS.filter(t => t.sid).map(t => find(t.sid)).filter(Boolean), pick = (k, f) => L.filter(f).map(s => [k, s]);
   const ask = pick("물음", s => s.state === "question" && (all ? !(s.req && MUSE.isSent(s.req)) : unseen(s))), ans = pick("새 답", s => s.state === "done" && unseen(s));
-  return ask.concat(ans, all ? pick("멈춤", s => s.state === "stalled").concat(pick("일하는 중", s => s.state === "working")) : []);
+  return ask.concat(ans, pick("멈춤", s => all ? s.state === "stalled" : stopNew(s)), all ? pick("일하는 중", s => s.state === "working") : []);
 }
 function lockText(s) {
   const r = s.req, q = r && r.questions && r.questions[0] && r.questions[0].q, note = String(s.note || "").replace(/^\s*▸\s*요약\s*[:：]\s*/, "");
@@ -3757,7 +3792,7 @@ async function galHand(c, s) {
       if (!r.ok || !j.ok || !j.id) throw new Error(j.error || "못 올렸어요");
       ph.bid = String(j.id); galStore(ph);
     }
-  } catch (e) { c.busy = ""; edge(); toast(photoErr(e)); draw(); return }
+  } catch (e) { c.busy = ""; sendFail(); toast(photoErr(e)); draw(); return }
   c.busy = "";
   const body = { ids: P.map(ph => ph.bid), sid: s.id }; if (c.note) body.text = c.note;
   stack = [stack[0]]; galView(); const g = cur(); if (g.v === "gal") g.multi = null;
@@ -3769,7 +3804,7 @@ async function galHandOld(c, s, P) {
       c.busy = "사진 보내는 중 " + (i + 1) + "/" + P.length; if (cur() === c) draw();
       await photoPost("sid=" + encodeURIComponent(s.id) + (i === 0 && c.note ? "&note=" + encodeURIComponent(c.note) : ""), P[i].blob); markSent(P[i], s.title);
     }
-  } catch (e) { c.busy = ""; edge(); toast(photoErr(e)); draw(); return }
+  } catch (e) { c.busy = ""; sendFail(); toast(photoErr(e)); draw(); return }
   c.busy = ""; stack = [stack[0]]; galView(); const g = cur(); if (g.v === "gal") g.multi = null;
   beep([880, 1175], 0.06, 0.14); hap("tick"); toast("넘김 · 사진 " + P.length + " 장 → " + s.title); setTimeout(poll, 300);
 }
@@ -3792,8 +3827,8 @@ async function dSend(c, d) {
     const { st, j } = await dPost("/api/drafts/send", body);
     c.busy = "";
     if (j.ok) { dGone(d.id); beep([880, 1175], 0.06, 0.14); hap("tick"); if (cur() === c) stack.pop(); toast("보냄 · " + String(d.to_label || "")); setTimeout(poll, 300); draw(); return }
-    c.err = String(j.error || DS_ERR[st] || "못 보냈어요 (" + st + ")"); edge();
-  } catch (e) { c.busy = ""; c.err = "PC 에 못 닿았어요 · 다시 길게"; edge() }
+    c.err = String(j.error || DS_ERR[st] || "못 보냈어요 (" + st + ")"); sendFail();
+  } catch (e) { c.busy = ""; c.err = "PC 에 못 닿았어요 · 다시 길게"; sendFail() }
   draw();
 }
 async function dDrop(c, d) {

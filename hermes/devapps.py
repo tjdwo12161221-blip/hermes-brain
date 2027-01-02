@@ -18,6 +18,8 @@ GET  /api/rec?id=  · POST /api/rec {"id", "act": send|done|retry, "sid"} (send 
      카드 = recordings/<id>.json (옛 판 전문 = recordings/<id>.txt 가 있으면 lines). /api/state 의 recs = 처리 중 · 볼 것 · 실패 · 보낼 대기 (7 일 · 최신 10)
      act "name" + "title" = 이름 바꾸기 (1.6.6)
 GET  /api/recs · /api/rec/sound?id=   제어 앱만 (1.6.6): 지금까지의 녹음 전부 (보낸 것 · 치운 것도) · 소리 (Range 조각)
+POST /api/callhide {"name", "on"}  통화 상대 숨기기 · 다시 보이기 (1.6.26) → {"ok", "how", "error"}. 설정 hidden_calls = 이름 목록 (HIDE_N 명까지),
+     /api/state 에도 hidden_calls. 숨긴 사람 통화는 recs 에서만 빠짐 (카드 · 소리 · /api/recs 는 그대로 → 풀면 돌아옴)
 GET  /api/games · /api/games/rom?name= · GET·POST /api/games/file?name=&slot=&kind=
      롬 = games/*.gba, 세이브 칸 = games/saves/<롬 이름>/<n>.sav|.state (잠금 하나 · .bak 하나 · .tmp 바꿔치기)
 route() 는 (코드, JSON 값 또는 바이트) 를 돌려줌. 이진 본문은 read(종류, 상한) 로 받음 (상한 · 종류 검사는 웹앱).
@@ -42,7 +44,7 @@ from .config import write_atomic
 log = logging.getLogger("hermes.apps")
 GET_PATHS = frozenset(("/api/rec", "/api/games", "/api/games/rom", "/api/games/file", "/api/meet/live"))
 POST_PATHS = frozenset(("/api/voice", "/api/photo", "/api/meet/start", "/api/meet/chunk", "/api/meet/stop",
-                        "/api/rec", "/api/rec/file", "/api/games/file", "/api/recs/hand", "/api/gal/hand"))
+                        "/api/rec", "/api/rec/file", "/api/games/file", "/api/recs/hand", "/api/gal/hand", "/api/callhide"))
 SOUND = "/api/rec/sound"               # 1.6.6 제어 앱만 (기기 문엔 없음): 소리 듣기 (<audio> 라 머리말 없이 옴 · 조각으로)
 WEB_GET = frozenset(("/api/recs", SOUND))
 PATHS = GET_PATHS | POST_PATHS | WEB_GET
@@ -76,6 +78,7 @@ REC_KEYS = ("id", "kind", "who", "at", "dur", "status", "step", "title", "gist",
 REC_SHOW = ("working", "ready", "failed", "queued")
 REC_DAYS, REC_N, LINES_N = 7, 10, 3000
 CALL_N = 5                             # 그 10 개 중 통화는 이만큼까지 (통화가 많아도 회의 녹음이 안 밀리게)
+HIDE_N = 64                            # 숨긴 통화 상대 수 (기기 화면이 드는 만큼)
 ALL_N, TITLE_N = 2000, 60              # 제어 앱 녹음 목록 수 · 이름 글자 수
 SOUND_PART = 2_000_000                 # 듣기 한 번에 주는 크기 (브라우저가 이어서 또 물음)
 SOUND_TYPE = {"m4a": "audio/mp4", "mp4": "audio/mp4", "mov": "audio/mp4", "qta": "audio/mp4", "mp3": "audio/mpeg",
@@ -136,6 +139,7 @@ class Apps:
         self._clk = threading.Lock()                   # 카드
         self._flk = threading.Lock()                   # 폰 녹음 파일 받기
         self._glk = threading.Lock()                   # 게임 세이브 (15 초 저장 · 메뉴 저장이 같은 .tmp 를 쓰지 않게)
+        self._hlk = threading.Lock()                   # 숨긴 통화 상대 (설정을 읽고 고쳐 쓰는 사이)
         self._wlk = threading.Lock()
         self._watching = False
         self._llk = threading.Lock()                   # 자막
@@ -196,6 +200,8 @@ class Apps:
             return self.recs_hand(body())
         if path == "/api/gal/hand":
             return self.gal_hand(body())
+        if path == "/api/callhide":
+            return self.callhide(body())
         return 404, {}
 
     # ---- 말하기 · 사진 ----
@@ -680,14 +686,40 @@ class Apps:
             return self._mark(cid, status="ready", step="", err="")
         return self._mark(cid, status="failed", step="", err="녹음 파일이 없어요")
 
-    def recs(self, sessions=()):
-        """/api/state 의 recs. 보낼 대기 카드는 그 세션이 일을 마쳤으면 (대기 글이 들어감) sent 로."""
+    def hidden_calls(self):
+        """숨긴 통화 상대 이름 (숨긴 차례)."""
+        v = self.cfg.get("hidden_calls")
+        return list(dict.fromkeys(x for x in v if isinstance(x, str) and x))[:HIDE_N] if isinstance(v, list) else []
+
+    def callhide(self, d):
+        """통화 상대 숨기기 · 다시 보이기. 이름은 카드의 상대 (who) 와 같은 규칙으로 다듬음. 로그에 이름은 안 남김."""
+        name, on = d.get("name"), d.get("on")
+        if not isinstance(name, str) or not isinstance(on, bool):
+            raise ValueError("본문 모양")
+        name = _title(name)
+        if not name:
+            return 400, {"ok": False, "how": "", "error": "이름이 없어요"}
+        with self._hlk:
+            cur = self.hidden_calls()
+            if on and name not in cur:
+                if len(cur) >= HIDE_N:                 # 오래된 사람을 말없이 풀지 않음
+                    return 409, {"ok": False, "how": "", "error": "숨긴 사람은 %d명까지예요" % HIDE_N}
+                self.cfg.set("hidden_calls", cur + [name])
+            elif not on and name in cur:
+                self.cfg.set("hidden_calls", [x for x in cur if x != name])
+        log.info("통화 상대 %s", "숨김" if on else "다시 보임")
+        return 200, {"ok": True, "how": "", "error": None}
+
+    def recs(self, sessions=(), hidden=()):
+        """/api/state 의 recs (hidden = 숨긴 통화 상대는 뺌). 보낼 대기 카드는 그 세션이 일을 마쳤으면 (대기 글이 들어감) sent 로."""
         busy = {r.get("id") for r in sessions or () if isinstance(r, dict) and r.get("state") == "working"}
         cut = (self.now() - datetime.timedelta(days=REC_DAYS)).isoformat(timespec="seconds")
         out, calls = [], 0
         for c in self._cards((self.now() - datetime.timedelta(days=REC_DAYS + 2)).strftime("%y%m%d")):
             if c.get("status") == "queued" and c.get("sent_to") not in busy:
                 c = self._mark(c["id"], status="sent") or c
+            if c.get("kind") == "통화" and c.get("who") in hidden:      # 수를 세기 전에 뺌 → 다른 통화가 그 자리에
+                continue
             if c.get("status") in REC_SHOW and str(c.get("added") or c.get("at") or "") >= cut:
                 calls += c.get("kind") == "통화"
                 if c.get("kind") != "통화" or calls <= CALL_N:
@@ -695,16 +727,17 @@ class Apps:
         return out[:REC_N]
 
     def with_recs(self, st):
-        """가상 기기 GET /api/state 에 recs 를 더함. 카드가 있으면 v 도 카드와 같이 바뀌게."""
+        """GET /api/state 에 recs · hidden_calls 를 더함. 카드나 숨긴 사람이 있으면 v 도 같이 바뀌게."""
         st = dict(st)
+        st["hidden_calls"] = hidden = self.hidden_calls()
         try:
-            recs = self.recs(st.get("sessions") or ())
+            recs = self.recs(st.get("sessions") or (), hidden)
         except Exception:
             log.exception("녹음 카드 읽기 실패")
             recs = []
         st["recs"] = recs
-        if recs and isinstance(st.get("v"), str):
-            sig = json.dumps([st["v"], recs], ensure_ascii=False, sort_keys=True)
+        if (recs or hidden) and isinstance(st.get("v"), str):
+            sig = json.dumps([st["v"], recs] + ([hidden] if hidden else []), ensure_ascii=False, sort_keys=True)
             st["v"] = hashlib.sha1(sig.encode("utf-8")).hexdigest()[:12]
         return st
 

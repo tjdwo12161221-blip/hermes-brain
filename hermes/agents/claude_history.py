@@ -255,6 +255,7 @@ def _scan(recs):
     """줄들 (오래된 것 먼저) → 차례 [{"me", "items": [글]}] · 차례 중인가 · 제목들 · 폴더들 (나온 순) · 마지막 말 사본."""
     turns, opened, start, said, cwds = [], False, None, None, []
     ct = an = lp = pend = None
+    bad = None                                               # 마지막 차례가 오류로 끝났으면 그 까닭 (한도 · 로그인 · API 오류)
     asks = set()                                             # AskUserQuestion 도구 부름 id (답이 오면 「↳ 고른 답」 줄)
     for r in recs:
         t = r.get("type")
@@ -284,19 +285,23 @@ def _scan(recs):
             elif res or text.startswith("Stop hook feedback"):  # 도구 결과 · 훅이 이어 쓰게 함 = 같은 차례
                 opened = True
             elif text.startswith("[Request interrupted"):
-                opened, pend = False, None
+                opened, pend, bad = False, None, None
             elif text and not text.startswith(SKIP_PROMPT):
                 turns.append({"me": text, "items": []})
                 opened, start = True, _ts(r)
                 if not (text.startswith(NOT_SAID) or (text.startswith("↳ ") and " 세션이 보낸 말" in text)):
                     said = start
+            if opened:
+                bad = None                                   # 그 뒤 다시 일함
         elif t == "assistant":
             if not turns:
                 turns.append({"me": "", "items": []})           # 앞 말이 읽은 범위 밖
             if r.get("isApiErrorMessage"):
-                turns[-1]["items"].append("[오류] " + ko(_text(m.get("content"))[0].strip()))
+                bad = ko(_text(m.get("content"))[0].strip()) or "오류로 멈췄어요"
+                turns[-1]["items"].append("[오류] " + bad)
                 opened = False
                 continue
+            bad = None
             for b in m.get("content") if isinstance(m.get("content"), list) else ():
                 if not isinstance(b, dict):
                     continue
@@ -322,7 +327,7 @@ def _scan(recs):
     for i, tn in enumerate(turns):
         if not (opened and i == len(turns) - 1):
             tn["items"] = [x for x in tn["items"] if not isinstance(x, _Think)]
-    return {"turns": turns, "open": opened, "start": start, "said": said, "ct": ct, "an": an, "cwds": cwds, "lp": lp,
+    return {"turns": turns, "open": opened, "start": start, "said": said, "ct": ct, "an": an, "cwds": cwds, "lp": lp, "bad": bad,
             "pend": pend if opened else None}
 
 
@@ -361,21 +366,21 @@ def _info(path):
     title = ct or an or first or (sc["turns"][0]["me"] if sc["turns"] else "") or ""
     out = clean_text({"title": one_line(title, TITLE_N), "cwd": cwd or "", "open": sc["open"],
                       "start": sc["start"], "said": sc["said"], "text": text[:TEXT_N], "ask": str(ask)[:ASK_N],
-                      "next": next_opts(text)})
+                      "bad": sc["bad"] or "", "next": next_opts(text)})
     out["pend"] = sc["pend"]                                 # 원문 그대로 (앱 화면 글과 맞춰 누름)
     return out
 
 
 def info(path, now=None):
     """기록 하나 → {"id", "title", "cwd", "mtime", "state", "text" (마지막 답), "ask" (마지막 말), "start"}.
-    state = "working" (끝나지 않은 차례 + 최근 바뀜) / "done". start = 일하는 중이면 차례 시작 시각.
+    state = "working" (끝나지 않은 차례 + 최근 바뀜) / "stalled" (오류로 끝남, 까닭 = bad) / "done". start = 일하는 중이면 차례 시작 시각.
     said = 사람이 마지막으로 말을 건 시각 (끝에서 읽은 범위 안, 모르면 None)."""
     path = Path(path)
     st = path.stat()
     d = _cached(("i", str(path)), st, lambda: _info(path))
     working = d["open"] and (now or time.time()) - st.st_mtime < WORKING_S
     return {"id": path.stem, "title": d["title"], "cwd": d["cwd"], "mtime": st.st_mtime,
-            "state": "working" if working else "done", "text": d["text"], "ask": d["ask"], "next": d.get("next") or [],
+            "state": "working" if working else "stalled" if d["bad"] else "done", "bad": d["bad"], "text": d["text"], "ask": d["ask"], "next": d.get("next") or [],
             "start": d["start"] if working else None, "said": d["said"], "pend": d.get("pend")}
 
 

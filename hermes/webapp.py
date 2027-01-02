@@ -20,7 +20,7 @@ POST /api/web/account_add {dir, name}      찾은 폴더만 (아무 경로나 �
   POST /api/tell · /api/new · /api/stop · /api/answer · /api/settings → 기기 문과 같은 코드 (gate.api_get · api_post).
   기기 목록 · seen 엔 안 남김. 허락 답은 같은 PC 라도 받음 (웹 키가 있어야 하니) → 로그에 「가상 기기에서 허락」.
   1.3 앱 (devapps.py): /api/voice · /api/photo · /api/meet/* · /api/rec · /api/games* (이진 본문 = 경로마다 상한 ·
-  Content-Type 검사, 오류는 늘 JSON) + GET /api/state 에 recs. 게임 에뮬 /emu/mgba.js · mgba.wasm (hermes/web/emu).
+  Content-Type 검사, 오류는 늘 JSON) · /api/callhide + GET /api/state 에 recs · hidden_calls. 게임 에뮬 /emu/mgba.js · mgba.wasm (hermes/web/emu).
   가상 기기 화면 · 그 파일 · /emu/* 에만 COOP · COEP · CORP (에뮬 스레드). 실물 기기 문 (gate.py) 은 그대로.
 웹앱 설정 (1.3): /api/web/state 에 stt {key: set|env|"", model} · games {dir, n},
   POST stt_key {key} ("" = 지움, 원문은 다시 안 줌) · stt_check {} (지금 키로 모델 읽기) · games_open {} (탐색기).

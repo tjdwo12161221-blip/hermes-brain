@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .agents.runner import one_line
+from .agents.runner import STOPPED, one_line
 from .config import write_atomic
 
 log = logging.getLogger("hermes.push")
@@ -350,7 +350,8 @@ class Push:
                 continue
             st = cur[sid] = r.get("state")
             was = (self._prev or {}).get(sid)
-            if self._prev is None or (was is None and not sid.endswith(":_")) or was == st or st != "stalled":
+            if (self._prev is None or (was is None and not sid.endswith(":_")) or was == st or st != "stalled"
+                    or r.get("note") == STOPPED):    # 사람이 「멈추기」 를 누름 = 알릴 것 없음
                 continue
             if now - self._sent.get(sid, -1e9) < REPEAT_S:
                 continue

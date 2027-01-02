@@ -246,7 +246,8 @@ def test_committed_device_js_only_brain_api():
                                  "/api/meet/live", "/api/bell", "/api/phrases", "/api/pc/key",                  # 1.4.23: 회의 자막 · 끝나면 알림
                                  "/api/cut", "/api/outbox/cancel",       # 1.5.0: 끼어들기 · 대기열 말 빼기
                                  "/api/msgs", "/api/msgs/seen", "/api/msgs/hand", "/api/drafts/send", "/api/drafts/drop",
-                                 "/api/recs/hand", "/api/gal/hand"}      # 1.6.0: 받은 말 · 답장 · 녹음 · 사진 넘기기
+                                 "/api/recs/hand", "/api/gal/hand",      # 1.6.0: 받은 말 · 답장 · 녹음 · 사진 넘기기
+                                 "/api/callhide"}                        # 1.6.26: 통화 상대 숨기기
     assert js.count("/api/pc/sessions") == 1 and js.count("/api/pc/pick") == 1
     assert js.count("/api/new") == 1 and 'h.delete("X-Hermes")' in js     # 허용 목록에만 (기기 화면 코드는 안 부름)
     assert not re.search(r'"X-Hermes"\s*[:\]]', js) and js.count('"X-Hermes"') == 1
